@@ -1,3 +1,7 @@
+task.local_chat_youtube_source_video_link (completed) {
+  when we are in local mode in chat and asked a question, for the reference video icons on each portion of the answer, when clicking on each icon, instead of jumping to youtube video, simply open up the video loader modal
+}
+
 task.local_transcript_speech_sync_with_realtime_transcript (completed) {
   add a new switch "Realtime Transcript" {
     when on {

@@ -7738,9 +7738,36 @@ function makeVideoLink(annotation) {
   // Keep the dictionary word-click handler from treating the icon as a word.
   link.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (!isNews) return;
-    event.preventDefault();
-    openNewsStory(annotation.video_id, annotation.url, annotation.title);
+    if (isNews) {
+      event.preventDefault();
+      openNewsStory(annotation.video_id, annotation.url, annotation.title);
+      return;
+    }
+    // In Local knowledge mode the source is part of the local corpus, so the
+    // icon opens the in-app video loader instead of leaving for YouTube.
+    // Online mode keeps the original new-tab behavior.
+    if (
+      appState
+      && !appState.research_with_news_mode
+      && annotation.video_id
+    ) {
+      event.preventDefault();
+      openVideoModal({
+        id: annotation.video_id,
+        title: annotation.title || annotation.video_id,
+        duration: 0,
+        channel: "",
+        thumbnail: `https://i.ytimg.com/vi/${encodeURIComponent(
+          annotation.video_id
+        )}/mqdefault.jpg`,
+        url: annotation.url
+          || `https://www.youtube.com/watch?v=${encodeURIComponent(
+            annotation.video_id
+          )}`,
+        published: "",
+        uploadDate: "",
+      });
+    }
   });
   return link;
 }
