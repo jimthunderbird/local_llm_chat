@@ -70,11 +70,12 @@ class HandlerResearchMixin:
                /research_with_the_news off
         The explicit /research_with_the_news <topic> command and the first
         ordinary question after the mode is enabled search the topic directly,
-        use the top four news stories, and write a 100-150 word briefing.
-        Later ordinary questions are added to the current research context;
-        for those, the server asks the research model for one time-neutral
-        search question, pulls the top four full articles for it from Google
-        News, and writes a 100-150 word briefing.
+        use two news stories by default (or the number requested in the
+        question), and write a 100-150 word briefing. Later ordinary questions
+        are added to the current research context; for those, the server asks
+        the research model for one time-neutral search question, pulls the
+        requested number of full articles for it from Google News, and writes
+        a 100-150 word briefing.
         Turning the mode on starts a clean context; turning it off returns to
         normal chat.
         """
@@ -201,14 +202,25 @@ class HandlerResearchMixin:
         command and for the first ordinary question after the mode is enabled
         (when there is no accumulated conversation yet). That path searches the
         topic directly instead of asking the planner for related questions,
-        uses the top four news stories, and writes a 100-150 word briefing.
-        Later follow-up questions while the mode is on keep the related-question
-        planner, but that planner now returns one question and also uses the
-        top four news stories and the 100-150 word briefing.
+        uses two news stories by default (or the number requested in the
+        question), and writes a 100-150 word briefing. Later follow-up
+        questions while the mode is on keep the related-question planner, but
+        that planner now returns one question and also uses the requested
+        number of stories and the 100-150 word briefing.
         """
         topic = " ".join(topic.split())
         if not topic:
             return
+        requested_articles = research_with_news_requested_article_count(topic)
+        search_topic = research_with_news_topic_without_count(topic)
+        if search_topic != topic:
+            self._sse_text(
+                "log",
+                "[research_with_the_news: using "
+                f"{search_topic!r} as the search topic after removing the "
+                "article-count instruction]",
+            )
+            topic = search_topic
         state = self.state
         # Earlier research turns stay in state.conversation. They are used to
         # resolve follow-up questions, but they are never mixed into the
@@ -218,6 +230,17 @@ class HandlerResearchMixin:
         )
         started = time.monotonic()
         log = lambda text: self._sse_text("log", text)
+        if requested_articles is not None:
+            log(
+                "[research_with_the_news: using "
+                f"{requested_articles} article(s) per search as requested]"
+            )
+        else:
+            log(
+                "[research_with_the_news: using the default "
+                f"{RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION} article(s) "
+                "per search]"
+            )
         source = classify_research_with_news_source(
             topic, log, accumulated_context
         )
@@ -310,7 +333,10 @@ class HandlerResearchMixin:
             "doctor": "doctor article",
         }.get(source, "news article")
         wikipedia_fallback = ""
-        per_question_limit = RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION
+        per_question_limit = (
+            requested_articles
+            or RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION
+        )
 
         def collect_articles(
             results: list[dict], question: str, noun: str
@@ -661,5 +687,5 @@ from .answer import build_answer_annotations
 from .article import _iterative_paragraph_chunks
 from .config import SOURCE_OLLAMA
 from .conversation import format_conversation
-from .news_research import RESEARCH_WITH_NEWS_ANSWER_PROMPT, RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION, RESEARCH_WITH_NEWS_MODEL, build_research_with_news_context, classify_research_with_news_source, plan_research_with_doctor_profile, plan_research_with_news_questions, research_with_news_context_is_sufficient, search_research_with_doctor, search_research_with_news, search_research_with_wikipedia
+from .news_research import RESEARCH_WITH_NEWS_ANSWER_PROMPT, RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION, RESEARCH_WITH_NEWS_MODEL, build_research_with_news_context, classify_research_with_news_source, plan_research_with_doctor_profile, plan_research_with_news_questions, research_with_news_context_is_sufficient, research_with_news_requested_article_count, research_with_news_topic_without_count, search_research_with_doctor, search_research_with_news, search_research_with_wikipedia
 from .retrieval import chunk_title, chunk_url

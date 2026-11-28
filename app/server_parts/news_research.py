@@ -37,7 +37,9 @@ RESEARCH_WITH_NEWS_MODEL = os.environ.get(
 
 RESEARCH_WITH_NEWS_QUESTIONS = 1
 
-RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION = 4
+RESEARCH_WITH_NEWS_ARTICLES_PER_QUESTION = 2
+
+RESEARCH_WITH_NEWS_MAX_ARTICLES_PER_QUESTION = 20
 
 RESEARCH_WITH_NEWS_DOCTOR_TITLE_CANDIDATES = 20
 
@@ -76,6 +78,64 @@ RESEARCH_WITH_NEWS_HOSPITAL_STOPWORDS = {
 RESEARCH_WITH_NEWS_ARTICLE_CHARS = 1800
 
 RESEARCH_WITH_NEWS_CONTEXT_CHARS = 14000
+
+# A question can ask for a specific number of stories, for example
+# "search 5 articles", "5 sources", or "3 news stories in the news before
+# getting the answer". The number is read from the question and used as the
+# per-search article limit. Without an explicit number the limit is the faster
+# default of two stories.
+RESEARCH_WITH_NEWS_ARTICLE_COUNT_RE = re.compile(
+    r"\b(\d{1,2})\s+(?:[A-Za-z-]+\s+){0,3}"
+    r"(?:articles?|sources?|stories|results?)\b",
+    re.IGNORECASE,
+)
+
+RESEARCH_WITH_NEWS_ARTICLE_INSTRUCTION_RE = re.compile(
+    r"\b(?:in\s+the\s+news|from\s+the\s+news|"
+    r"before\s+getting\s+the\s+answer|before\s+answering|"
+    r"before\s+the\s+answer)\b",
+    re.IGNORECASE,
+)
+
+
+def research_with_news_requested_article_count(text: str) -> int | None:
+    """Return an explicitly requested article count from a question."""
+    for match in RESEARCH_WITH_NEWS_ARTICLE_COUNT_RE.finditer(
+        str(text or "")
+    ):
+        try:
+            count = int(match.group(1))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= count <= RESEARCH_WITH_NEWS_MAX_ARTICLES_PER_QUESTION:
+            return count
+    return None
+
+
+def research_with_news_topic_without_count(text: str) -> str:
+    """Remove the article-count instruction so it does not become a keyword."""
+    original = " ".join(str(text or "").split())
+    cleaned = RESEARCH_WITH_NEWS_ARTICLE_COUNT_RE.sub(" ", original)
+    cleaned = RESEARCH_WITH_NEWS_ARTICLE_INSTRUCTION_RE.sub(" ", cleaned)
+    cleaned = re.sub(
+        r"^\s*(?:please\s+)?(?:search|find|fetch|get|read|use|pull|"
+        r"show(?:\s+me)?|give(?:\s+me)?)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"^\s*(?:the\s+)?(?:top|latest|newest|recent)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"^\s*(?:for|about|on|of)\s+", "", cleaned, flags=re.IGNORECASE
+    )
+    cleaned = " ".join(cleaned.split()).strip(" ,.;:")
+    return cleaned or original
+
 
 RESEARCH_WITH_NEWS_QUESTION_PROMPT = """You are planning a news search about a topic.
 

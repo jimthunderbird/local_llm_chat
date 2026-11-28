@@ -4,6 +4,13 @@ hospital_map {
   UCSF: ucsf.edu, ucsfhealth.org
 }
 
+task.number_of_news_to_search_in_question (completed) {
+  when RESEARCH_WITH_NEWS_MODE is on:
+  - when asking a question, please add the following support:
+    - if the question has instructions like: search N articles, N articles, N sources, search N articles in the news before getting the answer
+  - default news source should be 2 instead of 4, the goal is to return answer faster
+}
+
 task.followup_question_logic_refactor (completed) {
   for follow up question, we should plan for only 1 related question only, and pick top 4 search results, answer should be 100-150 words
 }
