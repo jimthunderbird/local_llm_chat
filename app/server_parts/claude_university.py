@@ -16,7 +16,7 @@ CLAUDE_UNIVERSITY_USER_AGENT = (
 )
 CLAUDE_UNIVERSITY_MODEL = chat.ANSWER_MODEL
 CLAUDE_UNIVERSITY_NUM_CTX = chat.ANSWER_NUM_CTX
-CLAUDE_UNIVERSITY_CANDIDATES = 6
+CLAUDE_UNIVERSITY_CANDIDATES = 10
 CLAUDE_UNIVERSITY_TOP_PAGES = 3
 CLAUDE_UNIVERSITY_PAGE_BUDGET_CHARS = 9_000
 CLAUDE_UNIVERSITY_CONTEXT_BUDGET_CHARS = 27_000
@@ -98,6 +98,15 @@ CLAUDE_UNIVERSITY_STOPWORDS = {
     "much", "many", "long", "often", "best", "good", "difference",
     "between", "work", "works", "working",
     "claude", "anthropic",
+}
+
+CLAUDE_UNIVERSITY_TERM_EXPANSIONS = {
+    "mcp": ("model", "context", "protocol"),
+    "llm": ("large", "language", "model"),
+    "api": ("application", "programming", "interface"),
+    "sdk": ("software", "development", "kit"),
+    "cli": ("command", "line", "interface"),
+    "rag": ("retrieval", "augmented", "generation"),
 }
 
 CLAUDE_UNIVERSITY_ANSWER_PROMPT = """You are Claude University, an assistant that answers questions about Claude using only claude.com and academy.claude.com as the source of truth.
@@ -236,6 +245,17 @@ def _claude_university_terms(question: str) -> list[str]:
     return terms
 
 
+def _claude_university_expanded_terms(terms: list[str]) -> list[str]:
+    expanded = list(terms)
+    seen = set(terms)
+    for term in terms:
+        for extra in CLAUDE_UNIVERSITY_TERM_EXPANSIONS.get(term, ()):
+            if extra not in seen:
+                seen.add(extra)
+                expanded.append(extra)
+    return expanded
+
+
 def _claude_university_variants(token: str) -> set[str]:
     token = token.lower()
     variants = {token}
@@ -253,6 +273,7 @@ def _claude_university_rank_urls(
 ) -> list[str]:
     urls = _claude_university_sitemap()
     lower_question = question.lower()
+    ranking_terms = _claude_university_expanded_terms(terms)
     overview_intent = any(
         phrase in lower_question
         for phrase in (
@@ -271,15 +292,18 @@ def _claude_university_rank_urls(
             token for token in re.split(r"[^a-z0-9]+", path.lower()) if token
         ]
         score = 0.0
-        for term in terms:
+        for term in ranking_terms:
             for variant in _claude_university_variants(term):
                 if variant in path_tokens:
                     score += 8.0
                 elif len(variant) >= 4 and variant in path:
                     score += 3.0
-        if path == "" and overview_intent:
+        # Root/overview boosts are only for genuinely broad questions. A
+        # question with a concrete subject ("what is MCP") must search for
+        # that subject instead of returning the generic homepage.
+        if not terms and path == "" and overview_intent:
             score += 100.0
-        if path == "product/overview" and overview_intent:
+        if not terms and path == "product/overview" and overview_intent:
             score += 80.0
         if path == "pricing" and pricing_intent:
             score += 80.0
@@ -416,6 +440,21 @@ def _claude_university_page_score(
                 score += 25.0
             if text_hits:
                 score += min(text_hits, 8)
+    for term in _claude_university_expanded_terms(terms):
+        if term in terms:
+            continue
+        for variant in _claude_university_variants(term):
+            if len(variant) <= 3:
+                pattern = rf"\b{re.escape(variant)}\b"
+                title_hits = len(re.findall(pattern, title))
+                text_hits = len(re.findall(pattern, text))
+            else:
+                title_hits = title.count(variant)
+                text_hits = text.count(variant)
+            if title_hits:
+                score += 8.0
+            if text_hits:
+                score += min(text_hits, 4)
     # High-level product and pricing pages should not lose to long blog posts
     # that happen to repeat the same words more often.
     if path == "pricing" and any(
@@ -423,7 +462,7 @@ def _claude_university_page_score(
         for word in ("price", "pricing", "cost", "plan", "subscription", "free")
     ):
         score += 500.0
-    if path in {"", "product/overview"} and any(
+    if not terms and path in {"", "product/overview"} and any(
         phrase in lower_question
         for phrase in (
             "what is", "what are", "what can", "who is", "who are",

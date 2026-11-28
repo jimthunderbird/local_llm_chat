@@ -3,6 +3,14 @@ source {
   - https://academy.claude.com/
 }
 
+task.deep_searching (completed) {
+  when i ask a question: what is MCP
+  I expect the {source should contain a lot of information 
+  but i got: 
+  "The excerpts do not define or explain what MCP is. What is missing is any description of what MCP stands for or what it does"
+  please do deep searching on the {sources} and find the answer to the question
+}
+
 task (completed) {
   update {source}
 }
