@@ -272,6 +272,26 @@
     background: #122131;
     font-weight: 700;
   }
+  /* /help renders real tables so command names keep their exact spelling
+     (including underscores) instead of passing through inline Markdown. */
+  .help-tables h3 {
+    margin: 1.1em 0 .45em;
+    color: var(--accent);
+    font-size: 1.05em;
+  }
+  .help-tables h3:first-of-type { margin-top: .2em; }
+  .help-tables p { margin: .2em 0 .6em; color: var(--dim); }
+  .help-tables table { width: 100%; }
+  .help-tables th:first-child,
+  .help-tables td:first-child {
+    width: min(18rem, 34vw);
+    white-space: nowrap;
+  }
+  .help-tables td:first-child code {
+    color: var(--accent-2);
+    font-weight: 700;
+  }
+  .help-tables td:last-child { overflow-wrap: anywhere; }
   .markdown tbody tr:nth-child(even) {
     background: rgba(255, 255, 255, .025);
   }
@@ -8771,6 +8791,8 @@ function makeEntry(kind, options = {}) {
     systemDesignCount: 0,
     systemDesignDone: false,
     systemDesignError: "",
+    helpCommands: [],
+    helpKeyboard: [],
     dictionaryHistoryItems: [],
     videos: [],
     videosKeyword: "",
@@ -8799,6 +8821,7 @@ function makeEntry(kind, options = {}) {
     newsEl: document.createElement("div"),
     changelogEl: document.createElement("div"),
     systemDesignEl: document.createElement("div"),
+    helpEl: document.createElement("div"),
     dictionaryHistoryEl: document.createElement("div"),
     el: document.createElement("div"),
     logsEl: document.createElement("div"),
@@ -8903,6 +8926,8 @@ function makeEntry(kind, options = {}) {
   entry.changelogEl.hidden = true;
   entry.systemDesignEl.className = "news-list system-design-list";
   entry.systemDesignEl.hidden = true;
+  entry.helpEl.className = "markdown help-tables";
+  entry.helpEl.hidden = true;
   entry.dictionaryHistoryEl.className = "news-list dictionary-history";
   entry.dictionaryHistoryEl.hidden = true;
   entry.videosEl = document.createElement("div");
@@ -8926,6 +8951,7 @@ function makeEntry(kind, options = {}) {
   entry.bodyEl.appendChild(entry.newsEl);
   entry.bodyEl.appendChild(entry.changelogEl);
   entry.bodyEl.appendChild(entry.systemDesignEl);
+  entry.bodyEl.appendChild(entry.helpEl);
   entry.bodyEl.appendChild(entry.dictionaryHistoryEl);
   entry.bodyEl.appendChild(entry.videosEl);
   entry.bodyEl.appendChild(entry.booksEl);
@@ -9040,6 +9066,7 @@ function renderEntry(entry) {
   renderNewsList(entry);
   renderChangelogList(entry);
   renderSystemDesignList(entry);
+  renderHelpTables(entry);
   renderDictionaryHistoryList(entry);
   renderVideoResults(entry);
   renderBookResults(entry);
@@ -9743,6 +9770,87 @@ function renderSystemDesignList(entry) {
       });
       container.appendChild(row);
     }
+  }
+}
+
+function renderHelpTables(entry) {
+  const container = entry.helpEl;
+  if (!container) return;
+  container.textContent = "";
+  const commands = Array.isArray(entry.helpCommands) ? entry.helpCommands : [];
+  const keyboard = Array.isArray(entry.helpKeyboard) ? entry.helpKeyboard : [];
+  if (!commands.length && !keyboard.length) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+
+  const makeTable = (headers, rows, firstIsCode) => {
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    for (const header of headers) {
+      const th = document.createElement("th");
+      th.textContent = header;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = document.createElement("tbody");
+    for (const row of rows) {
+      const tr = document.createElement("tr");
+      row.forEach((value, index) => {
+        const td = document.createElement("td");
+        if (firstIsCode && index === 0) {
+          const code = document.createElement("code");
+          code.textContent = String(value || "");
+          td.appendChild(code);
+        } else {
+          td.textContent = String(value || "");
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    return table;
+  };
+
+  if (commands.length) {
+    const note = document.createElement("p");
+    note.textContent = `${commands.length} commands available.`;
+    container.appendChild(note);
+    const heading = document.createElement("h3");
+    heading.textContent = "Commands";
+    container.appendChild(heading);
+    const scroll = document.createElement("div");
+    scroll.className = "table-scroll help-table-scroll";
+    scroll.appendChild(
+      makeTable(
+        ["Command", "Description"],
+        commands.map((command) => [
+          command.name,
+          command.description,
+        ]),
+        true
+      )
+    );
+    container.appendChild(scroll);
+  }
+  if (keyboard.length) {
+    const heading = document.createElement("h3");
+    heading.textContent = "Keyboard";
+    container.appendChild(heading);
+    const scroll = document.createElement("div");
+    scroll.className = "table-scroll help-table-scroll";
+    scroll.appendChild(
+      makeTable(
+        ["Key", "Action"],
+        keyboard.map((item) => [item.key, item.action]),
+        true
+      )
+    );
+    container.appendChild(scroll);
   }
 }
 
@@ -23679,6 +23787,8 @@ function submitText(text, fromChoice = false) {
                           ? "Math Tutor"
                           : commandName === "changelog"
                             ? "Changelog"
+                            : commandName === "help"
+                            ? "Help"
                             : commandName === "system_design_and_architecture"
                             ? "System Design"
                             : commandName === "sat"
@@ -23826,6 +23936,11 @@ function submitText(text, fromChoice = false) {
         return;
       }
       addSystemDesignEvent(entry, data || {});
+    },
+    help: (data) => {
+      entry.helpCommands = Array.isArray(data?.commands) ? data.commands : [];
+      entry.helpKeyboard = Array.isArray(data?.keyboard) ? data.keyboard : [];
+      scheduleRender(entry);
     },
     dictionary_history: (data) => {
       entry.dictionaryHistoryItems = Array.isArray(data?.items)

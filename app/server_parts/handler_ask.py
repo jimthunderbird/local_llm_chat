@@ -1656,27 +1656,41 @@ class HandlerAskMixin:
             )
 
     def _command_help(self) -> None:
-        lines = ["", "Commands:"]
-        for name, description in sorted(WEB_COMMANDS.items()):
-            lines.append(f"  {name:<20} {description}")
-        lines.extend(
-            [
-                "",
-                "Keyboard:",
-                "  Esc          normal mode        i / a / A     insert",
-                "  h / l / 0 / $                 move left / right / start / end",
-                "  w / b                        move by word",
-                "  x / dw / dd / D              delete char / word / line / to end",
-                "  v / V                        visual / visual-line mode",
-                "  u                            undo",
-                "  Tab                          complete command or transcript",
-                "  Up / Down, or k / j          previous / next history entry",
-                "  Click any word in an answer  open a streaming /dict popup",
-                "",
-            ]
+        """Send the command catalogue and keyboard shortcuts as tables."""
+        keyboard = [
+            {"key": "Esc", "action": "switch to normal mode"},
+            {"key": "i / a / A", "action": "switch to insert mode"},
+            {"key": "h / l / 0 / $", "action": "move left / right / start / end"},
+            {"key": "w / b", "action": "move by word"},
+            {
+                "key": "x / dw / dd / D",
+                "action": "delete a character / word / line / to end",
+            },
+            {"key": "v / V", "action": "visual / visual-line mode"},
+            {"key": "u", "action": "undo"},
+            {"key": "Tab", "action": "complete a command or transcript"},
+            {
+                "key": "Up / Down, or k / j",
+                "action": "previous / next history entry",
+            },
+            {
+                "key": "Click any word in an answer",
+                "action": "open a streaming /dict popup",
+            },
+            {"key": "Ctrl+C", "action": "cancel a streaming answer"},
+            {"key": "Cmd/Ctrl+K", "action": "clear the console"},
+            {"key": "F1", "action": "open or close the help panel"},
+        ]
+        self._sse(
+            "help",
+            {
+                "commands": [
+                    {"name": name, "description": str(description)}
+                    for name, description in sorted(WEB_COMMANDS.items())
+                ],
+                "keyboard": keyboard,
+            },
         )
-        self._sse_text("output", "\n".join(lines))
-
 
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.

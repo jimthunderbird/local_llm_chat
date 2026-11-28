@@ -1,0 +1,6 @@
+task (completed) {
+  for command /help {
+    - display the command name and description in a table format
+    - it should be visually pleasing and informative
+  }
+}
