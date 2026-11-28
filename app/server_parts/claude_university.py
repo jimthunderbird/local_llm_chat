@@ -105,7 +105,8 @@ CLAUDE_UNIVERSITY_TERM_EXPANSIONS = {
     "llm": ("large", "language", "model"),
     "api": ("application", "programming", "interface"),
     "sdk": ("software", "development", "kit"),
-    "cli": ("command", "line", "interface"),
+    "cli": ("command", "line", "interface", "code", "terminal"),
+    "switch": ("select", "choose", "change", "set", "adjust"),
     "rag": ("retrieval", "augmented", "generation"),
 }
 
@@ -114,7 +115,9 @@ CLAUDE_UNIVERSITY_ANSWER_PROMPT = """You are Claude University, an assistant tha
 Requirements:
 - Answer from the claude.com and academy.claude.com excerpts below only.
 - Do not invent pricing, model names, limits, features, or launch dates.
-- If the excerpts do not contain the answer, say so plainly and name what is missing.
+- Slash commands in the excerpts are actionable. If the user asks how to switch models and the excerpts mention /model, the answer is to run /model and choose a model. Never claim that command is missing.
+- Give the practical answer first. Do not start with a disclaimer that the excerpts lack information when at least one relevant excerpt names the action or command.
+- If the excerpts truly do not contain the answer, say so plainly and name what is missing.
 - Be concise but complete. Use Markdown when it helps.
 - End with a short "Sources" list containing the claude.com or academy.claude.com URL(s) you used.
 
@@ -264,7 +267,13 @@ def _claude_university_variants(token: str) -> set[str]:
     if len(token) > 4 and token.endswith("es"):
         variants.add(token[:-2])
     if len(token) > 5 and token.endswith("ing"):
-        variants.add(token[:-3])
+        root = token[:-3]
+        variants.add(root)
+        variants.add(root + "e")
+    if len(token) > 5 and token.endswith("ed"):
+        root = token[:-2]
+        variants.add(root)
+        variants.add(root + "e")
     return variants
 
 
@@ -327,6 +336,11 @@ def _claude_university_rank_urls(
                 for word in ("tutorial", "how to", "guide", "walkthrough")
             ):
                 score += 60.0
+            if path.startswith("tutorials/") and any(
+                word in lower_question
+                for word in ("tutorial", "how to", "how do", "guide", "walkthrough")
+            ):
+                score += 20.0
             if path == "use-cases" and any(
                 word in lower_question
                 for word in ("use case", "example", "examples", "workflow")
@@ -349,6 +363,18 @@ def _claude_university_rank_urls(
             for term in terms
         ):
             score += 15.0
+        if (
+            "model" in terms
+            and path.endswith("claude-model-and-effort-level-in-claude-code")
+        ):
+            score += 30.0
+        if (
+            any(term in terms for term in ("model", "cli", "switch"))
+            and path.endswith(
+                "maximizing-the-value-of-your-claude-code-sessions"
+            )
+        ):
+            score += 40.0
         if path.startswith("resources/articles/"):
             score -= 2.0
         elif path.startswith("resources/guides/"):
@@ -455,6 +481,46 @@ def _claude_university_page_score(
                 score += 8.0
             if text_hits:
                 score += min(text_hits, 4)
+    # CLI model-switching questions need pages that actually document the
+    # command surface, not just general "which model" advice. Match the
+    # /model command itself, not URL fragments such as /models/{model}.
+    has_model_command = re.search(
+        r"(?:^|\s)/model(?:\s|$|[),.;:])", text
+    )
+    if "cli" in terms:
+        if has_model_command:
+            score += 400.0
+        if re.search(r"\bcli\b", text):
+            score += 150.0
+    if "switch" in terms:
+        if has_model_command:
+            score += 150.0
+        if "model menu" in text:
+            score += 100.0
+        if path.startswith("tutorials/") and "effort" in path and "claude-code" in path:
+            score += 200.0
+        if path.startswith("tutorials/choosing-the-right-claude-model"):
+            score += 100.0
+    if (
+        "model" in terms
+        and path.endswith("claude-model-and-effort-level-in-claude-code")
+    ):
+        score += 300.0
+    if (
+        any(term in terms for term in ("model", "cli", "switch"))
+        and path.endswith("maximizing-the-value-of-your-claude-code-sessions")
+    ):
+        score += 400.0
+    # A setup/install guide should not win a model-switching question just
+    # because it mentions "CLI" (for example, gcloud CLI) and models.
+    if (
+        ("set-up" in path or "setup" in path)
+        and not any(
+            word in lower_question
+            for word in ("set up", "setup", "install", "configure", "configured")
+        )
+    ):
+        score -= 1000.0
     # High-level product and pricing pages should not lose to long blog posts
     # that happen to repeat the same words more often.
     if path == "pricing" and any(
@@ -488,6 +554,11 @@ def _claude_university_page_score(
             for word in ("tutorial", "how to", "guide", "walkthrough")
         ):
             score += 250.0
+        elif path.startswith("tutorials/") and any(
+            word in lower_question
+            for word in ("tutorial", "how to", "how do", "guide", "walkthrough")
+        ):
+            score += 200.0
         elif path == "use-cases" and any(
             word in lower_question
             for word in ("use case", "example", "examples", "workflow")

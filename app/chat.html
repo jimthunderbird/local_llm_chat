@@ -23751,10 +23751,12 @@ function submitText(text, fromChoice = false) {
     || commandName === "changelog" || commandName === "dictionary_history";
 
   const isCommand = question.startsWith("/");
-  // MoonBit questions are answers, not commands, but they must not drag the
-  // viewport down while the documentation answer streams. Pin the answer to
-  // its start instead, just like a command result.
+  // MoonBit and Claude University questions are answers, not commands, but
+  // they must not drag the viewport down while the answer streams. Pin the
+  // answer to its start instead, just like a command result.
   const moonbitAnswer = !isCommand && Boolean(appState?.moonbit_mode);
+  const claudeUniversityAnswer = !isCommand
+    && Boolean(appState?.claude_university_mode);
   // /write_a_book streams a long research log before writing any chapter.
   // Unlike result-list commands, it must follow the stream so the user can
   // see which news URLs are being fetched and whether each fetch succeeded.
@@ -23765,7 +23767,11 @@ function submitText(text, fromChoice = false) {
     // every log/output update to the bottom.
     stickToBottom = false;
   }
-  addUserEcho(question, image, !isCommand && !moonbitAnswer);
+  addUserEcho(
+    question,
+    image,
+    !isCommand && !moonbitAnswer && !claudeUniversityAnswer
+  );
   // /ask answers are plain text like a regular assistant reply: keep every
   // word clickable for /dict and omit the command "Output" heading.
   // /research_with_the_news <topic> likewise streams an answer, not a command
@@ -23839,6 +23845,7 @@ function submitText(text, fromChoice = false) {
     || commandName === "wiki_article"
     || pinsNewsSearch
     || moonbitAnswer
+    || claudeUniversityAnswer
   ) {
     // Every command result is anchored at its start and never follows the
     // stream. This replaces the old per-command allowlist. /write_a_book is

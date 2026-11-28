@@ -3,6 +3,17 @@ source {
   - https://academy.claude.com/
 }
 
+task.bug (completed) {
+  question: how to switch to different model in cli
+  expect: enough information from {source}
+  actual: The excerpts don't contain instructions for switching models specifically in a CLI
+  please fix it in a systematic way
+}
+
+task.no_scroll_on_answer_streaming (completed) {
+  do not scroll when answer is streaming
+}
+
 task.deep_searching (completed) {
   when i ask a question: what is MCP
   I expect the {source should contain a lot of information 
