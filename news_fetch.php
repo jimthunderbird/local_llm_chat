@@ -4702,8 +4702,13 @@ function wpFeedUrl(string $baseUrl, int $limit): string
  * Lazily fetch the selected sources, yielding (source key, source label,
  * feed label, stories, warning) tuples as each feed arrives.
  */
-function storyStream(array $sourceKeys, ?int $limit, ?string $section, bool $lazy = false): Generator
-{
+function storyStream(
+    array $sourceKeys,
+    ?int $limit,
+    ?string $section,
+    bool $lazy = false,
+    bool $streamEachStory = false
+): Generator {
     $seen = [];
     $total = 0;
 
@@ -4842,21 +4847,48 @@ function storyStream(array $sourceKeys, ?int $limit, ?string $section, bool $laz
                 // what is already cached; the detail modal loads the rest.
                 $selected = enrichStoryContent($selected, $sourceKey, false, true);
                 $selected = enrichStoryImages($selected, $sourceKey, true);
+                // Replace Google News redirect wrappers before either the web
+                // UI or the human reader sees them.
+                $selected = resolveGoogleNewsStoryLinks($selected, $sourceKey);
+                yield [
+                    'source_key' => $sourceKey,
+                    'source_label' => $source['label'],
+                    'feed_label' => $feed['label'],
+                    'stories' => $selected,
+                    'warning' => null,
+                ];
+            } elseif ($streamEachStory) {
+                // JSON consumers need progress while article pages are still
+                // being fetched. Enrich and yield each selected story on its
+                // own so news_fetch.php can flush an item as soon as its body
+                // is ready instead of waiting for the whole batch.
+                foreach ($selected as $story) {
+                    $one = enrichStoryContent([$story], $sourceKey);
+                    $one = enrichStoryImages($one, $sourceKey);
+                    $one = resolveGoogleNewsStoryLinks($one, $sourceKey);
+                    yield [
+                        'source_key' => $sourceKey,
+                        'source_label' => $source['label'],
+                        'feed_label' => $feed['label'],
+                        'stories' => $one,
+                        'warning' => null,
+                    ];
+                }
             } else {
                 $selected = enrichStoryContent($selected, $sourceKey);
                 $selected = enrichStoryImages($selected, $sourceKey);
+                // Replace Google News redirect wrappers before either the web
+                // UI or the human reader sees them. This also repairs a wrapper
+                // link that came from an older article-cache entry.
+                $selected = resolveGoogleNewsStoryLinks($selected, $sourceKey);
+                yield [
+                    'source_key' => $sourceKey,
+                    'source_label' => $source['label'],
+                    'feed_label' => $feed['label'],
+                    'stories' => $selected,
+                    'warning' => null,
+                ];
             }
-            // Replace Google News redirect wrappers before either the web UI
-            // or the human reader sees them. This also repairs a wrapper link
-            // that came from an older article-cache entry.
-            $selected = resolveGoogleNewsStoryLinks($selected, $sourceKey);
-            yield [
-                'source_key' => $sourceKey,
-                'source_label' => $source['label'],
-                'feed_label' => $feed['label'],
-                'stories' => $selected,
-                'warning' => null,
-            ];
 
             if ($limit !== null && $total >= $limit) {
                 return;
@@ -5139,7 +5171,13 @@ function main(array $argv): int
         }
     }
 
-    $stream = storyStream($sourceKeys, $limit, $section, $lazy);
+    $stream = storyStream(
+        $sourceKeys,
+        $limit,
+        $section,
+        $lazy,
+        $json && !$lazy
+    );
     if ($json) {
         streamJson($stream, $sourceKeys, $limit);
     } else {

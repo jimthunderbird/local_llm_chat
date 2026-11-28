@@ -4,6 +4,12 @@ hospital_map {
   UCSF: ucsf.edu, ucsfhealth.org
 }
 
+task.source_fetching_progress_streaming (completed) {
+  reference task.source_fetching_progress:
+  - as we find sources one by one, please stream the progress of the source right away
+    the goal is to let the user know that what is being done instead of waiting for a long time to get all the information at once
+}
+
 task.article_loader_model (completed) {
   when click on each news url in the "sources" modal, instead of going to the actual website, open it in the article loading modal
 }
