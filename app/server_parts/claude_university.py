@@ -1,4 +1,4 @@
-"""claude.com documentation search for the /claude_university chat mode."""
+"""claude.com and academy.claude.com search for /claude_university."""
 
 from __future__ import annotations
 
@@ -6,6 +6,10 @@ from .core import *
 
 CLAUDE_UNIVERSITY_BASE = "https://claude.com/"
 CLAUDE_UNIVERSITY_SITEMAP_URL = "https://claude.com/sitemap.xml"
+CLAUDE_UNIVERSITY_ACADEMY_BASE = "https://academy.claude.com/"
+CLAUDE_UNIVERSITY_ACADEMY_SITEMAP_URL = (
+    "https://academy.claude.com/sitemap.xml"
+)
 CLAUDE_UNIVERSITY_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -28,6 +32,14 @@ CLAUDE_UNIVERSITY_FALLBACK_URLS = (
     "https://claude.com/skills",
     "https://claude.com/platform/api",
     "https://claude.com/features/artifacts",
+    "https://academy.claude.com/",
+    "https://academy.claude.com/courses",
+    "https://academy.claude.com/tutorials",
+    "https://academy.claude.com/use-cases",
+    "https://academy.claude.com/products/claude",
+    "https://academy.claude.com/products/code",
+    "https://academy.claude.com/products/cowork",
+    "https://academy.claude.com/products/platform",
 )
 
 CLAUDE_UNIVERSITY_ALLOWED_EXACT = {
@@ -55,8 +67,27 @@ CLAUDE_UNIVERSITY_ALLOWED_PREFIXES = (
     "features/",
 )
 CLAUDE_UNIVERSITY_LANGUAGE_PREFIXES = {"de", "fr", "es", "it", "ja", "ko"}
+CLAUDE_UNIVERSITY_ACADEMY_LANGUAGE_PREFIXES = {
+    "de", "es", "fr", "ja", "ko", "zh-CN", "zh-TW",
+}
+CLAUDE_UNIVERSITY_ACADEMY_ALLOWED_EXACT = {
+    "",
+    "all",
+    "courses",
+    "tutorials",
+    "use-cases",
+}
+CLAUDE_UNIVERSITY_ACADEMY_ALLOWED_PREFIXES = (
+    "courses/",
+    "tutorials/",
+    "use-cases/",
+    "collections/",
+    "products/",
+    "help/",
+)
 
 CLAUDE_UNIVERSITY_STOPWORDS = {
+    "up",
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
     "to", "of", "and", "or", "for", "in", "on", "with", "how", "what",
     "why", "when", "where", "which", "who", "can", "could", "would",
@@ -69,14 +100,14 @@ CLAUDE_UNIVERSITY_STOPWORDS = {
     "claude", "anthropic",
 }
 
-CLAUDE_UNIVERSITY_ANSWER_PROMPT = """You are Claude University, an assistant that answers questions about Claude using only claude.com as the source of truth.
+CLAUDE_UNIVERSITY_ANSWER_PROMPT = """You are Claude University, an assistant that answers questions about Claude using only claude.com and academy.claude.com as the source of truth.
 
 Requirements:
-- Answer from the claude.com excerpts below only.
+- Answer from the claude.com and academy.claude.com excerpts below only.
 - Do not invent pricing, model names, limits, features, or launch dates.
 - If the excerpts do not contain the answer, say so plainly and name what is missing.
 - Be concise but complete. Use Markdown when it helps.
-- End with a short "Sources" list containing the claude.com URL(s) you used.
+- End with a short "Sources" list containing the claude.com or academy.claude.com URL(s) you used.
 
 <claude_com_excerpts>
 {context}
@@ -107,8 +138,14 @@ def _claude_university_get(url: str) -> requests.Response:
 
 
 def _claude_university_path(url: str) -> str:
-    path = re.sub(r"^https?://claude\.com/?", "", str(url or ""))
+    path = re.sub(
+        r"^https?://(?:academy\.)?claude\.com/?", "", str(url or "")
+    )
     return path.strip("/")
+
+
+def _claude_university_is_academy(url: str) -> bool:
+    return str(url or "").startswith(CLAUDE_UNIVERSITY_ACADEMY_BASE)
 
 
 def _claude_university_allowed(url: str) -> bool:
@@ -123,6 +160,21 @@ def _claude_university_allowed(url: str) -> bool:
     return any(path.startswith(prefix) for prefix in CLAUDE_UNIVERSITY_ALLOWED_PREFIXES)
 
 
+def _claude_university_academy_allowed(url: str) -> bool:
+    path = _claude_university_path(url)
+    if not path:
+        return True
+    first = path.split("/", 1)[0]
+    if first in CLAUDE_UNIVERSITY_ACADEMY_LANGUAGE_PREFIXES:
+        return False
+    if path in CLAUDE_UNIVERSITY_ACADEMY_ALLOWED_EXACT:
+        return True
+    return any(
+        path.startswith(prefix)
+        for prefix in CLAUDE_UNIVERSITY_ACADEMY_ALLOWED_PREFIXES
+    )
+
+
 def _claude_university_sitemap() -> list[str]:
     global _CLAUDE_UNIVERSITY_SITEMAP_CACHE
     global _CLAUDE_UNIVERSITY_SITEMAP_LOADED_AT
@@ -134,26 +186,36 @@ def _claude_university_sitemap() -> list[str]:
             < CLAUDE_UNIVERSITY_SITEMAP_TTL_SECONDS
         ):
             return list(_CLAUDE_UNIVERSITY_SITEMAP_CACHE)
-        try:
-            response = _claude_university_get(
-                CLAUDE_UNIVERSITY_SITEMAP_URL
-            )
-            urls = re.findall(r"<loc>(.*?)</loc>", response.text)
-        except RuntimeError:
-            urls = []
         selected: list[str] = []
         seen: set[str] = set()
-        for raw_url in urls:
-            url = html.unescape(str(raw_url or "").strip())
-            if not url.startswith(CLAUDE_UNIVERSITY_BASE):
-                continue
-            if not _claude_university_allowed(url):
-                continue
-            key = url.rstrip("/") or CLAUDE_UNIVERSITY_BASE
-            if key in seen:
-                continue
-            seen.add(key)
-            selected.append(key)
+        for sitemap_url, base, predicate in (
+            (
+                CLAUDE_UNIVERSITY_SITEMAP_URL,
+                CLAUDE_UNIVERSITY_BASE,
+                _claude_university_allowed,
+            ),
+            (
+                CLAUDE_UNIVERSITY_ACADEMY_SITEMAP_URL,
+                CLAUDE_UNIVERSITY_ACADEMY_BASE,
+                _claude_university_academy_allowed,
+            ),
+        ):
+            try:
+                response = _claude_university_get(sitemap_url)
+                urls = re.findall(r"<loc>(.*?)</loc>", response.text)
+            except RuntimeError:
+                urls = []
+            for raw_url in urls:
+                url = html.unescape(str(raw_url or "").strip())
+                if not url.startswith(base):
+                    continue
+                if not predicate(url):
+                    continue
+                key = url.rstrip("/") or base
+                if key in seen:
+                    continue
+                seen.add(key)
+                selected.append(key)
         if not selected:
             selected = list(CLAUDE_UNIVERSITY_FALLBACK_URLS)
         _CLAUDE_UNIVERSITY_SITEMAP_CACHE = selected
@@ -229,6 +291,32 @@ def _claude_university_rank_urls(
             for term in terms
         ):
             score += 30.0
+        if _claude_university_is_academy(url):
+            lower_question = question.lower()
+            if path == "courses" and any(
+                word in lower_question
+                for word in ("course", "learn", "training", "curriculum")
+            ):
+                score += 60.0
+            if path == "tutorials" and any(
+                word in lower_question
+                for word in ("tutorial", "how to", "guide", "walkthrough")
+            ):
+                score += 60.0
+            if path == "use-cases" and any(
+                word in lower_question
+                for word in ("use case", "example", "examples", "workflow")
+            ):
+                score += 60.0
+            if path.startswith("products/") and any(
+                term in path_tokens or (
+                    len(term) >= 4 and term in path
+                )
+                for term in terms
+            ):
+                score += 25.0
+            if path.startswith("courses/"):
+                score += 4.0
         if path.startswith("product/") and any(
             term in path_tokens or any(
                 variant in path_tokens
@@ -350,6 +438,26 @@ def _claude_university_page_score(
         term in path for term in terms
     ):
         score += 250.0
+    if _claude_university_is_academy(page["url"]):
+        if path == "courses" and any(
+            word in lower_question
+            for word in ("course", "learn", "training", "curriculum")
+        ):
+            score += 250.0
+        elif path == "tutorials" and any(
+            word in lower_question
+            for word in ("tutorial", "how to", "guide", "walkthrough")
+        ):
+            score += 250.0
+        elif path == "use-cases" and any(
+            word in lower_question
+            for word in ("use case", "example", "examples", "workflow")
+        ):
+            score += 250.0
+        elif path.startswith("products/") and any(
+            term in path for term in terms
+        ):
+            score += 200.0
     return score
 
 

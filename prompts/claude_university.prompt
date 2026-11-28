@@ -1,4 +1,11 @@
-source: https://claude.com/
+source {
+  - https://claude.com/
+  - https://academy.claude.com/
+}
+
+task (completed) {
+  update {source}
+}
 
 task (completed) {
   create command /claude_university {

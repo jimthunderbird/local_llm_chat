@@ -47,8 +47,9 @@ class HandlerClaudeUniversityMixin:
             self._sse_text(
                 "output",
                 "\nClaude University mode is on. Ask about Claude, Claude "
-                "Code, Cowork, Skills, pricing, or the Claude Platform; "
-                "answers use https://claude.com/ as the source of truth. "
+                "Code, Cowork, Skills, pricing, the Claude Platform, or "
+                "Claude Academy; answers use https://claude.com/ and "
+                "https://academy.claude.com/ as the source of truth. "
                 "Use /claude_university off to return to normal chat.\n",
             )
             return
@@ -110,12 +111,13 @@ class HandlerClaudeUniversityMixin:
 
         self._sse_text(
             "log",
-            "[claude_university: searching claude.com for relevant pages]",
+            "[claude_university: searching claude.com and "
+            "academy.claude.com for relevant pages]",
         )
         try:
             context, sources = claude_university_context(resolved)
         except Exception as exc:
-            message = f"claude.com search failed: {exc}"
+            message = f"Claude University source search failed: {exc}"
             self._sse_text("output", f"\n{message}\n")
             state.latest_answer = message
             state.latest_sources = []
@@ -125,9 +127,10 @@ class HandlerClaudeUniversityMixin:
 
         if not context:
             message = (
-                "I could not find a matching page on claude.com. Try "
-                "rephrasing with a Claude product name such as Claude Code, "
-                "Cowork, Skills, pricing, or the Claude Platform."
+                "I could not find a matching page on claude.com or "
+                "academy.claude.com. Try rephrasing with a Claude product "
+                "name such as Claude Code, Cowork, Skills, pricing, the "
+                "Claude Platform, or Claude Academy."
             )
             self._sse_text("output", f"\n{message}\n")
             state.latest_answer = message
