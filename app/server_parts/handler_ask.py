@@ -440,6 +440,11 @@ class HandlerAskMixin:
             # over the other modes until /moonbit off is entered.
             self._run_moonbit_question(question)
             return
+        if state.claude_university_mode:
+            # /claude_university answers only from claude.com pages until
+            # /claude_university off is entered.
+            self._run_claude_university_question(question)
+            return
         if state.united_healthcare_mode:
             self._run_united_healthcare_question(question)
             return
@@ -1521,6 +1526,8 @@ class HandlerAskMixin:
             self._command_zillow(argument)
         elif name == "/moonbit":
             self._command_moonbit(argument)
+        elif name == "/claude_university":
+            self._command_claude_university(argument)
         elif name == "/sat":
             self._command_sat(argument)
         elif name == "/wikivoyage":

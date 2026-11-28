@@ -76,6 +76,9 @@ class ChatState:
         self.moonbit_mode = False
         # /sat answers SAT math questions using the PineSAT question bank.
         self.sat_mode = False
+        # /claude_university answers questions from claude.com in its own
+        # conversation thread until /claude_university off.
+        self.claude_university_mode = False
         # A question shown without its answer can be revealed on a follow-up.
         self.sat_pending_question: dict | None = None
         # Recently presented question IDs, so "show me a new question"
@@ -156,9 +159,11 @@ class ChatState:
             or self.united_healthcare_mode
             or self.moonbit_mode
             or self.sat_mode
+            or self.claude_university_mode
         )
         self.moonbit_mode = False
         self.sat_mode = False
+        self.claude_university_mode = False
         self.research_with_news_mode = True
         self.anthem_mode = False
         self.anthem_context = ""
@@ -381,6 +386,7 @@ class ChatState:
             "research_with_news_mode": self.research_with_news_mode,
             "moonbit_mode": self.moonbit_mode,
             "sat_mode": self.sat_mode,
+            "claude_university_mode": self.claude_university_mode,
             "english_words_to_learn": self.english_words_to_learn,
             "english_words_label": self.english_words_label,
             "has_answer": self.latest_answer is not None,

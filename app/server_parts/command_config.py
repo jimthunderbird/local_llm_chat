@@ -26,6 +26,7 @@ COMMAND_ARGUMENTS = {
     "/robinhood",
     "/zillow",
     "/moonbit",
+    "/claude_university",
     "/sat",
     "/medium",
     "/gutenberg",

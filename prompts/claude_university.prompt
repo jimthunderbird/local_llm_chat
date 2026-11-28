@@ -1,0 +1,13 @@
+source: https://claude.com/
+
+task (completed) {
+  create command /claude_university {
+    default {
+      clear chat context, create a new context, use {source} as the source of truth to generate answer to the question
+    }
+
+    option {
+      - off: quit the currernt context and back to the main chat
+    }
+  }
+}
