@@ -985,6 +985,7 @@ def _research_with_news_doctor_title_candidates(
             website=website,
             lazy=True,
             require_content=False,
+            log=report,
         )
     except RuntimeError as exc:
         report(
@@ -1145,7 +1146,7 @@ def search_research_with_doctor(
             )
             try:
                 results = search_research_with_news(
-                    site_query, limit=limit, website=website
+                    site_query, limit=limit, website=website, log=report
                 )
             except RuntimeError as exc:
                 report(
@@ -1166,7 +1167,7 @@ def search_research_with_doctor(
             "[research_with_the_news: no hospital-website story was found; "
             f"falling back to the news index for {query!r}]"
         )
-    results = search_research_with_news(query, limit=limit)
+    results = search_research_with_news(query, limit=limit, log=report)
     for article in results:
         article["research_source"] = "news_index"
     return results
@@ -1239,6 +1240,7 @@ def search_research_with_news(
     website: str = "",
     lazy: bool = False,
     require_content: bool = True,
+    log: Callable[[str], None] | None = None,
 ) -> list[dict]:
     """Fetch the top Google News stories and their full article bodies.
 
@@ -1247,6 +1249,11 @@ def search_research_with_news(
     website while still using the existing article fetcher and parser.
     ``lazy`` asks news_fetch.php for the list without waiting on every article
     page. ``require_content`` may be turned off for that title-only list.
+
+    ``log`` receives one line per article as soon as its fetch finishes, with
+    the article URL and whether a readable body was obtained. The NDJSON
+    stream is consumed incrementally so these progress lines appear while the
+    remaining stories are still being fetched.
     """
     script = SCRIPT_DIR / "news_fetch.php"
     if not script.exists():
@@ -1269,47 +1276,125 @@ def search_research_with_news(
     if lazy:
         command.append("--lazy")
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             command,
             cwd=SCRIPT_DIR,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=240,
+            bufsize=1,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"could not run news_fetch.php: {exc}") from exc
 
+    stderr_lines: list[str] = []
+
+    def drain_stderr() -> None:
+        if process.stderr is None:
+            return
+        try:
+            for raw_line in process.stderr:
+                line = raw_line.strip()
+                if line:
+                    stderr_lines.append(line)
+        except (OSError, ValueError):
+            pass
+
+    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+    stderr_thread.start()
+    watchdog = threading.Timer(240.0, process.kill)
+    watchdog.daemon = True
+    watchdog.start()
+
     articles: list[dict] = []
     seen: set[str] = set()
-    for item in _read_news_ndjson(result.stdout):
-        title = " ".join(str(item.get("title") or "").split())
-        link = str(item.get("link") or "").strip()
-        if not title:
-            continue
-        paragraphs = _news_clean_paragraphs(item.get("paragraphs") or [])
-        summary = " ".join(str(item.get("summary") or "").split())
-        if not paragraphs and summary:
-            paragraphs = [summary]
-        if require_content and not paragraphs:
-            continue
-        key = (link or title).casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        articles.append(
-            {
-                "title": title,
-                "link": link,
-                "published": str(item.get("published") or "").strip(),
-                "source": str(item.get("source") or "").strip(),
-                "summary": summary,
-                "paragraphs": paragraphs,
-            }
-        )
-        if len(articles) >= limit:
-            break
+    current: dict | None = None
+    try:
+        if process.stdout is not None:
+            for raw_line in process.stdout:
+                line = raw_line.strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                event_type = str(event.get("type") or "")
+                if event_type == "item":
+                    current = dict(event)
+                    current["paragraphs"] = []
+                    continue
+                if event_type == "paragraph" and current is not None:
+                    text = str(event.get("text") or "").strip()
+                    if text:
+                        current["paragraphs"].append(text)
+                    continue
+                if event_type == "warning" and log is not None:
+                    message = " ".join(
+                        str(event.get("message") or "").split()
+                    )
+                    if message:
+                        log(
+                            "[research_with_the_news: news source warning: "
+                            f"{message}]"
+                        )
+                    continue
+                if event_type != "item_end" or current is None:
+                    continue
+
+                item = current
+                current = None
+                title = " ".join(str(item.get("title") or "").split())
+                link = str(item.get("link") or "").strip()
+                if not title:
+                    continue
+                paragraphs = _news_clean_paragraphs(
+                    item.get("paragraphs") or []
+                )
+                summary = " ".join(str(item.get("summary") or "").split())
+                if not paragraphs and summary:
+                    paragraphs = [summary]
+                if require_content and not paragraphs:
+                    if log is not None and not lazy:
+                        log(
+                            "[research_with_the_news: article fetch "
+                            f"failed (no readable body): {link or title}]"
+                        )
+                    continue
+                key = (link or title).casefold()
+                if key in seen:
+                    continue
+                seen.add(key)
+                articles.append(
+                    {
+                        "title": title,
+                        "link": link,
+                        "published": str(
+                            item.get("published") or ""
+                        ).strip(),
+                        "source": str(item.get("source") or "").strip(),
+                        "summary": summary,
+                        "paragraphs": paragraphs,
+                    }
+                )
+                if log is not None and not lazy:
+                    log(
+                        "[research_with_the_news: article fetch ok: "
+                        f"{link or title} ({len(paragraphs)} paragraph(s))]"
+                    )
+    finally:
+        watchdog.cancel()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        stderr_thread.join(timeout=2)
+
     if not articles:
-        detail = (result.stderr or result.stdout or "").strip()
+        detail = "\n".join(stderr_lines).strip()
         detail = detail.splitlines()[-1] if detail else "no results"
         raise RuntimeError(f"no readable stories were found ({detail})")
     return articles

@@ -4,6 +4,16 @@ hospital_map {
   UCSF: ucsf.edu, ucsfhealth.org
 }
 
+task.article_loader_model (completed) {
+  when click on each news url in the "sources" modal, instead of going to the actual website, open it in the article loading modal
+}
+
+task.source_fetching_progress (completed) {
+  reference task.number_of_news_to_search_in_question:
+  - when each article is fetching, tell me the detail:
+    - the article url, whether the fetching is sucessful or not
+}
+
 task.number_of_news_to_search_in_question (completed) {
   when RESEARCH_WITH_NEWS_MODE is on:
   - when asking a question, please add the following support:

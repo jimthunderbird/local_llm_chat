@@ -4300,10 +4300,12 @@
   }
   .research-sources-item a:hover { border-bottom-style: solid; }
   .research-sources-item .research-sources-url {
+    display: block;
     margin-top: 3px;
     color: var(--dim);
     font-size: 11px;
     word-break: break-all;
+    text-decoration: none;
   }
   .research-sources-item .research-sources-meta {
     margin-top: 4px;
@@ -22906,6 +22908,29 @@ function renderResearchSources(entry) {
   }
 }
 
+function openResearchArticle(item) {
+  const url = String(item?.url || "").trim();
+  if (!/^https?:\/\//i.test(url)) return;
+  closeResearchSources();
+  const articleItem = makeNewsItem(
+    { newsItems: [], newsSource: "Article" },
+    {
+      title: String(item.title || "").trim() || url,
+      link: url,
+      source: String(item.source || "").trim(),
+      published: String(item.published || "").trim(),
+      summary: "",
+      complete: true,
+      learnable: true,
+      findable: true,
+    }
+  );
+  // Let the reader modal fetch the article body through /api/news_article.
+  articleItem.articleFetched = false;
+  articleItem.fullArticleLoaded = false;
+  openNewsModal(articleItem);
+}
+
 function openResearchSources(items) {
   researchSourcesListEl.textContent = "";
   const list = Array.isArray(items) ? items : [];
@@ -22918,15 +22943,25 @@ function openResearchSources(items) {
       || "Untitled article";
     const url = String(item.url || "").trim();
     if (/^https?:\/\//i.test(url)) {
+      const openArticle = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openResearchArticle(item);
+      };
       const link = document.createElement("a");
       link.href = url;
-      link.target = "_blank";
       link.rel = "noopener noreferrer";
+      link.title = "Open this source in the article reader";
       link.textContent = title;
+      link.addEventListener("click", openArticle);
       row.appendChild(link);
-      const urlEl = document.createElement("div");
+      const urlEl = document.createElement("a");
       urlEl.className = "research-sources-url";
+      urlEl.href = url;
+      urlEl.rel = "noopener noreferrer";
+      urlEl.title = "Open this source in the article reader";
       urlEl.textContent = url;
+      urlEl.addEventListener("click", openArticle);
       row.appendChild(urlEl);
     } else {
       const titleEl = document.createElement("div");

@@ -364,7 +364,7 @@ class HandlerResearchMixin:
             for question in questions:
                 try:
                     results = search_research_with_news(
-                        question, limit=per_question_limit
+                        question, limit=per_question_limit, log=log
                     )
                 except RuntimeError as exc:
                     log(
@@ -386,7 +386,7 @@ class HandlerResearchMixin:
                     )
                 else:
                     results = search_research_with_news(
-                        question, limit=per_question_limit
+                        question, limit=per_question_limit, log=log
                     )
             except RuntimeError as exc:
                 log(
