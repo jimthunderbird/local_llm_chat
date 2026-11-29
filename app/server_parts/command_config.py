@@ -28,6 +28,7 @@ COMMAND_ARGUMENTS = {
     "/zillow",
     "/moonbit",
     "/code_meditate",
+    "/exa",
     "/claude_university",
     "/sat",
     "/medium",

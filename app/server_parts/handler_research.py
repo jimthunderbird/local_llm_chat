@@ -126,6 +126,7 @@ class HandlerResearchMixin:
                 return
             state.research_with_news_mode = True
             self._leave_code_meditate_mode()
+            self._leave_exa_mode()
             # Starting the mode must not carry ordinary chat context into the
             # research thread.
             self._reset_research_with_the_news_context()
@@ -169,6 +170,7 @@ class HandlerResearchMixin:
         was_on = state.research_with_news_mode
         state.research_with_news_mode = True
         self._leave_code_meditate_mode()
+        self._leave_exa_mode()
         self._sse("meta", state.snapshot())
         if not was_on:
             self._sse_text(

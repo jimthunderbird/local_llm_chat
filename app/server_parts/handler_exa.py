@@ -1,0 +1,261 @@
+"""Exa web-search mode for the /exa command."""
+
+from __future__ import annotations
+
+from .core import *
+from .exa import (
+    EXA_ANSWER_MODEL,
+    EXA_SEARCH_RESULTS,
+    ExaMCPError,
+    exa_answer_prompt,
+    exa_web_search,
+)
+
+
+class HandlerExaMixin:
+    def _command_exa(self, argument: str) -> None:
+        """Turn Exa web-search mode on/off or run /exa search <keyword>."""
+        state = self.state
+        value = " ".join(argument.split())
+        normalized = value.casefold()
+
+        if normalized in {"off", "stop", "exit", "disable", "disabled"}:
+            if not state.exa_mode:
+                self._sse_text(
+                    "output",
+                    "\nExa mode is already off; normal chat is active.\n",
+                )
+                return
+            self._reset_exa_context()
+            self._sse("meta", state.snapshot())
+            self._sse_text(
+                "output",
+                "\nExa mode is off; normal chat is back.\n",
+            )
+            return
+
+        search_match = re.match(r"(?i)^search(?:\s+(.*))?$", value)
+        if search_match:
+            keyword = (search_match.group(1) or "").strip()
+            if not keyword:
+                self._sse_text(
+                    "output",
+                    "\nUsage: /exa search <keyword>\n"
+                    "Example: /exa search latest rust release notes\n",
+                )
+                return
+            if not state.exa_mode:
+                self._enter_exa_mode()
+            self._sse("meta", state.snapshot())
+            self._run_exa_search(keyword)
+            return
+
+        if normalized in {"", "on", "start", "enable", "enabled"}:
+            if state.exa_mode:
+                self._sse_text(
+                    "output",
+                    "\nExa mode is already on. Ask a question or use "
+                    "/exa search <keyword>.\n",
+                )
+                return
+            self._enter_exa_mode()
+            self._sse("meta", state.snapshot())
+            self._sse_text(
+                "output",
+                "\nExa mode is on. Questions are answered from fresh web "
+                "results through the Exa MCP server; /exa search <keyword> "
+                "lists raw results. Exa works anonymously with rate limits; "
+                "set EXA_API_KEY or .chat/exa_mcp.json for more. Use "
+                "/exa off to return to normal chat.\n",
+            )
+            return
+
+        self._sse_text(
+            "output",
+            "\nUsage: /exa\n"
+            "       /exa search <keyword>\n"
+            "       /exa off\n",
+        )
+
+    def _enter_exa_mode(self) -> None:
+        state = self.state
+        # Exa is a dedicated mode, so it takes precedence over the other
+        # provider/agent modes until /exa off is entered.
+        state.sat_mode = False
+        state.moonbit_mode = False
+        state.claude_university_mode = False
+        state.anthem_mode = False
+        state.united_healthcare_mode = False
+        state.code_meditate_mode = False
+        state.code_meditate_chunks = []
+        state.exa_mode = True
+        # prompts/exa.prompt: entering clears all existing chat context and
+        # switches to the Exa context.
+        state.clear_context()
+        self._sse_text(
+            "log",
+            "[exa: mode on; web search through https://mcp.exa.ai/mcp]",
+        )
+
+    def _reset_exa_context(self) -> None:
+        state = self.state
+        state.exa_mode = False
+        state.clear_context()
+
+    def _leave_exa_mode(self) -> None:
+        """Leave Exa when another chat scope takes over."""
+        self.state.exa_mode = False
+
+    def _run_exa_search(self, keyword: str) -> None:
+        self._sse_text(
+            "log", f"[exa: searching the web for {keyword!r} with web_search_exa]"
+        )
+        try:
+            cards = exa_web_search(
+                keyword,
+                num_results=EXA_SEARCH_RESULTS,
+                objective=(
+                    "Find authoritative, current web pages that directly "
+                    f"answer or describe: {keyword}"
+                ),
+            )
+        except ExaMCPError as exc:
+            self._sse_text("error", f"\n/exa: {exc}\n")
+            return
+
+        sites = sorted(
+            {
+                str(card.get("site") or "").strip()
+                for card in cards
+                if str(card.get("site") or "").strip()
+            }
+        )
+        self._sse(
+            "news",
+            {
+                "type": "start",
+                "source": "Exa",
+                "feed": "https://exa.ai",
+                "sources": sites or ["Exa"],
+                "docs": True,
+                "docs_label": "Exa",
+            },
+        )
+        for index, card in enumerate(cards, 1):
+            source = str(card.get("site") or "").strip() or "Exa"
+            self._sse(
+                "news",
+                {
+                    "type": "item",
+                    "index": index,
+                    "title": card.get("title", ""),
+                    "link": card.get("link", ""),
+                    "source": source,
+                    "summary": card.get("summary", ""),
+                    "published": card.get("published", ""),
+                    "docs": True,
+                    "docs_label": "Exa",
+                },
+            )
+            if card.get("summary"):
+                self._sse(
+                    "news",
+                    {
+                        "type": "paragraph",
+                        "index": index,
+                        "text": card["summary"],
+                    },
+                )
+            self._sse("news", {"type": "item_end", "index": index})
+        self._sse("news", {"type": "done"})
+        if not cards:
+            self._sse_text(
+                "output", f"\n/exa: no web results matched {keyword!r}.\n"
+            )
+
+    def _run_exa_question(self, question: str) -> None:
+        state = self.state
+        question = " ".join(str(question or "").split())
+        if not question:
+            self._sse_text(
+                "output",
+                "\nAsk a question to search the web through Exa, or use "
+                "/exa search <keyword>.\n",
+            )
+            return
+
+        resolved = question
+        if state.conversation:
+            resolution = state.resolve_question(question)
+            if resolution.question != question:
+                self._sse_text(
+                    "log",
+                    "[exa: interpreting the follow-up as: "
+                    f"{resolution.question}]",
+                )
+                resolved = resolution.question
+
+        self._sse_text(
+            "log", f"[exa: searching the web for {resolved!r} with web_search_exa]"
+        )
+        try:
+            cards = exa_web_search(
+                resolved,
+                num_results=EXA_SEARCH_RESULTS,
+                objective=(
+                    "Find the most authoritative and current pages that "
+                    f"answer this question: {resolved}"
+                ),
+            )
+        except ExaMCPError as exc:
+            message = f"Exa search failed: {exc}"
+            self._sse_text("output", f"\n{message}\n")
+            state.latest_answer = message
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(question, resolved, message)
+            return
+
+        if not cards:
+            message = (
+                "Exa returned no web results for this question. Try rephrasing "
+                "it or use /exa search <keyword>."
+            )
+            self._sse_text("output", f"\n{message}\n")
+            state.latest_answer = message
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(question, resolved, message)
+            return
+
+        for card in cards:
+            self._sse_text(
+                "log",
+                f"[exa: {card.get('title', '')} — {card.get('link', '')}]",
+            )
+        prompt = exa_answer_prompt(resolved, cards)
+        metrics: dict = {}
+        try:
+            answer = chat.stream_answer(
+                prompt,
+                model=EXA_ANSWER_MODEL,
+                metrics=metrics,
+                emit=lambda text: self._sse_text("delta", text),
+                think=False,
+            )
+        except Exception as exc:
+            message = f"Exa answer generation failed: {exc}"
+            self._sse_text("output", f"\n{message}\n")
+            state.latest_answer = message
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(question, resolved, message)
+            return
+
+        state.latest_answer = answer
+        state.latest_sources = []
+        metrics["context_tokens"] = chat.estimate_tokens(prompt)
+        metrics["trunks"] = len(cards)
+        metrics["candidates"] = len(cards)
+        state.latest_benchmark = metrics
+        state.record_turn(question, resolved, answer)

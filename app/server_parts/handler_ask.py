@@ -459,6 +459,11 @@ class HandlerAskMixin:
             # until /code_meditate off is entered.
             self._run_code_meditate_question(question)
             return
+        if state.exa_mode:
+            # /exa answers from fresh Exa MCP web-search results until
+            # /exa off is entered.
+            self._run_exa_question(question)
+            return
         if state.research_with_news_mode:
             if _anthem_online_tool_matches(question):
                 self._sse_text(
@@ -1535,6 +1540,8 @@ class HandlerAskMixin:
             self._command_moonbit(argument)
         elif name == "/code_meditate":
             self._command_code_meditate(argument)
+        elif name == "/exa":
+            self._command_exa(argument)
         elif name == "/claude_university":
             self._command_claude_university(argument)
         elif name == "/sat":

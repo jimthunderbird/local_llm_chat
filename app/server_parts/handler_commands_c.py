@@ -136,6 +136,7 @@ class HandlerCommandsCMixin:
             return
         # /article replaces the transcript scope for subsequent questions.
         self._leave_code_meditate_mode()
+        self._leave_exa_mode()
         state.transcript = None
         state.replace_chunks(
             new_chunks,

@@ -1,0 +1,20 @@
+knowledge {
+  exa_mcp {
+    about: The Exa MCP Server is Exa's official Model Context Protocol server that connects AI assistants and coding agents directly to Exa's neural/keyword web search, page extraction, and multi-step research infrastructure.  
+
+    readme: "https://github.com/exa-labs/exa-mcp-server/blob/main/README.md"
+  }
+}
+
+spec {
+  command: /exa
+  argument {
+    <none>: clear all the chat context, switch over to exa context, turn EXA_MODE on 
+    search <keyword>: search the web using web_search_exa tool
+    off: quit exa and back to main chat
+  }
+}
+
+task (completed) {
+  based on {knowlege}, create {spec.command}  
+}

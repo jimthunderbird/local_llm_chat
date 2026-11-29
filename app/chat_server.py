@@ -8,7 +8,7 @@ Ollama streaming, transcript/article scoping, history, /memory,
 /medium,
 /gutenberg, /openlibrary, /internet_archive, /changelog, /wikivoyage, /map,
 /game, /system_design_and_architecture, /claude_university, /wiki,
-/code_meditate, /wiki_article, /deepresearch, /write_a_book, /books,
+/code_meditate, /exa, /wiki_article, /deepresearch, /write_a_book, /books,
 /pdf_books, /robinhood,
 /article, /dict, /dictionary_history, and /ask. The browser is a
 pure HTML/CSS/JavaScript single-page app served from ./app/chat.html.
@@ -224,6 +224,7 @@ from server_parts.handler_commands_b import HandlerCommandsBMixin
 from server_parts.handler_commands_c import HandlerCommandsCMixin
 from server_parts.handler_moonbit import HandlerMoonbitMixin
 from server_parts.handler_code_meditate import HandlerCodeMeditateMixin
+from server_parts.handler_exa import HandlerExaMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
@@ -243,6 +244,7 @@ class ChatRequestHandler(
     HandlerCommandsCMixin,
     HandlerMoonbitMixin,
     HandlerCodeMeditateMixin,
+    HandlerExaMixin,
     HandlerClaudeUniversityMixin,
     HandlerSatMixin,
     HandlerSystemDesignMixin,

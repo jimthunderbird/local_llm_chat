@@ -23691,20 +23691,24 @@ function applyState(state, loadHistory = false) {
     historyIndex = history.length;
     historyDraft = "";
   }
-  $("#status-scope").textContent = state.code_meditate_mode
-    ? "code meditation"
-    : state.article
-      ? `article ${state.article}`
-      : state.transcript
-        ? `transcript ${state.transcript}`
-        : "global corpus";
-  $("#status-scope").title = state.code_meditate_mode
-    ? "Only the indexed app source tree is used as context"
-    : state.article
-      ? `Only ${state.article} is used as context`
-      : state.transcript
-        ? "Only this transcript is used as context"
-        : "All learned trunks are searched for every question";
+  $("#status-scope").textContent = state.exa_mode
+    ? "exa web search"
+    : state.code_meditate_mode
+      ? "code meditation"
+      : state.article
+        ? `article ${state.article}`
+        : state.transcript
+          ? `transcript ${state.transcript}`
+          : "global corpus";
+  $("#status-scope").title = state.exa_mode
+    ? "Questions use fresh Exa MCP web-search results as context"
+    : state.code_meditate_mode
+      ? "Only the indexed app source tree is used as context"
+      : state.article
+        ? `Only ${state.article} is used as context`
+        : state.transcript
+          ? "Only this transcript is used as context"
+          : "All learned trunks are searched for every question";
   $("#status-depth").textContent = state.depth_label || "—";
   const newsCount = Number(state.news ?? 0);
   const videoCount = Number(state.videos ?? 0);
@@ -23741,17 +23745,21 @@ function applyState(state, loadHistory = false) {
     "Estimated conversation memory currently carried: rolling summary + recent verbatim turns";
   const statusModelEl = $("#status-model");
   const modelLabel = displayModelName(
-    state.code_meditate_mode
-      ? state.models?.code_meditate
-      : state.models?.chat
+    state.exa_mode
+      ? state.models?.exa
+      : state.code_meditate_mode
+        ? state.models?.code_meditate
+        : state.models?.chat
   );
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
-  $("#top-tagline").textContent = state.code_meditate_mode
-    ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
-    : state.article
-      ? `article ${state.article_title || state.article} · ${state.chunks ?? "?"} paragraphs · ${modelLabel} · /help`
-      : `global corpus · ${state.chunks ?? "?"} trunks · ${modelLabel} · /help`;
+  $("#top-tagline").textContent = state.exa_mode
+    ? `exa web search · ${modelLabel} · /help`
+    : state.code_meditate_mode
+      ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
+      : state.article
+        ? `article ${state.article_title || state.article} · ${state.chunks ?? "?"} paragraphs · ${modelLabel} · /help`
+        : `global corpus · ${state.chunks ?? "?"} trunks · ${modelLabel} · /help`;
   updateModeUI();
   const researchOn = Boolean(state.research_with_news_mode);
   if (researchModeSelect) {
@@ -24256,6 +24264,7 @@ function submitText(text, fromChoice = false) {
     && Boolean(appState?.claude_university_mode);
   const codeMeditateAnswer = !isCommand
     && Boolean(appState?.code_meditate_mode);
+  const exaAnswer = !isCommand && Boolean(appState?.exa_mode);
   // /write_a_book streams a long research log before writing any chapter.
   // Unlike result-list commands, it must follow the stream so the user can
   // see which news URLs are being fetched and whether each fetch succeeded.
@@ -24270,7 +24279,7 @@ function submitText(text, fromChoice = false) {
     question,
     image,
     !isCommand && !moonbitAnswer && !claudeUniversityAnswer
-      && !codeMeditateAnswer
+      && !codeMeditateAnswer && !exaAnswer
   );
   // /ask answers are plain text like a regular assistant reply: keep every
   // word clickable for /dict and omit the command "Output" heading.
@@ -24336,6 +24345,8 @@ function submitText(text, fromChoice = false) {
                             ? "System Design"
                             : commandName === "sat"
                               ? "SAT"
+                              : commandName === "exa"
+                              ? "Exa"
                               : undefined,
   });
   appendEntry(entry);
@@ -24349,6 +24360,7 @@ function submitText(text, fromChoice = false) {
     || moonbitAnswer
     || claudeUniversityAnswer
     || codeMeditateAnswer
+    || exaAnswer
   ) {
     // Every command result is anchored at its start and never follows the
     // stream. This replaces the old per-command allowlist. /write_a_book is

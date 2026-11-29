@@ -72,6 +72,7 @@ class HandlerCodeMeditateMixin:
         state.claude_university_mode = False
         state.anthem_mode = False
         state.united_healthcare_mode = False
+        state.exa_mode = False
         state.clear_context()
         self._sse_text(
             "log",

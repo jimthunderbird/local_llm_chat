@@ -33,6 +33,9 @@ class ChatState:
         # instead of replacing the main corpus in self.chunks.
         self.code_meditate_mode = False
         self.code_meditate_chunks: list[chat.Chunk] = []
+        # /exa answers questions from fresh Exa MCP web results in its own
+        # conversation thread until /exa off is entered.
+        self.exa_mode = False
         # The /mathtutor session the browser is currently using. Sessions are
         # also discoverable on disk, so a server restart resumes the latest
         # uploaded test papers.
@@ -196,12 +199,14 @@ class ChatState:
             or self.sat_mode
             or self.claude_university_mode
             or self.code_meditate_mode
+            or self.exa_mode
         )
         self.moonbit_mode = False
         self.sat_mode = False
         self.claude_university_mode = False
         self.code_meditate_mode = False
         self.code_meditate_chunks = []
+        self.exa_mode = False
         self.research_with_news_mode = True
         self.anthem_mode = False
         self.anthem_context = ""
@@ -380,8 +385,11 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
+                "exa web search (exa.ai MCP)"
+                if self.exa_mode
+                else (
                 "code meditation (app/chat.html, app/chat_server.py, "
-                "app/server_parts/*.py)"
+                "app/server_parts/*.py, chat.py)"
                 if self.code_meditate_mode
                 else (
                     f"news {self.news_id!r}"
@@ -399,6 +407,7 @@ class ChatState:
                             )
                         )
                     )
+                )
                 )
             ),
             "pdf_name": self.pdf_name,
@@ -419,9 +428,11 @@ class ChatState:
                 "conversation": CONVERSATION_MODEL,
                 "dict": chat.DICT_MODEL,
                 "code_meditate": CODE_MEDITATE_MODEL,
+                "exa": EXA_ANSWER_MODEL,
             },
             "code_meditate_mode": self.code_meditate_mode,
             "code_meditate_chunks": len(self.code_meditate_chunks),
+            "exa_mode": self.exa_mode,
             "benchmark_mode": self.benchmark_mode,
             "anthem_mode": self.anthem_mode,
             "anthem_has_context": bool(self.anthem_context),
@@ -514,6 +525,7 @@ class ChatState:
 # feature module can depend on another feature module safely.
 from .command_config import COMMAND_ARGUMENTS
 from .code_meditate import CODE_MEDITATE_MODEL
+from .exa import EXA_ANSWER_MODEL
 from .config import CONVERSATION_COMPACT_AFTER_TURNS, CONVERSATION_MAX_TURNS, CONVERSATION_MODEL, CONVERSATION_RECENT_TURNS_AFTER_COMPACT, CONVERSATION_SUMMARY_NUM_PREDICT
 from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, fallback_conversation_summary, format_conversation, question_needs_context, rewrite_follow_up
 from .core import WEB_COMMANDS

@@ -147,6 +147,7 @@ class HandlerYoutubeMixin:
         state.replace_chunks(new_chunks)
         state.transcript = video_id
         self._leave_code_meditate_mode()
+        self._leave_exa_mode()
         state.cache.clear()
         # Switching to a single transcript clears the accumulated research
         # conversation and returns the chat to Local mode. The evidence must

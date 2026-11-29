@@ -494,6 +494,14 @@ class _RobinhoodMCPClient:
         session_id = response.headers.get("Mcp-Session-Id")
         if session_id:
             self.session_id = session_id
+        # MCP JSON-RPC and SSE payloads are UTF-8. requests otherwise falls
+        # back to ISO-8859-1 when the content type omits a charset, which
+        # turns em dashes and other UTF-8 text into mojibake.
+        if not response.encoding or response.encoding.lower() in {
+            "iso-8859-1",
+            "latin-1",
+        }:
+            response.encoding = "utf-8"
         if response.status_code == 401:
             raise self.error_type(
                 f"{self.label} MCP rejected the token (HTTP 401). "
