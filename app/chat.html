@@ -9225,6 +9225,13 @@ function makeNewsItem(entry, data) {
     localNewsFetched: false,
     localNewsError: "",
     localNewsPlaceName: "",
+    braveSearchResult: null,
+    braveSearchLoading: false,
+    braveSearchFetched: false,
+    braveSearchError: "",
+    braveSearchQuery: "",
+    braveSearchPlaceName: "",
+    braveSearchLocation: "",
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
@@ -20131,6 +20138,7 @@ function openNewsModal(item, options = {}) {
   if (item.map) ensureMapVideos(item);
   if (String(item.articleApi || "") === "/api/game_place") {
     ensureGamePlaceNews(item);
+    ensureGamePlaceBrave(item);
     ensureGamePlaceProperties(item);
   }
   if (item.osm) ensureOsmDetails(item);
@@ -20436,6 +20444,63 @@ function ensureGamePlaceNews(item) {
       item.localNewsLoading = false;
       if (newsItem === item) renderNewsModal(item);
     });
+}
+
+/* The explorer place modal adds a Brave Search section after Wikipedia. It
+ * asks /api/game_place_brave for the first result of a
+ * "<place name> <place type> <location>" search. */
+function ensureGamePlaceBrave(item) {
+  if (!item || String(item.articleApi || "") !== "/api/game_place") return;
+  if (item.braveSearchFetched || item.braveSearchLoading) return;
+
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+  const params = new URLSearchParams();
+  params.set("name", String(item.title || "").trim());
+  params.set("type", String(item.section || "").trim());
+  if (Number.isFinite(latitude)) params.set("lat", String(latitude));
+  if (Number.isFinite(longitude)) params.set("lon", String(longitude));
+
+  item.braveSearchLoading = true;
+  item.braveSearchError = "";
+  if (newsItem === item) renderNewsModal(item);
+  fetch(`/api/game_place_brave?${params.toString()}`, { cache: "no-store" })
+    .then((response) => response.json().then((data) => {
+      if (!response.ok) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      return data;
+    }))
+    .then((data) => {
+      item.braveSearchFetched = true;
+      item.braveSearchQuery = String(data?.query || "").trim();
+      item.braveSearchPlaceName = String(data?.place_name || "").trim();
+      item.braveSearchLocation = String(data?.location || "").trim();
+      const result = data?.result;
+      item.braveSearchResult = result && typeof result === "object"
+        ? {
+          title: String(result.title || "").trim(),
+          link: String(result.link || "").trim(),
+          summary: String(result.summary || "").trim(),
+          site: String(result.site || "").trim(),
+        }
+        : null;
+    })
+    .catch((error) => {
+      item.braveSearchError = error?.message || String(error);
+    })
+    .finally(() => {
+      item.braveSearchLoading = false;
+      if (newsItem === item) renderNewsModal(item);
+    });
+}
+
+function retryGamePlaceBrave(item) {
+  item.braveSearchFetched = false;
+  item.braveSearchLoading = false;
+  item.braveSearchError = "";
+  item.braveSearchResult = null;
+  ensureGamePlaceBrave(item);
 }
 
 /* The explorer place modal also lists nearby for-sale and rental properties.
@@ -20902,6 +20967,96 @@ function loadGameWikiMore(item, section, existingTexts, button) {
     });
 }
 
+function renderGamePlaceBrave(item) {
+  if (!item || String(item.articleApi || "") !== "/api/game_place") return;
+
+  const result = item.braveSearchResult;
+  const query = String(item.braveSearchQuery || "").trim();
+  const placeName = String(item.braveSearchPlaceName || item.title || "this place")
+    .trim();
+  const searchLabel = query || placeName;
+
+  const section = document.createElement("section");
+  section.className = "map-yelp map-source map-brave-search";
+  const head = document.createElement("div");
+  head.className = "map-yelp-head";
+  const label = document.createElement("span");
+  label.textContent = "Brave Search";
+  head.appendChild(label);
+
+  const note = document.createElement("span");
+  note.className = "map-yelp-note";
+  if (item.braveSearchError) {
+    note.textContent = "not loaded";
+  } else if (item.braveSearchLoading) {
+    note.textContent = "searching…";
+  } else if (result?.link) {
+    note.appendChild(
+      gamePlaceSourceLink(
+        result.link,
+        String(result.site || result.title || "Open result").trim()
+      )
+    );
+  } else if (item.braveSearchFetched) {
+    note.textContent = "no result";
+  } else {
+    note.textContent = "not loaded";
+  }
+  head.appendChild(note);
+  section.appendChild(head);
+
+  if (item.braveSearchLoading) {
+    const loading = document.createElement("div");
+    loading.className = "news-loading";
+    loading.textContent = `Searching Brave for ${searchLabel}…`;
+    section.appendChild(loading);
+  } else if (item.braveSearchError) {
+    const error = document.createElement("div");
+    error.className = "map-yelp-note-body";
+    error.textContent = `Brave Search could not be loaded: ${item.braveSearchError}`;
+    section.appendChild(error);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "news-tab-retry";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retryGamePlaceBrave(item);
+    });
+    section.appendChild(retry);
+  } else if (result) {
+    if (result.title || result.summary) {
+      const titleRow = document.createElement("div");
+      titleRow.className = "map-source-paragraph";
+      const strong = document.createElement("strong");
+      if (result.link) {
+        strong.appendChild(gamePlaceSourceLink(result.link, result.title || result.link));
+      } else {
+        strong.textContent = result.title || "";
+      }
+      titleRow.appendChild(strong);
+      section.appendChild(titleRow);
+    }
+    if (result.summary) {
+      appendNewsParagraph(result.summary, "map-source-paragraph", section);
+    }
+    if (query) {
+      const queryNote = document.createElement("div");
+      queryNote.className = "map-yelp-note-body";
+      queryNote.textContent = `Search: ${query}`;
+      section.appendChild(queryNote);
+    }
+  } else if (item.braveSearchFetched) {
+    const empty = document.createElement("div");
+    empty.className = "map-yelp-note-body";
+    empty.textContent = `No Brave Search result was found for ${searchLabel}.`;
+    section.appendChild(empty);
+  }
+
+  newsBodyEl.appendChild(section);
+}
+
 function renderGamePlaceSources(item) {
   // The explorer's place modal labels the two remote sources explicitly:
   // Wikipedia (found from the OSM tags, wikidata link, exact title, or a
@@ -20973,6 +21128,10 @@ function renderGamePlaceSources(item) {
     newsBodyEl.appendChild(section);
   }
 
+  // The explorer prompt places Brave Search after Wikipedia and before the
+  // place's own website section.
+  renderGamePlaceBrave(item);
+
   const website = item.website && typeof item.website === "object"
     ? item.website
     : null;
@@ -20994,9 +21153,9 @@ function renderGamePlaceSources(item) {
   if (websiteLink) {
     const note = document.createElement("span");
     note.className = "map-yelp-note";
-    note.appendChild(
-      gamePlaceSourceLink(websiteLink, gamePlaceWebsiteLabel(website))
-    );
+    // prompts/games/san_francisco_explorer.prompt: the place's website is
+    // shown as its address only; the backend no longer extracts page text.
+    note.appendChild(gamePlaceSourceLink(websiteLink, websiteLink));
     head.appendChild(note);
   }
   section.appendChild(head);
@@ -24082,7 +24241,8 @@ function submitText(text, fromChoice = false) {
     commandName === "news"
       && String(commandArgs[0] || "").toLowerCase() === "search"
   ) || commandName === "mdn" || commandName === "britanica"
-    || commandName === "britannica" || commandName === "wikivoyage"
+    || commandName === "britannica" || commandName === "brave_search"
+    || commandName === "wikivoyage"
     || commandName === "map" || commandName === "reddit"
     || commandName === "tablelog" || commandName === "stock"
     || commandName === "changelog" || commandName === "dictionary_history";
@@ -24142,6 +24302,8 @@ function submitText(text, fromChoice = false) {
           ? "News"
           : commandName === "mdn"
           ? "MDN Web Docs"
+          : commandName === "brave_search"
+          ? "Brave Search"
           : (commandName === "britanica" || commandName === "britannica")
             ? "Britannica"
           : commandName === "wikivoyage"

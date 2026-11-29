@@ -1,0 +1,5 @@
+task (completed) {
+  create command: /brave_search <keyword> {
+    - return the result from search.brave.com/search?q=<keyword>
+  }
+}

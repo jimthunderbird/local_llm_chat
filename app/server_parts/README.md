@@ -14,6 +14,7 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `news.py` | News article fetch, Medium feed, source queries | `news.prompt` |
 | `news_research.py` | `/research_with_the_news` planning and searches | `research_with_the_news.prompt` |
 | `docs.py` | MDN and Britannica search | `mdn.prompt`, `britanica.prompt` |
+| `brave_search.py` | search.brave.com result fetching and link resolution | `brave_search.prompt` |
 | `stock.py` | Quotes, ETF holdings, company profiles | `stock.prompt` |
 | `robinhood.py` | Robinhood MCP client and reports | `robinhood.prompt` |
 | `zillow.py` | Zillow MCP nearby listings | `zillow.prompt` |

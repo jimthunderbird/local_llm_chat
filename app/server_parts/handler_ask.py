@@ -1509,6 +1509,8 @@ class HandlerAskMixin:
             self._command_news(argument)
         elif name == "/reddit":
             self._command_reddit(argument)
+        elif name == "/brave_search":
+            self._command_brave_search(argument)
         elif name == "/mdn":
             self._command_mdn(argument)
         elif name in {"/britanica", "/britannica"}:

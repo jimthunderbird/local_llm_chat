@@ -211,6 +211,125 @@ class HandlerCommandsAMixin:
                 f"\n/britanica: no results matched {keyword!r}.\n",
             )
 
+    def _command_brave_search(self, argument: str) -> None:
+        """Search search.brave.com and stream the matches like /news.
+
+        Usage: /brave_search <keywords>
+        Brave supplies titles, snippets, and destination links. The browser
+        reuses the /news result list and detail modal, so each match can be
+        read, translated, or opened in the browser.
+        """
+        keyword = " ".join(argument.split())
+        if not keyword:
+            self._sse_text(
+                "output",
+                "\nUsage: /brave_search <keywords>\n"
+                "Example: /brave_search python asyncio\n"
+                "Example: /brave_search rust ownership\n",
+            )
+            return
+
+        self._sse_text(
+            "log", f"[brave_search: searching search.brave.com for {keyword!r}]"
+        )
+        try:
+            results = search_brave_web(keyword)
+        except RuntimeError as exc:
+            # Brave rate-limits or challenges some clients. Never leave the
+            # user without a way to reach the requested search page.
+            search_url = f"{BRAVE_SEARCH_URL}?q={quote_plus(keyword)}"
+            self._sse_text("log", f"[brave_search: {exc}]")
+            self._sse(
+                "news",
+                {
+                    "type": "start",
+                    "source": BRAVE_SOURCE_LABEL,
+                    "feed": BRAVE_SEARCH_URL,
+                    "sources": [BRAVE_SOURCE_LABEL],
+                    "docs": True,
+                    "docs_label": "Brave Search",
+                },
+            )
+            message = (
+                "Direct result fetching was rate-limited or unavailable. "
+                "Open the live Brave Search results page for this query."
+            )
+            self._sse(
+                "news",
+                {
+                    "type": "item",
+                    "index": 1,
+                    "title": f"Brave Search: {keyword}",
+                    "link": search_url,
+                    "source": BRAVE_SOURCE_LABEL,
+                    "summary": message,
+                    "docs": True,
+                    "docs_label": "Brave Search",
+                },
+            )
+            self._sse(
+                "news",
+                {"type": "paragraph", "index": 1, "text": message},
+            )
+            self._sse("news", {"type": "item_end", "index": 1})
+            self._sse("news", {"type": "done"})
+            self._sse_text(
+                "output",
+                "\n/brave_search: direct result fetching failed; "
+                "the Brave Search results URL was returned instead.\n",
+            )
+            return
+
+        sites = sorted(
+            {
+                str(result.get("site") or "").strip()
+                for result in results
+                if str(result.get("site") or "").strip()
+            }
+        )
+        self._sse(
+            "news",
+            {
+                "type": "start",
+                "source": BRAVE_SOURCE_LABEL,
+                "feed": BRAVE_SEARCH_URL,
+                "sources": sites or [BRAVE_SOURCE_LABEL],
+                "docs": True,
+                "docs_label": "Brave Search",
+            },
+        )
+        for index, result in enumerate(results, 1):
+            source = str(result.get("site") or "").strip()
+            source = source or BRAVE_SOURCE_LABEL
+            self._sse(
+                "news",
+                {
+                    "type": "item",
+                    "index": index,
+                    "title": result["title"],
+                    "link": result["link"],
+                    "source": source,
+                    "summary": result["summary"],
+                    "docs": True,
+                    "docs_label": "Brave Search",
+                },
+            )
+            if result["summary"]:
+                self._sse(
+                    "news",
+                    {
+                        "type": "paragraph",
+                        "index": index,
+                        "text": result["summary"],
+                    },
+                )
+            self._sse("news", {"type": "item_end", "index": index})
+        self._sse("news", {"type": "done"})
+        if not results:
+            self._sse_text(
+                "output", f"\n/brave_search: no results matched {keyword!r}.\n"
+            )
+
     def _command_stackoverflow(self, argument: str) -> None:
         """Search Stack Overflow and stream the questions like /news search.
 
@@ -609,6 +728,7 @@ class HandlerCommandsAMixin:
 
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
+from .brave_search import BRAVE_SEARCH_URL, BRAVE_SOURCE_LABEL, search_brave_web
 from .changelog import changelog_directory, list_changelog_entries
 from .core import LOGS_DIR
 from .docs import BRITANNICA_SEARCH_URL, BRITANNICA_SOURCE_LABEL, MDN_SEARCH_URL, search_britannica_articles, search_mdn_docs

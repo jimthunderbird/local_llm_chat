@@ -3,8 +3,9 @@
 
 The server reuses chat.py for chunk loading, BM25 retrieval, prompt building,
 Ollama streaming, transcript/article scoping, history, /memory,
-/status, /sources, /benchmark, /youtube, /news, /mdn, /britanica,
-/stackoverflow, /reddit, /tablelog, /stock, /googlenews, /gkg, /medium,
+/status, /sources, /benchmark, /youtube, /news, /mdn, /brave_search,
+/britanica, /stackoverflow, /reddit, /tablelog, /stock, /googlenews, /gkg,
+/medium,
 /gutenberg, /openlibrary, /internet_archive, /changelog, /wikivoyage, /map,
 /game, /system_design_and_architecture, /claude_university, /wiki,
 /code_meditate, /wiki_article, /deepresearch, /write_a_book, /books,
@@ -110,6 +111,9 @@ Endpoints:
                                   the place name with Nominatim and list its
                                   recent Google News stories for the explorer
                                   place modal's Local News section
+    GET  /api/game_place_brave   ?name=<place>&type=<type>&location=<loc>
+                                  return the first search.brave.com result for
+                                  the place modal's Brave Search section
     GET  /api/game_place_properties ?lat=<latitude>&lon=<longitude> list nearby
                                   for-sale and rental properties from the
                                   Zillow MCP server for the place modal
@@ -176,6 +180,7 @@ from server_parts.core import *  # noqa: F401,F403
 from server_parts.english_corner import *  # noqa: F401,F403
 from server_parts.news_research import *  # noqa: F401,F403
 from server_parts.docs import *  # noqa: F401,F403
+from server_parts.brave_search import *  # noqa: F401,F403
 from server_parts.stock import *  # noqa: F401,F403
 from server_parts.podcast import *  # noqa: F401,F403
 from server_parts.books import *  # noqa: F401,F403

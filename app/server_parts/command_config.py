@@ -17,6 +17,7 @@ COMMAND_ARGUMENTS = {
     "/benchmark",
     "/news",
     "/mdn",
+    "/brave_search",
     "/britanica",
     "/googlenews",
     "/gkg",

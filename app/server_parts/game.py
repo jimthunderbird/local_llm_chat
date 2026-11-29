@@ -1544,7 +1544,21 @@ def fetch_game_place_details(
             "paragraphs": wiki_paragraphs,
             "image": str(wiki.get("image") or "").strip(),
         }
-    website_info = fetch_game_place_website(website) if website else {}
+    # The explorer prompt requires showing only the place's website address;
+    # do not download or extract text from the website itself.
+    website_info = (
+        {
+            "url": website,
+            "link": website,
+            "title": "",
+            "site": "",
+            "paragraphs": [],
+            "image": "",
+            "error": "",
+        }
+        if website
+        else {}
+    )
 
     # Wikipedia and website text are rendered as their own labelled sections,
     # so the generic paragraph list only carries the OSM facts. This avoids
@@ -1671,6 +1685,114 @@ def _game_reverse_place_name(data: dict) -> str:
         if locality_key not in primary_key and primary_key not in locality_key:
             return f"{primary}, {locality}"
     return primary
+
+def _game_brave_location_name(
+    latitude: float | None, longitude: float | None
+) -> str:
+    """Return the locality Nominatim assigns to a place coordinate."""
+    if not isinstance(latitude, (int, float)) or not isinstance(
+        longitude, (int, float)
+    ):
+        return ""
+    try:
+        resolved = reverse_game_place_name(float(latitude), float(longitude))
+    except RuntimeError:
+        return ""
+    if ", " in resolved:
+        return resolved.rsplit(", ", 1)[-1].strip()
+    return ""
+
+
+_GAME_BRAVE_DISTANCE_RE = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*"
+    r"(?:m|km|mi|ft|yd|meters?|metres?|kilometers?|kilometres?|"
+    r"miles?|feet|yards?)\b",
+    re.IGNORECASE,
+)
+
+
+def _game_brave_query_part(value: str) -> str:
+    """Remove distance labels and list separators from a search phrase.
+
+    Explorer search results use ``<distance> · <category>`` for display, so a
+    place type can arrive as ``918 m · Place Of Worship``. The Brave query
+    needs only ``Place Of Worship``; strip the distance token and separator
+    generically for every query part.
+    """
+    text = _map_plain_text(value)
+    text = _GAME_BRAVE_DISTANCE_RE.sub(" ", text)
+    parts = [
+        part.strip(" \t-–—,;")
+        for part in re.split(r"[·•|]+", text)
+        if part.strip(" \t-–—,;")
+    ]
+    return " ".join(parts).strip()
+
+
+def search_game_place_brave(
+    name: str,
+    place_type: str = "",
+    location: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    limit: int = 1,
+) -> dict:
+    """Return the first Brave result for a place-modal query.
+
+    The query is ``<place name> + <place type> + <location name>``, matching
+    the explorer prompt. Location is taken from the caller when it already
+    has one, otherwise it is reverse-geocoded from the marker coordinate.
+    """
+    name = _game_brave_query_part(name)
+    place_type = _game_brave_query_part(place_type)
+    location = _game_brave_query_part(location)
+    if not name:
+        raise ValueError("Missing place name")
+    if not location:
+        location = _game_brave_location_name(latitude, longitude)
+    parts = [name]
+    if place_type and place_type.casefold() not in {
+        "place",
+        "point",
+        "yes",
+    }:
+        parts.append(place_type)
+    if location and location.casefold() not in name.casefold():
+        parts.append(location)
+    query = " ".join(parts)
+    try:
+        results = search_brave_web(
+            query, limit=max(1, min(int(limit), 3))
+        )
+    except RuntimeError as exc:
+        # Keep the place modal useful when Brave rate-limits or challenges the
+        # scraper: return the live Brave Search URL as the first result.
+        search_url = f"{BRAVE_SEARCH_URL}?q={quote_plus(query)}"
+        return {
+            "query": query,
+            "place_name": name,
+            "place_type": place_type,
+            "location": location,
+            "result": {
+                "title": f"Brave Search: {query}",
+                "link": search_url,
+                "summary": (
+                    "Direct result fetching was rate-limited or unavailable. "
+                    "Open the live Brave Search results page for this place."
+                ),
+                "site": "Brave Search",
+            },
+            "fallback": True,
+            "error": str(exc),
+        }
+    return {
+        "query": query,
+        "place_name": name,
+        "place_type": place_type,
+        "location": location,
+        "result": dict(results[0]) if results else None,
+    }
+
 
 def reverse_game_place_name(latitude: float, longitude: float) -> str:
     """Return the place name Nominatim assigns to a coordinate."""
@@ -1806,5 +1928,6 @@ def search_game_place_news(
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import _read_news_ndjson
+from .brave_search import BRAVE_SEARCH_URL, search_brave_web
 from .core import SCRIPT_DIR
 from .map import GAMES_DIR, GAME_DATA_DIR, GAME_DATA_LOCK, GAME_NEARBY_CACHE, GAME_NEARBY_CACHE_LOCK, GAME_NEARBY_CACHE_MAX_ITEMS, GAME_NEARBY_CACHE_TTL_SECONDS, GAME_NEWS_CACHE, GAME_NEWS_CACHE_LOCK, GAME_NEWS_CACHE_MAX_ITEMS, GAME_NEWS_CACHE_TTL_SECONDS, GAME_PLACE_CACHE, GAME_PLACE_CACHE_LOCK, GAME_PLACE_CACHE_MAX_ITEMS, GAME_PLACE_CACHE_TTL_SECONDS, GAME_START_LOCATIONS, GAME_WEBSITE_CACHE, GAME_WEBSITE_CACHE_LOCK, GAME_WEBSITE_CACHE_MAX_ITEMS, GAME_WEBSITE_CACHE_TTL_SECONDS, GAME_WEBSITE_MAX_BYTES, GAME_WEBSITE_MAX_CHARS, GAME_WEBSITE_MAX_PARAGRAPHS, MAP_USER_AGENT, NOMINATIM_REVERSE_URL, OSM_RESTAURANT_TYPES, OVERPASS_API_URLS, PHOTON_SEARCH_URL, _geocode_viewbox, _haversine_meters, _map_distance, _map_plain_text, _osm_coordinates, _osm_hours_summary, _osm_tag_text, geocode_locations, search_wikipedia_nearby

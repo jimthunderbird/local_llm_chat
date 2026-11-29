@@ -726,6 +726,51 @@ class HandlerCoreMixin:
                 return
             self._send_json(result)
             return
+        if path == "/api/game_place_brave":
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0].strip()
+            place_type = (params.get("type") or [""])[0].strip()
+            location = (params.get("location") or [""])[0].strip()
+            if not name:
+                self._send_error_json("Missing place name", 400)
+                return
+            latitude = None
+            longitude = None
+            raw_latitude = (params.get("lat") or [""])[0].strip()
+            raw_longitude = (params.get("lon") or [""])[0].strip()
+            if raw_latitude or raw_longitude:
+                try:
+                    latitude = float(raw_latitude)
+                    longitude = float(raw_longitude)
+                except (TypeError, ValueError):
+                    self._send_error_json(
+                        "Missing or invalid place coordinates", 400
+                    )
+                    return
+                if not (
+                    -90 <= latitude <= 90 and -180 <= longitude <= 180
+                ):
+                    self._send_error_json(
+                        "Missing or invalid place coordinates", 400
+                    )
+                    return
+            try:
+                result = search_game_place_brave(
+                    name=name,
+                    place_type=place_type,
+                    location=location,
+                    latitude=latitude,
+                    longitude=longitude,
+                    limit=1,
+                )
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            except RuntimeError as exc:
+                self._send_error_json(str(exc), 502)
+                return
+            self._send_json(result)
+            return
         if path == "/api/game_place":
             params = parse_qs(parsed.query)
             osm_type = (params.get("type") or [""])[0].strip()
@@ -2055,7 +2100,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_brave, search_game_place_news, search_game_places, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key
