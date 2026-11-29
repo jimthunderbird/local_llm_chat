@@ -1798,6 +1798,24 @@ class HandlerCoreMixin:
                 video_id, question, reset=bool(payload.get("reset"))
             )
             return
+        if parsed.path == "/api/game_collect_object":
+            payload = self._read_json()
+            if payload is None:
+                return
+            game_name = str(payload.get("game") or "").strip()
+            object_id = str(payload.get("id") or "").strip()
+            try:
+                result = collect_game_object(game_name, object_id)
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            except OSError as exc:
+                self._send_error_json(
+                    f"Could not save the collected object: {exc}", 500
+                )
+                return
+            self._send_json(result)
+            return
         if parsed.path == "/api/game_current_location":
             payload = self._read_json()
             if payload is None:
@@ -2037,7 +2055,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_places, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key

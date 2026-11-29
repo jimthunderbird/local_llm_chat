@@ -439,6 +439,12 @@ class HandlerCommandsAMixin:
             return
         saved_start = saved_game_start(match["name"])
         game_bounds = match.get("bounds")
+        game_object_items = game_objects(
+            match["name"],
+            game_bounds,
+            match.get("object_count", 0),
+            match.get("object_types", []),
+        )
         if saved_start is not None and _game_bounds_contain(
             game_bounds,
             saved_start["latitude"],
@@ -461,10 +467,22 @@ class HandlerCommandsAMixin:
                     "longitude": start["longitude"],
                     "link": start["link"],
                     "category": start.get("category", "Starting point"),
+                    "zoom": start.get("zoom", 16),
+                    "character": start.get("character", ""),
                 },
                 "radius_meters": GAME_NEARBY_RADIUS_METERS,
                 "limit": GAME_NEARBY_LIMIT,
                 "bounds": game_bounds,
+                "objects": game_object_items,
+                "arrow_key_navigation": bool(
+                    match.get("arrow_key_navigation")
+                ),
+                "hide_collectible_objects": bool(
+                    match.get("hide_collectible_objects")
+                ),
+                "hide_nearby_places": bool(
+                    match.get("hide_nearby_places")
+                ),
             },
         )
 
@@ -594,7 +612,7 @@ class HandlerCommandsAMixin:
 from .changelog import changelog_directory, list_changelog_entries
 from .core import LOGS_DIR
 from .docs import BRITANNICA_SEARCH_URL, BRITANNICA_SOURCE_LABEL, MDN_SEARCH_URL, search_britannica_articles, search_mdn_docs
-from .game import _game_bounds_contain, list_game_prompts, saved_game_start
+from .game import _game_bounds_contain, game_objects, list_game_prompts, saved_game_start
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_START_LOCATIONS, MAP_RESTAURANT_RADIUS_METERS, MAP_SEARCH_RADIUS_METERS, WIKIPEDIA_API_URL, search_map_places
 from .news_research import NEWS_SOURCES, NEWS_SOURCE_USAGE, split_news_search_website
 from .retrieval import news_id_for_item, news_is_learned

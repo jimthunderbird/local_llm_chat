@@ -1833,6 +1833,24 @@
     font-size: 14px;
   }
   .game-marker:hover { transform: scale(1.12); }
+  /* Collectible objects scattered across the game map. */
+  .game-object {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid #ffd166;
+    background: #142334;
+    color: #fff;
+    font-size: 14px;
+    line-height: 1;
+    box-shadow: 0 2px 8px rgba(0,0,0,.62);
+    cursor: pointer;
+  }
+  .game-object:hover { transform: scale(1.15); }
+  .game-object.is-collecting { opacity: .55; cursor: wait; }
   .game-context-menu {
     position: fixed;
     z-index: 90;
@@ -11064,6 +11082,7 @@ function setGameCurrentLocation(place) {
         state.journey.push({ ...current });
       }
       renderGamePlaces();
+      collectGameObjectsNearCurrent();
       try {
         state.map.panTo(latlng, { animate: true });
       } catch (_) {
@@ -11113,7 +11132,7 @@ function gameMarkerIcon(place, isCurrent, isVisited, isExplore, isRestaurant) {
   const size = isCurrent ? 26 : isRestaurant ? 16 : 20;
   return window.L.divIcon({
     className: classes.join(" "),
-    html: isCurrent ? "★" : "",
+    html: isCurrent ? (gameState?.character || "★") : "",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
     tooltipAnchor: [0, -size / 2],
@@ -11126,11 +11145,259 @@ function gamePlaceTooltip(place) {
   return `${String(place.title || place.name || "Place")}${meta ? ` — ${meta}` : ""}`;
 }
 
+const GAME_OBJECT_STYLES = {
+  "umbrella": { emoji: "☂️", label: "Umbrella" },
+  "teacup": { emoji: "☕", label: "Teacup" },
+  "apple pie": { emoji: "🥧", label: "Apple Pie" },
+  "flower": { emoji: "🌸", label: "Flower" },
+};
+const GAME_OBJECT_COLLECT_RADIUS_METERS = 100;
+
+function gameObjectInfo(object) {
+  const type = String(object?.type || "").trim();
+  const style = GAME_OBJECT_STYLES[type.toLowerCase()] || {};
+  return {
+    type,
+    emoji: style.emoji || "❔",
+    label: style.label || type || "Object",
+  };
+}
+
+function gameObjectIcon(object) {
+  const info = gameObjectInfo(object);
+  return window.L.divIcon({
+    className: "game-object",
+    html: info.emoji,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    tooltipAnchor: [0, -12],
+  });
+}
+
+function moveGameCharacterToObject(object) {
+  const state = gameState;
+  if (!state) return false;
+  const latitude = Number(object?.latitude);
+  const longitude = Number(object?.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return false;
+  const info = gameObjectInfo(object);
+  const current = {
+    name: `${info.label} spot`,
+    title: `${info.emoji} ${info.label}`,
+    latitude,
+    longitude,
+    link: (
+      `https://www.openstreetmap.org/?mlat=${latitude.toFixed(6)}` +
+      `&mlon=${longitude.toFixed(6)}#map=18/` +
+      `${latitude.toFixed(6)}/${longitude.toFixed(6)}`
+    ),
+    category: "Found object",
+  };
+  state.current = current;
+  if (gameLocationInputEl) gameLocationInputEl.value = current.name;
+  setGameLocationStatus("");
+  const last = state.journey[state.journey.length - 1];
+  if (!last || gamePlaceKey(last) !== gamePlaceKey(current)) {
+    state.journey.push({ ...current });
+  }
+  clearGameExploration(state);
+  state.nearby = [];
+  state.restaurants = [];
+  renderGamePlaces();
+  try {
+    state.map.panTo([latitude, longitude], { animate: true });
+  } catch (_) {
+    // The map may have been closed before the pan.
+  }
+  loadGameNearby(current);
+  return true;
+}
+
+function gameObjectsNearCurrent() {
+  const state = gameState;
+  if (!state || !window.L) return [];
+  const latlng = gamePlaceLatLng(state.current);
+  if (!latlng) return [];
+  const center = window.L.latLng(latlng[0], latlng[1]);
+  return (state.objects || []).filter((object) => {
+    if (!object || object.collected) return false;
+    const latitude = Number(object.latitude);
+    const longitude = Number(object.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return false;
+    return center.distanceTo(window.L.latLng(latitude, longitude))
+      <= GAME_OBJECT_COLLECT_RADIUS_METERS;
+  });
+}
+
+function collectGameObjectsNearCurrent() {
+  for (const object of gameObjectsNearCurrent()) {
+    collectGameObject(object, { move: false });
+  }
+}
+
+async function collectGameObject(object, options = {}) {
+  const state = gameState;
+  if (!state || !object || object.collected || object.collecting) return;
+  object.collecting = true;
+  if (options.move) moveGameCharacterToObject(object);
+  renderGamePlaces();
+  try {
+    const response = await fetch("/api/game_collect_object", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game: state.gameName, id: object.id }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+    if (data.object && typeof data.object === "object") {
+      Object.assign(object, data.object);
+    }
+    object.collected = true;
+    object.collecting = false;
+    if (gameState === state) {
+      renderGamePlaces();
+      const info = gameObjectInfo(object);
+      toast(
+        `Collected ${info.emoji} ${info.label} `
+        + `(${Number(data.collected_count) || 0}/${Number(data.total) || 0})`
+      );
+    }
+  } catch (error) {
+    object.collecting = false;
+    if (gameState === state) {
+      renderGamePlaces();
+      toast(`Could not collect ${gameObjectInfo(object).label}: ${
+        error?.message || String(error)
+      }`);
+    }
+  }
+}
+
+function updateGameObjectProximityHint() {
+  const state = gameState;
+  if (!state || !gameStatusEl) return;
+  const latlng = gamePlaceLatLng(state.current);
+  if (!latlng || !window.L) return;
+  const center = window.L.latLng(latlng[0], latlng[1]);
+  let nearest = Infinity;
+  for (const object of state.objects || []) {
+    if (!object || object.collected) continue;
+    const latitude = Number(object.latitude);
+    const longitude = Number(object.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    nearest = Math.min(
+      nearest,
+      center.distanceTo(window.L.latLng(latitude, longitude))
+    );
+  }
+  gameStatusEl.classList.remove("is-error");
+  if (!state.hideCollectibleObjects) {
+    gameStatusEl.textContent = state.arrowKeyNavigation
+      ? "Use the arrow keys to explore San Francisco and collect the objects."
+      : "Explore San Francisco and collect the objects.";
+    return;
+  }
+  if (nearest <= 250) {
+    gameStatusEl.textContent = "You sense something very close.";
+  } else if (nearest <= 700) {
+    gameStatusEl.textContent = "Something is nearby…";
+  } else {
+    gameStatusEl.textContent = state.arrowKeyNavigation
+      ? "Use the arrow keys to explore San Francisco and find the hidden objects."
+      : "Explore San Francisco to find the hidden objects.";
+  }
+}
+
+function moveGameCharacterByArrow(key, fast = false) {
+  const state = gameState;
+  if (!state) return;
+  const current = gamePlaceLatLng(state.current);
+  if (!current) return;
+  const stepMeters = fast ? 600 : 150;
+  const latitude = current[0];
+  const longitude = current[1];
+  const deltaLatitude = stepMeters / 111_320;
+  const deltaLongitude = stepMeters / (
+    111_320 * Math.max(0.2, Math.cos(latitude * Math.PI / 180))
+  );
+  let nextLatitude = latitude;
+  let nextLongitude = longitude;
+  if (key === "ArrowUp") nextLatitude += deltaLatitude;
+  else if (key === "ArrowDown") nextLatitude -= deltaLatitude;
+  else if (key === "ArrowLeft") nextLongitude -= deltaLongitude;
+  else if (key === "ArrowRight") nextLongitude += deltaLongitude;
+  else return;
+  if (!gameInsideBounds(state.bounds, nextLatitude, nextLongitude)) {
+    if (gameStatusEl) {
+      gameStatusEl.textContent = "You have reached the edge of San Francisco.";
+    }
+    return;
+  }
+  const place = {
+    name: "Exploring",
+    title: "Exploring",
+    latitude: nextLatitude,
+    longitude: nextLongitude,
+    link: (
+      `https://www.openstreetmap.org/?mlat=${nextLatitude.toFixed(6)}` +
+      `&mlon=${nextLongitude.toFixed(6)}#map=18/` +
+      `${nextLatitude.toFixed(6)}/${nextLongitude.toFixed(6)}`
+    ),
+    category: "Exploration",
+  };
+  state.current = place;
+  if (gameLocationInputEl) gameLocationInputEl.value = "Exploring";
+  setGameLocationStatus("");
+  const last = state.journey[state.journey.length - 1];
+  if (!last || gamePlaceKey(last) !== gamePlaceKey(place)) {
+    state.journey.push({ ...place });
+  }
+  clearGameExploration(state);
+  state.nearby = [];
+  state.restaurants = [];
+  renderGamePlaces();
+  collectGameObjectsNearCurrent();
+  updateGameObjectProximityHint();
+  try {
+    state.map.panTo([nextLatitude, nextLongitude], { animate: false });
+  } catch (_) {
+    // The map may have been closed before the pan.
+  }
+}
+
+document.addEventListener("keydown", (event) => {
+  const state = gameState;
+  if (!state?.arrowKeyNavigation || !gamePanelEl || gamePanelEl.hidden) return;
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  const key = event.key;
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(key)) {
+    return;
+  }
+  const target = event.target;
+  if (
+    target instanceof HTMLElement
+    && target.closest(
+      "input, textarea, select, [contenteditable='true'], [contenteditable='']"
+    )
+  ) {
+    return;
+  }
+  if (gameContextMenuEl && !gameContextMenuEl.hidden) return;
+  event.preventDefault();
+  event.stopPropagation();
+  moveGameCharacterByArrow(key, event.shiftKey);
+}, true);
+
 function renderGamePlaces() {
   const state = gameState;
   if (!state || !state.map) return;
   state.placeLayer.clearLayers();
   state.lineLayer.clearLayers();
+  if (state.objectLayer) state.objectLayer.clearLayers();
 
   const currentLatLng = gamePlaceLatLng(state.current);
   if (!currentLatLng) return;
@@ -11230,7 +11497,10 @@ function renderGamePlaces() {
         journeyPlace.longitude = moved.lng;
       }
       renderGamePlaces();
-      if (isCurrent) loadGameNearby(state.current);
+      if (isCurrent) {
+        collectGameObjectsNearCurrent();
+        loadGameNearby(state.current);
+      }
     });
     marker.addTo(state.placeLayer);
   };
@@ -11247,6 +11517,25 @@ function renderGamePlaces() {
     if (!key || shown.has(key)) continue;
     shown.add(key);
     addMarker(place, false, false, true);
+  }
+  if (!state.hideCollectibleObjects) for (const object of state.objects || []) {
+    if (!object || object.collected) continue;
+    const latitude = Number(object.latitude);
+    const longitude = Number(object.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    const info = gameObjectInfo(object);
+    const marker = window.L.marker([latitude, longitude], {
+      icon: gameObjectIcon(object),
+      title: `${info.label} — collect`,
+      zIndexOffset: 800,
+      draggable: false,
+    });
+    marker.bindTooltip(`${info.emoji} ${info.label} — click to collect`, {
+      direction: "top",
+      offset: [0, -8],
+    });
+    marker.on("click", () => collectGameObject(object, { move: true }));
+    marker.addTo(state.objectLayer);
   }
   for (const place of state.journey) {
     const key = gamePlaceKey(place);
@@ -11265,9 +11554,18 @@ function renderGamePlaces() {
     const currentName = state.current.name || state.current.title || "current place";
     const inView = (state.explorePlaces || []).length;
     const restaurantCount = (state.restaurants || []).length;
-    gameMetaEl.textContent = `Current: ${currentName} · ${state.journey.length} visited · ${state.nearby.length} nearby${
-      restaurantCount ? ` · ${restaurantCount} restaurants` : ""
-    }${inView ? ` · ${inView} in view` : ""}`;
+    const objectTotal = (state.objects || []).length;
+    const objectCollected = (state.objects || []).filter(
+      (object) => object.collected
+    ).length;
+    const metaParts = [`Current: ${currentName}`, `${state.journey.length} visited`];
+    if (!state.hideNearbyPlaces) {
+      metaParts.push(`${state.nearby.length} nearby`);
+      if (restaurantCount) metaParts.push(`${restaurantCount} restaurants`);
+      if (inView) metaParts.push(`${inView} in view`);
+    }
+    if (objectTotal) metaParts.push(`${objectCollected}/${objectTotal} objects`);
+    gameMetaEl.textContent = metaParts.join(" · ");
   }
 }
 
@@ -11292,6 +11590,7 @@ function visitGamePlace(place) {
   state.nearby = [];
   state.restaurants = [];
   renderGamePlaces();
+  collectGameObjectsNearCurrent();
   try {
     state.map.panTo(latlng, { animate: true });
   } catch (_) {
@@ -11368,7 +11667,7 @@ function openGamePlaceModal(place) {
 
 function loadGameNearby(place) {
   const state = gameState;
-  if (!state) return;
+  if (!state || state.hideNearbyPlaces) return;
   const generation = state.generation;
   const latlng = gamePlaceLatLng(place);
   if (!latlng) return;
@@ -11561,7 +11860,7 @@ function exploreGameViewport() {
 
 function scheduleGameExplore() {
   const state = gameState;
-  if (!state || !state.map) return;
+  if (!state || !state.map || state.hideNearbyPlaces) return;
   if (state.exploreTimer) window.clearTimeout(state.exploreTimer);
   state.exploreTimer = window.setTimeout(() => {
     state.exploreTimer = null;
@@ -11592,6 +11891,7 @@ function openGameModal(data) {
     longitude: latlng[1],
     link: String(start.link || ""),
     category: String(start.category || "Starting point"),
+    character: String(start.character || ""),
   };
   resetGameLocationSearch(false);
   if (gameLocationInputEl) {
@@ -11628,7 +11928,8 @@ function openGameModal(data) {
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(map);
-    map.setView(latlng, 16);
+    const startZoom = Number(data?.start?.zoom);
+    map.setView(latlng, Number.isFinite(startZoom) && startZoom > 0 ? startZoom : 16);
     map.on("contextmenu", (event) => {
       if (!gameState || gameState.map !== map) return;
       const latitude = event.latlng.lat;
@@ -11668,6 +11969,7 @@ function openGameModal(data) {
   gameState = {
     generation,
     gameName: String(data.game || "").trim(),
+    character: String(start.character || ""),
     map,
     current,
     journey: [{ ...current }],
@@ -11675,6 +11977,13 @@ function openGameModal(data) {
     nearbyRequest: 0,
     nearbyLoading: false,
     restaurants: [],
+    objects: (Array.isArray(data.objects) ? data.objects : [])
+      .filter((item) => item && item.id && Number.isFinite(Number(item.latitude))
+        && Number.isFinite(Number(item.longitude)))
+      .map((item) => ({ ...item, collected: Boolean(item.collected) })),
+    arrowKeyNavigation: Boolean(data.arrow_key_navigation),
+    hideCollectibleObjects: Boolean(data.hide_collectible_objects),
+    hideNearbyPlaces: Boolean(data.hide_nearby_places),
     explorePlaces: [],
     exploreRequest: 0,
     exploreLoading: false,
@@ -11688,8 +11997,26 @@ function openGameModal(data) {
     ).trim(),
     placeLayer: window.L.layerGroup().addTo(map),
     lineLayer: window.L.layerGroup().addTo(map),
+    objectLayer: window.L.layerGroup().addTo(map),
   };
   renderGamePlaces();
+  if (gameState.hideCollectibleObjects) {
+    collectGameObjectsNearCurrent();
+  }
+  if (gameState.hideNearbyPlaces && gameStatusEl) {
+    gameStatusEl.classList.remove("is-error");
+    gameStatusEl.textContent = gameState.arrowKeyNavigation
+      ? (
+        gameState.hideCollectibleObjects
+          ? "Use the arrow keys to explore San Francisco and find the hidden objects."
+          : "Use the arrow keys to explore San Francisco and collect the objects."
+      )
+      : (
+        gameState.hideCollectibleObjects
+          ? "Explore San Francisco to find the hidden objects."
+          : "Explore San Francisco and collect the objects."
+      );
+  }
   window.setTimeout(() => {
     try {
       map.invalidateSize();

@@ -118,6 +118,18 @@ GAME_START_LOCATIONS = {
         "longitude": -122.3934746,
         "link": "https://www.openstreetmap.org/way/558731934",
     },
+    "treasury_hunt_in_san_francisco": {
+        "title": "Treasury Hunt in San Francisco",
+        "name": "Old San Francisco Mint",
+        "latitude": 37.7827368,
+        "longitude": -122.4072671,
+        "link": "https://www.openstreetmap.org/way/32863779",
+        # Start with the whole city in view instead of the usual neighborhood
+        # zoom used by the other explorer games.
+        "zoom": 12,
+        # A detective marks the player's current position for this game.
+        "character": "🕵️",
+    },
 }
 
 GAME_NEARBY_RADIUS_METERS = 1_200

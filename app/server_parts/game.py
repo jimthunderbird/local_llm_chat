@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from .core import *
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT
 
@@ -221,12 +223,24 @@ def list_game_prompts() -> list[dict]:
     for path in prompt_paths:
         name = path.stem
         meta = GAME_START_LOCATIONS.get(name, {})
+        object_count, object_types = _game_prompt_object_spec(path)
         games[name] = {
             "name": name,
             "title": str(meta.get("title") or name.replace("_", " ").title()),
             "playable": name in GAME_START_LOCATIONS,
             "youtube_video_search_prefix": _game_prompt_video_prefix(path),
             "bounds": _game_prompt_exploration_bounds(path),
+            "object_count": object_count,
+            "object_types": object_types,
+            "arrow_key_navigation": _game_prompt_flag(
+                path, "arrow_key_navigation"
+            ),
+            "hide_collectible_objects": _game_prompt_flag(
+                path, "hide_collectible_objects"
+            ),
+            "hide_nearby_places": _game_prompt_flag(
+                path, "hide_nearby_places"
+            ),
         }
     for name, meta in GAME_START_LOCATIONS.items():
         games.setdefault(
@@ -242,6 +256,53 @@ def list_game_prompts() -> list[dict]:
             },
         )
     return [games[name] for name in sorted(games)]
+
+def _game_prompt_flag(path: Path, key: str) -> bool:
+    """Read an optional boolean game option such as ``hide_nearby_places``."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    match = re.search(
+        rf"^\s*{re.escape(key)}\s*:\s*(true|false|yes|no|1|0)\s*$",
+        text,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    if not match:
+        return False
+    return match.group(1).strip().lower() in {"true", "yes", "1"}
+
+
+def _game_prompt_object_spec(path: Path) -> tuple[int, list[str]]:
+    """Read optional ``number_of_objects`` / ``object_types`` metadata."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0, []
+    count = 0
+    count_match = re.search(
+        r"^\s*number_of_objects\s*:\s*(\d+)\s*$", text, re.MULTILINE
+    )
+    if count_match:
+        try:
+            count = max(0, int(count_match.group(1)))
+        except ValueError:
+            count = 0
+    types: list[str] = []
+    types_match = re.search(
+        r"^\s*object_types\s*:\s*(.+?)\s*$", text, re.MULTILINE
+    )
+    if types_match:
+        seen: set[str] = set()
+        for raw_type in types_match.group(1).split(","):
+            value = " ".join(raw_type.strip().split())
+            key = value.casefold()
+            if not value or key in seen:
+                continue
+            seen.add(key)
+            types.append(value)
+    return count, types
+
 
 def _game_prompt_video_prefix(path: Path) -> str:
     """Read the optional youtube_video_search_prefix from a game prompt."""
@@ -372,6 +433,125 @@ def save_game_data(game_name: str, data: dict) -> None:
             except OSError:
                 pass
             raise
+
+def _game_valid_object(object_item: object, types: list[str]) -> bool:
+    if not isinstance(object_item, dict):
+        return False
+    if not str(object_item.get("id") or "").strip():
+        return False
+    if str(object_item.get("type") or "").casefold() not in {
+        value.casefold() for value in types
+    }:
+        return False
+    return _valid_game_coordinates(
+        object_item.get("latitude"), object_item.get("longitude")
+    )
+
+
+def game_objects(
+    game_name: str,
+    bounds: dict | None,
+    count: int,
+    types: list[str],
+) -> list[dict]:
+    """Return the persisted collectible objects for one game.
+
+    Objects are generated once on a jittered grid inside the game's
+    exploration bounds, then stored in the game's JSON file so positions and
+    collected state survive restarts. Changing the prompt's object count or
+    types regenerates the set.
+    """
+    count = max(0, int(count or 0))
+    types = [value for value in types if value]
+    if count <= 0 or not types:
+        return []
+    data = load_game_data(game_name)
+    existing = data.get("objects")
+    if (
+        isinstance(existing, list)
+        and len(existing) == count
+        and all(_game_valid_object(item, types) for item in existing)
+    ):
+        return existing
+    if not isinstance(bounds, dict):
+        return []
+    try:
+        south = float(bounds["south"])
+        west = float(bounds["west"])
+        north = float(bounds["north"])
+        east = float(bounds["east"])
+    except (KeyError, TypeError, ValueError):
+        return []
+    seed = f"{game_name}:{count}:{','.join(types)}"
+    rng = random.Random(seed)
+    columns = max(1, int(math.ceil(math.sqrt(count))))
+    rows = max(1, int(math.ceil(count / columns)))
+    latitude_span = north - south
+    longitude_span = east - west
+    generated: list[dict] = []
+    for index in range(count):
+        row = index // columns
+        column = index % columns
+        latitude = south + latitude_span * (
+            (row + 0.12 + rng.random() * 0.76) / rows
+        )
+        longitude = west + longitude_span * (
+            (column + 0.12 + rng.random() * 0.76) / columns
+        )
+        generated.append(
+            {
+                "id": f"obj_{index + 1:03d}",
+                "type": types[index % len(types)],
+                "latitude": round(latitude, 6),
+                "longitude": round(longitude, 6),
+                "collected": False,
+            }
+        )
+    data["objects"] = generated
+    save_game_data(game_name, data)
+    return generated
+
+
+def collect_game_object(game_name: str, object_id: str) -> dict:
+    """Mark one collectible object as collected and persist the change."""
+    prompt_path = GAMES_DIR / f"{str(game_name or '').strip()}.prompt"
+    try:
+        prompt_path.resolve().relative_to(GAMES_DIR.resolve())
+    except (OSError, ValueError):
+        raise ValueError("Invalid game name") from None
+    if not prompt_path.is_file():
+        raise ValueError("Invalid game name")
+    identifier = str(object_id or "").strip()
+    if not identifier:
+        raise ValueError("Missing object id")
+    data = load_game_data(game_name)
+    objects = data.get("objects")
+    if not isinstance(objects, list) or not objects:
+        raise ValueError("This game has no collectible objects")
+    target = next(
+        (
+            item
+            for item in objects
+            if isinstance(item, dict)
+            and str(item.get("id") or "") == identifier
+        ),
+        None,
+    )
+    if target is None:
+        raise ValueError("Object not found")
+    target["collected"] = True
+    save_game_data(game_name, data)
+    collected = sum(
+        1
+        for item in objects
+        if isinstance(item, dict) and item.get("collected")
+    )
+    return {
+        "object": target,
+        "collected_count": collected,
+        "total": len(objects),
+    }
+
 
 def _game_bounds_contain(bounds: object, latitude: float, longitude: float) -> bool:
     """Return whether a coordinate is inside a prompt's exploration bounds."""
@@ -828,6 +1008,77 @@ def _game_wiki_matches_place(page_title: str, names: list[str]) -> bool:
             return True
     return False
 
+GAME_WIKI_MAX_PLACE_DISTANCE_METERS = 50_000
+GAME_WIKI_NEIGHBOR_DISTANCE_METERS = 200
+
+
+def _game_wiki_distance_from_place(
+    wiki: dict, latitude: float | None, longitude: float | None
+) -> float | None:
+    """Return the distance from a place to a Wikipedia page's coordinates."""
+    if not isinstance(latitude, (int, float)) or not isinstance(
+        longitude, (int, float)
+    ):
+        return None
+    wiki_latitude = wiki.get("latitude")
+    wiki_longitude = wiki.get("longitude")
+    if not isinstance(wiki_latitude, (int, float)) or not isinstance(
+        wiki_longitude, (int, float)
+    ):
+        return None
+    return _haversine_meters(
+        float(latitude), float(longitude),
+        float(wiki_latitude), float(wiki_longitude),
+    )
+
+
+def _game_wiki_page_is_plausible(
+    wiki: dict,
+    latitude: float | None,
+    longitude: float | None,
+    max_distance_m: float = GAME_WIKI_MAX_PLACE_DISTANCE_METERS,
+) -> bool:
+    """Reject an exact-title Wikipedia page that describes a distant place.
+
+    A plain title lookup can follow a redirect to a same-named place in another
+    state. If the page has coordinates, they must be near the OSM feature.
+    Pages without coordinates are left to the title/nearby checks.
+    """
+    if not wiki:
+        return False
+    distance = _game_wiki_distance_from_place(wiki, latitude, longitude)
+    return distance is None or distance <= max_distance_m
+
+
+def _game_wiki_nearby_name_overlap(page_title: str, names: list[str]) -> int:
+    """Return the strongest distinctive-token overlap for a nearby article."""
+    page_tokens = _game_wiki_tokens(page_title)
+    if not page_tokens:
+        return 0
+    best = 0
+    for name in names:
+        name_tokens = _game_wiki_tokens(name)
+        if name_tokens:
+            best = max(best, len(page_tokens & name_tokens))
+    return best
+
+
+def _game_wiki_is_close_neighbor(
+    page_title: str,
+    names: list[str],
+    distance_m: float | None,
+) -> bool:
+    """Accept a very close article that shares part of the place name.
+
+    ``Holy Name School`` and the neighboring ``Holy Name of Jesus Church``
+    share two distinctive tokens and are metres apart. An unrelated nearby
+    article such as ``Hotel Carlton`` shares none.
+    """
+    if distance_m is None or distance_m > GAME_WIKI_NEIGHBOR_DISTANCE_METERS:
+        return False
+    return _game_wiki_nearby_name_overlap(page_title, names) >= 2
+
+
 @lru_cache(maxsize=512)
 def _game_wikidata_sitelink(wikidata_id: str, language: str = "en") -> str:
     """Return the Wikipedia title linked from an OSM ``wikidata`` tag."""
@@ -1081,6 +1332,26 @@ def fetch_game_place_website(url: str) -> dict:
             GAME_WEBSITE_CACHE[url] = (now, result)
     return result
 
+def _game_wiki_max_distance_for_tags(tags: dict) -> float:
+    """Choose a coordinate sanity radius based on the OSM feature type.
+
+    A school, church, shop, or restaurant article should sit on the feature;
+    a city or neighbourhood article may be centered farther away.
+    """
+    amenity = _osm_tag_text(tags, "amenity", "shop", "tourism", "leisure")
+    place = _osm_tag_text(tags, "place")
+    if amenity in {
+        "school", "university", "college", "kindergarten",
+        "place_of_worship", "church", "hospital", "clinic", "library",
+        "museum", "theatre", "cinema", "restaurant", "cafe", "bar",
+        "bank", "pharmacy", "marketplace",
+    }:
+        return 2_000.0
+    if place in {"city", "town", "village", "suburb", "neighbourhood", "quarter"}:
+        return 50_000.0
+    return 10_000.0
+
+
 def fetch_game_place_details(
     osm_type: str = "",
     osm_id: str | int = "",
@@ -1182,23 +1453,44 @@ def fetch_game_place_details(
     website = _osm_tag_text(tags, "website", "contact:website", "url")
     phone = _osm_tag_text(tags, "phone", "contact:phone")
 
+    wiki_max_distance = _game_wiki_max_distance_for_tags(tags)
     wiki = _game_wikipedia_details(tags)
+    if wiki and not _game_wiki_page_is_plausible(
+        wiki, latitude, longitude, wiki_max_distance
+    ):
+        wiki = {}
     # /map cards use English Wikipedia, so prefer the English page from the
     # Wikidata sitelink when the OSM object has one.
     wikidata_title = _game_wikidata_sitelink(tags.get("wikidata", ""))
     if wikidata_title:
         english_wiki = _game_wikipedia_page("en", wikidata_title)
-        if english_wiki.get("extract"):
+        if english_wiki.get("extract") and _game_wiki_page_is_plausible(
+            english_wiki, latitude, longitude, wiki_max_distance
+        ):
             wiki = english_wiki
     if not wiki and link:
-        wiki = _game_wikipedia_from_url(link)
+        linked_wiki = _game_wikipedia_from_url(link)
+        if _game_wiki_page_is_plausible(
+            linked_wiki, latitude, longitude, wiki_max_distance
+        ):
+            wiki = linked_wiki
     if not wiki and title and re.search(r"[A-Za-z]", title):
         # Exact-title lookup only; a missing page simply returns no extract.
-        wiki = _game_wikipedia_page("en", title)
+        # Some titles redirect to a same-named place elsewhere (Holy Name
+        # School -> Birmingham, Michigan), so reject a distant page.
+        exact_wiki = _game_wikipedia_page("en", title)
+        if _game_wiki_page_is_plausible(
+            exact_wiki, latitude, longitude, wiki_max_distance
+        ):
+            wiki = exact_wiki
     if not wiki and osm_name and re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", osm_name):
         # Many Japanese landmarks have a Japanese Wikipedia page even when
         # their OSM element has no wikipedia tag.
-        wiki = _game_wikipedia_page("ja", osm_name)
+        japanese_wiki = _game_wikipedia_page("ja", osm_name)
+        if _game_wiki_page_is_plausible(
+            japanese_wiki, latitude, longitude, wiki_max_distance
+        ):
+            wiki = japanese_wiki
     if not wiki and isinstance(latitude, (int, float)) and isinstance(
         longitude, (int, float)
     ):
@@ -1221,14 +1513,20 @@ def fetch_game_place_details(
         )
         for page in wiki_pages:
             page_title = str(page.get("title") or "")
+            page_distance = page.get("distance_m")
             if not _game_wiki_matches_place(page_title, place_names):
-                continue
+                if not _game_wiki_is_close_neighbor(
+                    page_title, place_names, page_distance
+                ):
+                    continue
             wiki = {
                 "title": page_title,
                 "extract": _map_plain_text(page.get("extract")),
                 "description": _map_plain_text(page.get("description")),
                 "image": str(page.get("image") or "").strip(),
                 "link": str(page.get("link") or "").strip(),
+                "latitude": page.get("latitude"),
+                "longitude": page.get("longitude"),
             }
             break
     extract = str(wiki.get("extract") or "").strip()

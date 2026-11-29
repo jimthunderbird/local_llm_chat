@@ -1,0 +1,23 @@
+number_of_objects: 100
+object_types: umbrella, teacup, apple pie, flower
+arrow_key_navigation: true
+hide_collectible_objects: false
+hide_nearby_places: true
+
+task (completed) {
+  show all the objects
+}
+
+task (completed) {
+  - the user should be able to use left/right/up/down arrow keys to navigate the map
+  - hide all the objects, the user should be able to find it when navigating the san francisco map
+  - do not show nearby places of the user's current location
+}
+
+task.game_story (completed) {
+  - in this game:
+    - show me a open street map of san francisco city
+    - a character should be placed on top of the map and be able to move across the entire san francisco city
+    - there will be objects in {object_types} scatter around the entire city map
+    - the character will be able to collect the object
+}

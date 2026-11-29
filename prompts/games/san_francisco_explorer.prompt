@@ -3,6 +3,15 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.bug.holy_name_school_mismatching_picture (completed) {
+  when i go to Holy Name School San Francisco, address: 1560 40th Avenue San Francisco 94122
+  from the wikipedia, it shows:
+  Birmingham is a city in Oakland County in the U.S. state of Michigan...
+  and the picture is incorrect as well
+
+  please fix it in a systematic way
+}
+
 task.bug.article_loader_word_finding_not_working (completed) {
   - when click open the local news entry link and open up the article, the article modal is not showing the word finding feature, please take a look at the effect in /article <article_url>, there should be a word finding feature in the article loading modal
 }
