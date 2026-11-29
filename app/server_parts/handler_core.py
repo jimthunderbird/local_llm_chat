@@ -726,7 +726,7 @@ class HandlerCoreMixin:
                 return
             self._send_json(result)
             return
-        if path == "/api/game_place_brave":
+        if path == "/api/game_place_exa":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0].strip()
             place_type = (params.get("type") or [""])[0].strip()
@@ -755,7 +755,7 @@ class HandlerCoreMixin:
                     )
                     return
             try:
-                result = search_game_place_brave(
+                result = search_game_place_exa(
                     name=name,
                     place_type=place_type,
                     location=location,
@@ -2100,7 +2100,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_brave, search_game_place_news, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_exa, search_game_place_news, search_game_places, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key

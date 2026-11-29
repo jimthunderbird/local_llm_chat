@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from urllib.parse import urljoin
 
 from .core import *
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT
@@ -1686,7 +1687,7 @@ def _game_reverse_place_name(data: dict) -> str:
             return f"{primary}, {locality}"
     return primary
 
-def _game_brave_location_name(
+def _game_place_location_name(
     latitude: float | None, longitude: float | None
 ) -> str:
     """Return the locality Nominatim assigns to a place coordinate."""
@@ -1703,7 +1704,7 @@ def _game_brave_location_name(
     return ""
 
 
-_GAME_BRAVE_DISTANCE_RE = re.compile(
+_GAME_PLACE_DISTANCE_RE = re.compile(
     r"\b\d+(?:[.,]\d+)?\s*"
     r"(?:m|km|mi|ft|yd|meters?|metres?|kilometers?|kilometres?|"
     r"miles?|feet|yards?)\b",
@@ -1711,16 +1712,16 @@ _GAME_BRAVE_DISTANCE_RE = re.compile(
 )
 
 
-def _game_brave_query_part(value: str) -> str:
+def _game_place_query_part(value: str) -> str:
     """Remove distance labels and list separators from a search phrase.
 
     Explorer search results use ``<distance> · <category>`` for display, so a
-    place type can arrive as ``918 m · Place Of Worship``. The Brave query
-    needs only ``Place Of Worship``; strip the distance token and separator
+    place type can arrive as ``918 m · Place Of Worship``. The Exa query needs
+    only ``Place Of Worship``; strip the distance token and separator
     generically for every query part.
     """
     text = _map_plain_text(value)
-    text = _GAME_BRAVE_DISTANCE_RE.sub(" ", text)
+    text = _GAME_PLACE_DISTANCE_RE.sub(" ", text)
     parts = [
         part.strip(" \t-–—,;")
         for part in re.split(r"[·•|]+", text)
@@ -1729,27 +1730,316 @@ def _game_brave_query_part(value: str) -> str:
     return " ".join(parts).strip()
 
 
-def search_game_place_brave(
+_GAME_EXA_IMAGE_CACHE: dict[str, tuple[float, list[str]]] = {}
+_GAME_EXA_IMAGE_CACHE_LOCK = threading.Lock()
+_GAME_EXA_IMAGE_CACHE_TTL_SECONDS = 3600
+_GAME_IMAGE_BAD_TOKENS = (
+    "logo",
+    "favicon",
+    "sprite",
+    "avatar",
+    "tracking",
+    "analytics",
+    "doubleclick",
+    "facebook.com/tr",
+    "google-analytics",
+    "spacer",
+    "pixel",
+    "wp-content/themes",
+    "dist/images",
+    "images/site/",
+    "placeholder",
+)
+
+
+def _game_image_key(url: str) -> str:
+    """Return one key for the same image at different generated sizes."""
+    parsed = urlparse(str(url or ""))
+    name = parsed.path.rsplit("/", 1)[-1]
+    name = re.sub(
+        r"-\d+x\d+(?=\.[A-Za-z0-9]+$)",
+        "",
+        name,
+        flags=re.IGNORECASE,
+    )
+    host = parsed.netloc.casefold()
+    if host.startswith("www."):
+        host = host[4:]
+    return f"{host}/{name.casefold()}"
+
+
+class _GameImageParser(HTMLParser):
+    """Collect likely place photos from a result page."""
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.images: dict[str, tuple[float, str]] = {}
+
+    def _add(
+        self,
+        value: object,
+        score: float,
+        width: int | None = None,
+        height: int | None = None,
+        label: str = "",
+        alt: str = "",
+    ) -> None:
+        value = str(value or "").strip()
+        if not value or value.startswith(("data:", "blob:")):
+            return
+        url = urljoin(self.base_url, value).strip()
+        if not url.startswith(("http://", "https://")):
+            return
+        lowered = url.casefold()
+        label_key = label.casefold()
+        if re.search(r"\.gif(?:[?#]|$)", lowered):
+            return
+        if any(token in lowered or token in label_key for token in _GAME_IMAGE_BAD_TOKENS):
+            return
+        host = urlparse(url).netloc.casefold()
+        if host.startswith("www."):
+            host = host[4:]
+        host_key = re.sub(r"[^a-z0-9]", "", host.split(".", 1)[0])
+        alt_key = re.sub(r"[^a-z0-9]", "", str(alt or "").casefold())
+        if host_key and len(host_key) >= 4 and alt_key == host_key:
+            # Site-name banners often use the domain as their alt text.
+            return
+        if width is None or height is None:
+            size_match = re.search(
+                r"-(\d+)x(\d+)(?=\.[A-Za-z0-9]+$)",
+                urlparse(url).path,
+            )
+            if size_match:
+                width = int(size_match.group(1))
+                height = int(size_match.group(2))
+        if width is not None and height is not None:
+            if width < 240 or height < 160:
+                return
+        elif not re.search(r"\.(?:jpe?g|png|webp|avif)(?:[?#]|$)", lowered):
+            return
+        if width is not None and height is not None:
+            score += min(width * height, 12_000_000) / 1_000_000
+        current = self.images.get(url)
+        if current is None or score > current[0]:
+            self.images[url] = (score, url)
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        attributes = {
+            name.lower(): (value or "").strip() for name, value in attrs
+        }
+        if tag == "meta":
+            key = (
+                attributes.get("property")
+                or attributes.get("name")
+                or ""
+            ).casefold()
+            if key in {"og:image", "og:image:url", "twitter:image"}:
+                self._add(attributes.get("content"), 120.0)
+            return
+        if tag == "link":
+            rel = attributes.get("rel", "").casefold()
+            if "image_src" in rel:
+                self._add(attributes.get("href"), 100.0)
+            return
+        if tag not in {"img", "source"}:
+            return
+
+        width = None
+        height = None
+        dimensions = attributes.get("data-image-dimensions", "")
+        match = re.match(r"(\d+)x(\d+)$", dimensions)
+        if match:
+            width, height = int(match.group(1)), int(match.group(2))
+        else:
+            try:
+                width = int(attributes.get("width", ""))
+                height = int(attributes.get("height", ""))
+            except (TypeError, ValueError):
+                width = height = None
+        label = " ".join(
+            value
+            for value in (
+                attributes.get("alt", ""),
+                attributes.get("class", ""),
+                attributes.get("elementtiming", ""),
+                attributes.get("id", ""),
+            )
+            if value
+        )
+        score = 60.0
+        alt = attributes.get("alt", "")
+        for attr in ("src", "data-src", "data-image"):
+            self._add(attributes.get(attr), score, width, height, label, alt)
+        srcset = attributes.get("srcset", "")
+        if srcset:
+            first = srcset.split(",", 1)[0].strip().split(" ", 1)[0]
+            self._add(first, score - 10.0, width, height, label, alt)
+
+    def results(self, limit: int) -> tuple[str, ...]:
+        ordered = sorted(
+            self.images.values(), key=lambda item: item[0], reverse=True
+        )
+        selected: list[str] = []
+        seen: set[str] = set()
+        for _score, url in ordered:
+            key = _game_image_key(url)
+            if key in seen:
+                continue
+            seen.add(key)
+            selected.append(url)
+            if len(selected) >= limit:
+                break
+        return tuple(selected)
+
+
+@lru_cache(maxsize=256)
+def _game_page_image_urls(url: str, limit: int = 4) -> tuple[str, ...]:
+    """Return likely content images from one result page."""
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return ()
+    try:
+        with requests.get(
+            url,
+            headers={
+                **chat.HTTP_HEADERS,
+                "User-Agent": MAP_USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml",
+            },
+            timeout=(6, 15),
+            stream=True,
+            allow_redirects=True,
+        ) as response:
+            response.raise_for_status()
+            content_type = str(
+                response.headers.get("Content-Type") or ""
+            ).split(";", 1)[0].strip().lower()
+            if content_type and not (
+                content_type.startswith("text/")
+                or content_type in {
+                    "application/xhtml+xml",
+                    "application/xml",
+                }
+            ):
+                return ()
+            chunks: list[bytes] = []
+            remaining = 5 * 1024 * 1024
+            for chunk in response.iter_content(chunk_size=65_536):
+                if not chunk or remaining <= 0:
+                    break
+                piece = chunk[:remaining]
+                chunks.append(piece)
+                remaining -= len(piece)
+            raw = b"".join(chunks)
+            encoding = response.encoding or "utf-8"
+    except requests.RequestException:
+        return ()
+    try:
+        page = raw.decode(encoding, errors="replace")
+    except LookupError:
+        page = raw.decode("utf-8", errors="replace")
+    parser = _GameImageParser(str(response.url or url))
+    try:
+        parser.feed(page)
+    except Exception:
+        return ()
+    return parser.results(max(1, int(limit)))
+
+
+def _game_exa_place_images(
+    query: str,
+    primary_url: str = "",
+    limit: int = 4,
+) -> list[str]:
+    """Return up to four place photos found through Exa result pages."""
+    query = " ".join(str(query or "").split())
+    if not query:
+        return []
+    cache_key = query.casefold()
+    now = time.monotonic()
+    with _GAME_EXA_IMAGE_CACHE_LOCK:
+        cached = _GAME_EXA_IMAGE_CACHE.get(cache_key)
+        if cached and now - cached[0] <= _GAME_EXA_IMAGE_CACHE_TTL_SECONDS:
+            return list(cached[1])
+
+    def unique(urls: list[str], seen: set[str]) -> list[str]:
+        selected: list[str] = []
+        for url in urls:
+            key = _game_image_key(url)
+            if not url or key in seen:
+                continue
+            seen.add(key)
+            selected.append(url)
+        return selected
+
+    seen: set[str] = set()
+    primary_images = unique(
+        list(_game_page_image_urls(primary_url, limit)) if primary_url else [],
+        seen,
+    )
+    result: list[str] = []
+    if len(primary_images) >= limit:
+        result = primary_images[:limit]
+    else:
+        accumulated = list(primary_images)
+        try:
+            photo_cards = exa_web_search(
+                f"{query} photos",
+                num_results=5,
+                objective=f"Find pages with photos of {query}",
+            )
+        except Exception:
+            photo_cards = []
+        for card in photo_cards:
+            link = str(card.get("link") or "").strip()
+            if not link or link == primary_url:
+                continue
+            page_images = unique(
+                list(_game_page_image_urls(link, limit)), seen
+            )
+            if len(page_images) >= limit:
+                # Prefer one photo gallery/page over mixing site banners from
+                # several unrelated pages.
+                result = page_images[:limit]
+                break
+            accumulated.extend(page_images)
+            if len(accumulated) >= limit:
+                result = accumulated[:limit]
+                break
+        if not result:
+            result = accumulated[:limit]
+
+    with _GAME_EXA_IMAGE_CACHE_LOCK:
+        if len(_GAME_EXA_IMAGE_CACHE) >= 128:
+            _GAME_EXA_IMAGE_CACHE.pop(next(iter(_GAME_EXA_IMAGE_CACHE)), None)
+        _GAME_EXA_IMAGE_CACHE[cache_key] = (now, result)
+    return list(result)
+
+
+def search_game_place_exa(
     name: str,
     place_type: str = "",
     location: str = "",
     latitude: float | None = None,
     longitude: float | None = None,
-    limit: int = 1,
+    limit: int | None = None,
 ) -> dict:
-    """Return the first Brave result for a place-modal query.
+    """Search Exa for a place-modal query.
 
-    The query is ``<place name> + <place type> + <location name>``, matching
-    the explorer prompt. Location is taken from the caller when it already
-    has one, otherwise it is reverse-geocoded from the marker coordinate.
+    The query follows ``/exa search <place name>, <place type>, <location>``.
+    Location is taken from the caller when it already has one, otherwise it is
+    reverse-geocoded from the marker coordinate.
     """
-    name = _game_brave_query_part(name)
-    place_type = _game_brave_query_part(place_type)
-    location = _game_brave_query_part(location)
+    name = _game_place_query_part(name)
+    place_type = _game_place_query_part(place_type)
+    location = _game_place_query_part(location)
     if not name:
         raise ValueError("Missing place name")
     if not location:
-        location = _game_brave_location_name(latitude, longitude)
+        location = _game_place_location_name(latitude, longitude)
     parts = [name]
     if place_type and place_type.casefold() not in {
         "place",
@@ -1759,38 +2049,25 @@ def search_game_place_brave(
         parts.append(place_type)
     if location and location.casefold() not in name.casefold():
         parts.append(location)
-    query = " ".join(parts)
-    try:
-        results = search_brave_web(
-            query, limit=max(1, min(int(limit), 3))
-        )
-    except RuntimeError as exc:
-        # Keep the place modal useful when Brave rate-limits or challenges the
-        # scraper: return the live Brave Search URL as the first result.
-        search_url = f"{BRAVE_SEARCH_URL}?q={quote_plus(query)}"
-        return {
-            "query": query,
-            "place_name": name,
-            "place_type": place_type,
-            "location": location,
-            "result": {
-                "title": f"Brave Search: {query}",
-                "link": search_url,
-                "summary": (
-                    "Direct result fetching was rate-limited or unavailable. "
-                    "Open the live Brave Search results page for this place."
-                ),
-                "site": "Brave Search",
-            },
-            "fallback": True,
-            "error": str(exc),
-        }
+    query = ", ".join(parts)
+    result_limit = EXA_SEARCH_RESULTS if limit is None else int(limit)
+    results = exa_web_search(
+        query,
+        num_results=max(1, min(result_limit, 10)),
+        objective=(
+            "Find authoritative pages about this specific place: "
+            f"{query}"
+        ),
+    )
+    primary_url = str(results[0].get("link") or "") if results else ""
+    images = _game_exa_place_images(query, primary_url=primary_url, limit=4)
     return {
         "query": query,
         "place_name": name,
         "place_type": place_type,
         "location": location,
-        "result": dict(results[0]) if results else None,
+        "results": [dict(card) for card in results],
+        "images": images,
     }
 
 
@@ -1928,6 +2205,6 @@ def search_game_place_news(
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import _read_news_ndjson
-from .brave_search import BRAVE_SEARCH_URL, search_brave_web
+from .exa import EXA_SEARCH_RESULTS, exa_web_search
 from .core import SCRIPT_DIR
 from .map import GAMES_DIR, GAME_DATA_DIR, GAME_DATA_LOCK, GAME_NEARBY_CACHE, GAME_NEARBY_CACHE_LOCK, GAME_NEARBY_CACHE_MAX_ITEMS, GAME_NEARBY_CACHE_TTL_SECONDS, GAME_NEWS_CACHE, GAME_NEWS_CACHE_LOCK, GAME_NEWS_CACHE_MAX_ITEMS, GAME_NEWS_CACHE_TTL_SECONDS, GAME_PLACE_CACHE, GAME_PLACE_CACHE_LOCK, GAME_PLACE_CACHE_MAX_ITEMS, GAME_PLACE_CACHE_TTL_SECONDS, GAME_START_LOCATIONS, GAME_WEBSITE_CACHE, GAME_WEBSITE_CACHE_LOCK, GAME_WEBSITE_CACHE_MAX_ITEMS, GAME_WEBSITE_CACHE_TTL_SECONDS, GAME_WEBSITE_MAX_BYTES, GAME_WEBSITE_MAX_CHARS, GAME_WEBSITE_MAX_PARAGRAPHS, MAP_USER_AGENT, NOMINATIM_REVERSE_URL, OSM_RESTAURANT_TYPES, OVERPASS_API_URLS, PHOTON_SEARCH_URL, _geocode_viewbox, _haversine_meters, _map_distance, _map_plain_text, _osm_coordinates, _osm_hours_summary, _osm_tag_text, geocode_locations, search_wikipedia_nearby

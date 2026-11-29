@@ -3,6 +3,36 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.increase_image_height (completed) {
+  reference task.add_place_images:
+  - display 4 images
+  - make the image width:height ratio to 1:1
+}
+
+task.add_place_images (completed) {
+  - if possible, use exa to show 3 most related images for the place and display them on top of the result
+}
+
+task.most_relavent_result.increase_font_size (completed) {
+  reference task.most_relavent_result, increase the exa result display font size by 10%
+}
+
+task.most_relavent_result (completed) {
+  reference task.refactor.using_exa:
+  - only display the result from the first matching entry
+  - make the display result easier to read, for example:
+  # Structures / China Basin Building Address 185 Berry Street, San Francisco, CA 94107 Lat / Lng 37.776572, -122.392066 (click to see on map) Year Constructed 1991 Year Retrofitted 2007 Structural Engineering Firm(s) - Simpson, Gumpertz & Heger Structural Engineer(s) - John Sumnicht Architect(s) Hellmuth, Obata and Kassabaum Media ... China Basin Construction Significance to Structural Engineering History in Northern California The two-story addition was constructed on seismic isolation ...
+
+  The two-story addition was constructed on seismic isolation... should be in the next paragraph
+}
+
+task.refactor.using_exa (completed) {
+  - remove section "From Wikipedia"
+  - remove section "Brave Search"
+  - replace them with section "From EXA"
+    - use /exa search <The Place Name>, <The Place Type>, <The Place Location> and display the result
+}
+
 task (completed) {
   do not fetch from a place's website, instead, just display the website address
 }

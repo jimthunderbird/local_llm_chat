@@ -150,8 +150,8 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
                 if not link:
                     continue
                 highlights = raw.get("highlights")
-                summary = (
-                    " ".join(str(item) for item in highlights if item)
+                details = (
+                    "\n".join(str(item) for item in highlights if item)
                     if isinstance(highlights, list)
                     else str(raw.get("text") or raw.get("summary") or "")
                 )
@@ -159,7 +159,8 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
                     {
                         "title": str(raw.get("title") or link).strip(),
                         "link": link,
-                        "summary": " ".join(summary.split()),
+                        "summary": " ".join(details.split()),
+                        "details": details.strip(),
                         "published": str(
                             raw.get("publishedDate")
                             or raw.get("published")
@@ -195,20 +196,23 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
                 if match.group(2).strip():
                     fields[current].append(match.group(2).strip())
                 continue
-            if current and line.strip():
+            if current:
+                # Keep blank lines in Highlights/Text so the place modal can
+                # render the original headings and paragraph breaks.
                 fields.setdefault(current, []).append(line.strip())
         link = " ".join(fields.get("url", [])).strip()
         if not link or link in seen:
             continue
         seen.add(link)
         title = " ".join(fields.get("title", [])).strip() or link
-        highlights = " ".join(fields.get("highlights", [])).strip()
-        body = highlights or " ".join(fields.get("text", [])).strip()
+        detail_lines = fields.get("highlights") or fields.get("text") or []
+        details = "\n".join(detail_lines).strip()
         cards.append(
             {
                 "title": title,
                 "link": link,
-                "summary": " ".join(body.split()),
+                "summary": " ".join(details.split()),
+                "details": details,
                 "published": " ".join(fields.get("published", [])).strip(),
                 "site": urlparse(link).netloc,
             }

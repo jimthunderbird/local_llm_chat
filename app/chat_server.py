@@ -111,9 +111,9 @@ Endpoints:
                                   the place name with Nominatim and list its
                                   recent Google News stories for the explorer
                                   place modal's Local News section
-    GET  /api/game_place_brave   ?name=<place>&type=<type>&location=<loc>
-                                  return the first search.brave.com result for
-                                  the place modal's Brave Search section
+    GET  /api/game_place_exa     ?name=<place>&type=<type>&location=<loc>
+                                  return Exa web-search results for the place
+                                  modal's "From EXA" section
     GET  /api/game_place_properties ?lat=<latitude>&lon=<longitude> list nearby
                                   for-sale and rental properties from the
                                   Zillow MCP server for the place modal

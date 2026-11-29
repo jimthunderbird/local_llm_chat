@@ -3095,6 +3095,29 @@
   .news-body .map-source-paragraph { margin: 0 0 8px; }
   .news-body .map-source-paragraph:last-child { margin-bottom: 0; }
   .news-body .map-source-description { color: var(--dim); font-style: italic; }
+  .map-exa-detail { color: #cfdae5; font-size: 13.75px; line-height: 1.6; }
+  .map-exa-images {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin: 0 0 10px;
+  }
+  .map-exa-images a { display: block; min-width: 0; }
+  .map-exa-images img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    height: auto;
+    object-fit: cover;
+    border-radius: 4px;
+    background: rgba(127,127,127,.12);
+  }
+  .map-exa-detail p { margin: 0 0 8px; }
+  .map-exa-detail h1,
+  .map-exa-detail h2,
+  .map-exa-detail h3 { font-size: 1.08em; margin: 10px 0 6px; }
+  .map-exa-detail ul { margin: 4px 0 8px 18px; padding: 0; }
+  .map-exa-detail li { margin: 2px 0; }
   .map-source-more {
     display: inline-block;
     margin-top: 2px;
@@ -9225,13 +9248,14 @@ function makeNewsItem(entry, data) {
     localNewsFetched: false,
     localNewsError: "",
     localNewsPlaceName: "",
-    braveSearchResult: null,
-    braveSearchLoading: false,
-    braveSearchFetched: false,
-    braveSearchError: "",
-    braveSearchQuery: "",
-    braveSearchPlaceName: "",
-    braveSearchLocation: "",
+    exaSearchResults: [],
+    exaSearchImages: [],
+    exaSearchLoading: false,
+    exaSearchFetched: false,
+    exaSearchError: "",
+    exaSearchQuery: "",
+    exaSearchPlaceName: "",
+    exaSearchLocation: "",
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
@@ -17574,33 +17598,19 @@ function newsBlocksText(blocks) {
 }
 
 function newsPlaceSourceTexts(item) {
-  // Explorer place modals render Wikipedia and the place's own website as
-  // labelled sections. Translation and read-aloud operate on the visible
-  // article, so those sections must be included here as well.
+  // Explorer place modals render Exa search results and the place's own
+  // website address. Translation and read-aloud operate on the visible
+  // article, so the Exa result text must be included here as well.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return [];
   const parts = [];
-  const wikipedia = item.wikipedia && typeof item.wikipedia === "object"
-    ? item.wikipedia
-    : null;
-  if (wikipedia) {
-    const description = String(wikipedia.description || "").trim();
-    const summary = String(item.summary || "").trim();
-    if (description && description !== summary) parts.push(description);
-    const paragraphs = Array.isArray(wikipedia.paragraphs)
-      ? wikipedia.paragraphs
-      : [];
-    for (const value of paragraphs) {
-      const text = String(value || "").trim();
-      if (text) parts.push(text);
-    }
-  }
-  // The "More" link appends the full Wikipedia plaintext to the visible
-  // article, so read-aloud and translation should include it too.
-  if (item.wikiMoreStatus === "ready") {
-    for (const block of Array.isArray(item.wikiMoreBlocks) ? item.wikiMoreBlocks : []) {
-      const text = String(block?.text || "").trim();
-      if (text) parts.push(text);
-    }
+  const results = Array.isArray(item.exaSearchResults)
+    ? item.exaSearchResults
+    : [];
+  for (const result of results) {
+    const title = String(result?.title || "").trim();
+    const detail = String(result?.details || result?.summary || "").trim();
+    if (title) parts.push(title);
+    if (detail) parts.push(detail);
   }
   const website = item.website && typeof item.website === "object"
     ? item.website
@@ -19317,7 +19327,9 @@ function renderNewsModal(item) {
     ? item.questionBlocks
     : [];
   const summary = String(item.summary || "");
-  const hasPlaceSources = Boolean(item.wikipedia || item.website);
+  const hasPlaceSources = Boolean(
+    item.website || item.exaSearchLoading || item.exaSearchFetched
+  );
   if (simplifiedVisible) {
     newsBodyEl.appendChild(buildNewsSimplifiedContent());
   } else if (blocks.length) {
@@ -20138,7 +20150,7 @@ function openNewsModal(item, options = {}) {
   if (item.map) ensureMapVideos(item);
   if (String(item.articleApi || "") === "/api/game_place") {
     ensureGamePlaceNews(item);
-    ensureGamePlaceBrave(item);
+    ensureGamePlaceExa(item);
     ensureGamePlaceProperties(item);
   }
   if (item.osm) ensureOsmDetails(item);
@@ -20446,12 +20458,11 @@ function ensureGamePlaceNews(item) {
     });
 }
 
-/* The explorer place modal adds a Brave Search section after Wikipedia. It
- * asks /api/game_place_brave for the first result of a
- * "<place name> <place type> <location>" search. */
-function ensureGamePlaceBrave(item) {
+/* The explorer place modal adds a "From EXA" section. It asks the server for
+ * /exa search <place name>, <place type>, <location> results. */
+function ensureGamePlaceExa(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
-  if (item.braveSearchFetched || item.braveSearchLoading) return;
+  if (item.exaSearchFetched || item.exaSearchLoading) return;
 
   const latitude = Number(item.latitude);
   const longitude = Number(item.longitude);
@@ -20461,10 +20472,10 @@ function ensureGamePlaceBrave(item) {
   if (Number.isFinite(latitude)) params.set("lat", String(latitude));
   if (Number.isFinite(longitude)) params.set("lon", String(longitude));
 
-  item.braveSearchLoading = true;
-  item.braveSearchError = "";
+  item.exaSearchLoading = true;
+  item.exaSearchError = "";
   if (newsItem === item) renderNewsModal(item);
-  fetch(`/api/game_place_brave?${params.toString()}`, { cache: "no-store" })
+  fetch(`/api/game_place_exa?${params.toString()}`, { cache: "no-store" })
     .then((response) => response.json().then((data) => {
       if (!response.ok) {
         throw new Error(data?.error || `HTTP ${response.status}`);
@@ -20472,35 +20483,41 @@ function ensureGamePlaceBrave(item) {
       return data;
     }))
     .then((data) => {
-      item.braveSearchFetched = true;
-      item.braveSearchQuery = String(data?.query || "").trim();
-      item.braveSearchPlaceName = String(data?.place_name || "").trim();
-      item.braveSearchLocation = String(data?.location || "").trim();
-      const result = data?.result;
-      item.braveSearchResult = result && typeof result === "object"
-        ? {
-          title: String(result.title || "").trim(),
-          link: String(result.link || "").trim(),
-          summary: String(result.summary || "").trim(),
-          site: String(result.site || "").trim(),
-        }
-        : null;
+      item.exaSearchFetched = true;
+      item.exaSearchQuery = String(data?.query || "").trim();
+      item.exaSearchPlaceName = String(data?.place_name || "").trim();
+      item.exaSearchLocation = String(data?.location || "").trim();
+      item.exaSearchImages = (Array.isArray(data?.images) ? data.images : [])
+        .map((url) => String(url || "").trim())
+        .filter(Boolean)
+        .slice(0, 4);
+      item.exaSearchResults = (Array.isArray(data?.results) ? data.results : [])
+        .map((result) => ({
+          title: String(result?.title || "").trim(),
+          link: String(result?.link || "").trim(),
+          summary: String(result?.summary || "").trim(),
+          details: String(result?.details || "").trim(),
+          site: String(result?.site || "").trim(),
+          published: String(result?.published || "").trim(),
+        }))
+        .filter((result) => result.title || result.summary || result.link);
     })
     .catch((error) => {
-      item.braveSearchError = error?.message || String(error);
+      item.exaSearchError = error?.message || String(error);
     })
     .finally(() => {
-      item.braveSearchLoading = false;
+      item.exaSearchLoading = false;
       if (newsItem === item) renderNewsModal(item);
     });
 }
 
-function retryGamePlaceBrave(item) {
-  item.braveSearchFetched = false;
-  item.braveSearchLoading = false;
-  item.braveSearchError = "";
-  item.braveSearchResult = null;
-  ensureGamePlaceBrave(item);
+function retryGamePlaceExa(item) {
+  item.exaSearchFetched = false;
+  item.exaSearchLoading = false;
+  item.exaSearchError = "";
+  item.exaSearchResults = [];
+  item.exaSearchImages = [];
+  ensureGamePlaceExa(item);
 }
 
 /* The explorer place modal also lists nearby for-sale and rental properties.
@@ -20967,53 +20984,83 @@ function loadGameWikiMore(item, section, existingTexts, button) {
     });
 }
 
-function renderGamePlaceBrave(item) {
+function renderGamePlaceExa(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
-  const result = item.braveSearchResult;
-  const query = String(item.braveSearchQuery || "").trim();
-  const placeName = String(item.braveSearchPlaceName || item.title || "this place")
+  const results = Array.isArray(item.exaSearchResults)
+    ? item.exaSearchResults
+    : [];
+  const query = String(item.exaSearchQuery || "").trim();
+  const placeName = String(item.exaSearchPlaceName || item.title || "this place")
     .trim();
   const searchLabel = query || placeName;
 
   const section = document.createElement("section");
-  section.className = "map-yelp map-source map-brave-search";
+  section.className = "map-yelp map-source map-exa-search";
   const head = document.createElement("div");
   head.className = "map-yelp-head";
   const label = document.createElement("span");
-  label.textContent = "Brave Search";
+  label.textContent = "From EXA";
   head.appendChild(label);
 
   const note = document.createElement("span");
   note.className = "map-yelp-note";
-  if (item.braveSearchError) {
+  if (item.exaSearchError) {
     note.textContent = "not loaded";
-  } else if (item.braveSearchLoading) {
+  } else if (item.exaSearchLoading) {
     note.textContent = "searching…";
-  } else if (result?.link) {
-    note.appendChild(
-      gamePlaceSourceLink(
-        result.link,
-        String(result.site || result.title || "Open result").trim()
-      )
-    );
-  } else if (item.braveSearchFetched) {
-    note.textContent = "no result";
+  } else if (item.exaSearchFetched) {
+    const first = results[0];
+    if (first?.link) {
+      note.appendChild(
+        gamePlaceSourceLink(
+          first.link,
+          String(first.site || first.title || "Open result").trim()
+        )
+      );
+    } else {
+      note.textContent = results.length ? "1 result" : "no results";
+    }
   } else {
     note.textContent = "not loaded";
   }
+  if (query) note.title = query;
   head.appendChild(note);
   section.appendChild(head);
 
-  if (item.braveSearchLoading) {
+  const images = Array.isArray(item.exaSearchImages)
+    ? item.exaSearchImages.slice(0, 4)
+    : [];
+  if (images.length) {
+    const gallery = document.createElement("div");
+    gallery.className = "map-exa-images";
+    for (const src of images) {
+      const link = document.createElement("a");
+      link.href = src;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.title = "Open this place image in a new tab";
+      const image = document.createElement("img");
+      image.src = src;
+      image.alt = `${placeName} image`;
+      image.loading = "lazy";
+      image.referrerPolicy = "no-referrer";
+      image.addEventListener("error", () => link.remove(), { once: true });
+      link.appendChild(image);
+      gallery.appendChild(link);
+    }
+    section.appendChild(gallery);
+  }
+
+  if (item.exaSearchLoading) {
     const loading = document.createElement("div");
     loading.className = "news-loading";
-    loading.textContent = `Searching Brave for ${searchLabel}…`;
+    loading.textContent = `Searching Exa for ${searchLabel}…`;
     section.appendChild(loading);
-  } else if (item.braveSearchError) {
+  } else if (item.exaSearchError) {
     const error = document.createElement("div");
     error.className = "map-yelp-note-body";
-    error.textContent = `Brave Search could not be loaded: ${item.braveSearchError}`;
+    error.textContent = `Exa search could not be loaded: ${item.exaSearchError}`;
     section.appendChild(error);
     const retry = document.createElement("button");
     retry.type = "button";
@@ -21022,35 +21069,38 @@ function renderGamePlaceBrave(item) {
     retry.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      retryGamePlaceBrave(item);
+      retryGamePlaceExa(item);
     });
     section.appendChild(retry);
-  } else if (result) {
-    if (result.title || result.summary) {
-      const titleRow = document.createElement("div");
-      titleRow.className = "map-source-paragraph";
-      const strong = document.createElement("strong");
-      if (result.link) {
-        strong.appendChild(gamePlaceSourceLink(result.link, result.title || result.link));
-      } else {
-        strong.textContent = result.title || "";
-      }
-      titleRow.appendChild(strong);
-      section.appendChild(titleRow);
+  } else if (results.length) {
+    // prompts/games/san_francisco_explorer.prompt: show only the first
+    // matching Exa entry, and render its preserved detail text as Markdown so
+    // headings, field lines, bullets, and paragraphs stay readable.
+    const result = results[0];
+    let detailText = String(result.details || result.summary || "").trim();
+    const firstLine = detailText.split("\n", 1)[0].trim();
+    if (
+      firstLine
+      && result.title
+      && firstLine.toLowerCase() === result.title.trim().toLowerCase()
+    ) {
+      detailText = detailText.slice(firstLine.length).trimStart();
     }
-    if (result.summary) {
-      appendNewsParagraph(result.summary, "map-source-paragraph", section);
+    if (detailText && result.title && !/^#\s/.test(detailText)) {
+      detailText = `### ${result.title}\n\n${detailText}`;
     }
-    if (query) {
-      const queryNote = document.createElement("div");
-      queryNote.className = "map-yelp-note-body";
-      queryNote.textContent = `Search: ${query}`;
-      section.appendChild(queryNote);
+    if (detailText) {
+      const detail = document.createElement("div");
+      detail.className = "map-exa-detail";
+      detail.appendChild(renderMarkdown(detailText, true));
+      section.appendChild(detail);
+    } else if (result.title) {
+      appendNewsParagraph(result.title, "map-source-paragraph", section);
     }
-  } else if (item.braveSearchFetched) {
+  } else if (item.exaSearchFetched) {
     const empty = document.createElement("div");
     empty.className = "map-yelp-note-body";
-    empty.textContent = `No Brave Search result was found for ${searchLabel}.`;
+    empty.textContent = `No Exa result was found for ${searchLabel}.`;
     section.appendChild(empty);
   }
 
@@ -21058,79 +21108,11 @@ function renderGamePlaceBrave(item) {
 }
 
 function renderGamePlaceSources(item) {
-  // The explorer's place modal labels the two remote sources explicitly:
-  // Wikipedia (found from the OSM tags, wikidata link, exact title, or a
-  // geolocation lookup) and the place's own website (extracted server-side
-  // with trafilatura). Other /map cards keep their existing layout.
+  // The explorer place modal shows Exa web search results and the place's own
+  // website address. Other /map cards keep their existing layout.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
-  const wikipedia = item.wikipedia && typeof item.wikipedia === "object"
-    ? item.wikipedia
-    : {};
-  const wikiParagraphs = Array.isArray(wikipedia.paragraphs)
-    ? wikipedia.paragraphs.map((text) => String(text || "").trim()).filter(Boolean)
-    : [];
-  const wikiDescription = String(wikipedia.description || "").trim();
-  const wikiSummary = String(item.summary || "").trim();
-  const wikiLink = String(wikipedia.link || "").trim();
-  const wikiTitle = String(wikipedia.title || item.title || "Wikipedia").trim();
-  const hasWikiContent = Boolean(
-    wikiParagraphs.length || wikiDescription || wikiLink
-  );
-  if (hasWikiContent || item.articleFetched || item.articleLoading || item.articleError) {
-    const section = document.createElement("section");
-    section.className = "map-yelp map-source";
-    const head = document.createElement("div");
-    head.className = "map-yelp-head";
-    const label = document.createElement("span");
-    label.textContent = "From Wikipedia";
-    head.appendChild(label);
-    if (wikiLink) {
-      const note = document.createElement("span");
-      note.className = "map-yelp-note";
-      note.appendChild(gamePlaceSourceLink(wikiLink, wikiTitle));
-      head.appendChild(note);
-    } else if (hasWikiContent) {
-      const note = document.createElement("span");
-      note.className = "map-yelp-note";
-      note.textContent = wikiTitle;
-      head.appendChild(note);
-    }
-    section.appendChild(head);
-    const bodyText = wikiParagraphs.join(" ").toLowerCase();
-    if (
-      wikiDescription
-      && wikiDescription !== wikiSummary
-      && !bodyText.includes(wikiDescription.toLowerCase())
-    ) {
-      appendNewsParagraph(wikiDescription, "map-source-paragraph map-source-description", section);
-    }
-    for (const text of wikiParagraphs) {
-      appendNewsParagraph(text, "map-source-paragraph", section);
-    }
-    if (!hasWikiContent) {
-      const note = document.createElement("div");
-      note.className = "map-yelp-note-body";
-      note.textContent = item.articleLoading
-        ? "Searching Wikipedia near this place…"
-        : (item.articleError
-          ? "Wikipedia information could not be loaded."
-          : "No matching Wikipedia article was found near this place.");
-      section.appendChild(note);
-    } else {
-      // The lead extract is capped server-side. "More" appends the complete
-      // article plaintext from the Wikipedia extracts API under the intro.
-      appendGameWikiMore(item, section, [
-        wikiDescription,
-        ...wikiParagraphs,
-      ]);
-    }
-    newsBodyEl.appendChild(section);
-  }
-
-  // The explorer prompt places Brave Search after Wikipedia and before the
-  // place's own website section.
-  renderGamePlaceBrave(item);
+  renderGamePlaceExa(item);
 
   const website = item.website && typeof item.website === "object"
     ? item.website
