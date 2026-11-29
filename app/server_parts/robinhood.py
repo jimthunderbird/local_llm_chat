@@ -276,11 +276,15 @@ class _RobinhoodMCPClient:
         error_type: type[Exception] = RobinhoodMCPError,
         setup_help: Callable[[str, list[str] | None], str] | None = None,
         allow_no_token: bool = False,
+        list_tools: bool = True,
+        notify_initialized: bool = True,
     ):
         self.label = label
         self.error_type = error_type
         self.setup_help = setup_help or _robinhood_mcp_setup_help
         self.allow_no_token = allow_no_token
+        self.list_tools = list_tools
+        self.notify_initialized = notify_initialized
         self.command = list(config.get("command") or [])
         self.url = str(config.get("url") or "")
         self.token = str(config.get("token") or "")
@@ -356,12 +360,19 @@ class _RobinhoodMCPClient:
                     break
         if last_error is not None:
             raise last_error
-        try:
-            self._notify("notifications/initialized", {})
-        except self.error_type:
-            # Some servers do not implement notifications; initialization has
-            # already succeeded, so continue to the tool list.
-            pass
+        if self.notify_initialized:
+            try:
+                self._notify("notifications/initialized", {})
+            except self.error_type:
+                # Some servers do not implement notifications; initialization
+                # has already succeeded, so continue to the tool list.
+                pass
+        # Callers that already know the tool names can skip the discovery
+        # round trip. The Exa fast path uses this to save one HTTP request per
+        # cold MCP session; it still falls back to a full connect if a call
+        # fails.
+        if not self.list_tools:
+            return
         result = self._rpc("tools/list", {})
         tools = result.get("tools") if isinstance(result, dict) else None
         self._tools = [tool for tool in tools or [] if isinstance(tool, dict)]

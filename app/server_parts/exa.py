@@ -14,11 +14,49 @@ import shlex
 from .core import *
 
 EXA_MCP_DEFAULT_URL = "https://mcp.exa.ai/mcp"
+EXA_MCP_TOOLS = (
+    "web_search_exa,web_fetch_exa,web_search_advanced_exa"
+)
 EXA_MCP_CONFIG_FILE = SCRIPT_DIR / ".chat" / "exa_mcp.json"
 EXA_MCP_TIMEOUT = 90.0
 EXA_SEARCH_RESULTS = 5
 EXA_ANSWER_MODEL = chat.ANSWER_MODEL
 EXA_CONTEXT_CHARS = 24_000
+
+# Speed path for answer generation. Exa's "lite" search type serves cached
+# content with much lower latency than "auto"; highlights give the model the
+# facts it needs without downloading full pages. If lite cannot serve the
+# request (or returns no sources) the code escalates to "auto" and finally to
+# web_search_exa, so slower searches are only used when they are needed.
+EXA_FAST_SEARCH_TYPE = "lite"
+EXA_FAST_HIGHLIGHTS_MAX_CHARS = 2_500
+EXA_FAST_TEXT_MAX_CHARS = 0
+
+# Reuse initialized MCP sessions across searches. The HTTP transport keeps a
+# session id, so a second search only pays for the tools/call request instead
+# of initialize + notifications/initialized + tools/list on every question.
+EXA_CLIENT_POOL_LIMIT = 2
+EXA_CLIENT_IDLE_TTL = 300.0
+_EXA_CLIENT_POOL: list[tuple[float, object]] = []
+_EXA_CLIENT_POOL_LOCK = threading.Lock()
+
+# These errors affect every Exa tool and every retry. Escalating from lite to
+# auto or from advanced search to web_search_exa would only spend more time
+# and more of the anonymous rate allowance before showing the same message.
+_EXA_NON_RETRYABLE_MARKERS = (
+    "rate limit",
+    "rate-limit",
+    "quota",
+    "too many requests",
+    "payment",
+    "credit",
+    "401",
+    "403",
+    "unauthorized",
+    "forbidden",
+    "api key",
+    "exa_api_key",
+)
 
 EXA_SETUP_HELP = (
     "Exa MCP is unavailable. The hosted server is "
@@ -77,6 +115,9 @@ def _exa_mcp_config() -> dict:
         or str(data.get("api_key") or "").strip()
         or str(data.get("exa_api_key") or "").strip()
     )
+    if "tools=" not in url and "mcp.exa.ai" in url:
+        separator = "&" if "?" in url else "?"
+        url = f"{url}{separator}tools={EXA_MCP_TOOLS}"
     if api_key and "exaApiKey=" not in url:
         separator = "&" if "?" in url else "?"
         url = f"{url}{separator}exaApiKey={quote_plus(api_key)}"
@@ -95,7 +136,7 @@ def _exa_mcp_config() -> dict:
     }
 
 
-def _exa_client():
+def _new_exa_client(*, fast: bool = True):
     # Imported at call time so the feature modules keep the repository's
     # shared-client dependency direction explicit.
     from .robinhood import _RobinhoodMCPClient
@@ -107,7 +148,100 @@ def _exa_client():
         error_type=ExaMCPError,
         setup_help=lambda _path, _missing: EXA_SETUP_HELP,
         allow_no_token=True,
+        # The fast path already knows the Exa tool names. Skipping tool
+        # discovery saves a full HTTP round trip on a cold session; skipping
+        # the initialized notification saves another. A normal (spec-
+        # compliant) connect is retried automatically if the fast call fails.
+        list_tools=not fast,
+        notify_initialized=not fast,
     )
+
+
+def _exa_client(*, fast: bool = True):
+    """Create an unconnected Exa MCP client."""
+    return _new_exa_client(fast=fast)
+
+
+def _take_exa_client():
+    """Pop a warm client from the pool, discarding sessions past their TTL."""
+    now = time.monotonic()
+    stale = []
+    with _EXA_CLIENT_POOL_LOCK:
+        while _EXA_CLIENT_POOL:
+            used_at, client = _EXA_CLIENT_POOL.pop()
+            if now - used_at <= EXA_CLIENT_IDLE_TTL:
+                return client
+            stale.append(client)
+    for client in stale:
+        _close_exa_client(client)
+    return None
+
+
+def _return_exa_client(client) -> None:
+    with _EXA_CLIENT_POOL_LOCK:
+        if len(_EXA_CLIENT_POOL) < EXA_CLIENT_POOL_LIMIT:
+            _EXA_CLIENT_POOL.append((time.monotonic(), client))
+            return
+    _close_exa_client(client)
+
+
+def _close_exa_client(client) -> None:
+    try:
+        client.close()
+    except Exception:
+        pass
+
+
+def _exa_error_is_global(exc: Exception) -> bool:
+    """Whether an Exa error applies to every tool, so retries cannot help."""
+    message = str(exc).lower()
+    return any(marker in message for marker in _EXA_NON_RETRYABLE_MARKERS)
+
+
+def _exa_call_tool(name: str, arguments: dict) -> dict:
+    """Call an Exa tool, reusing a warm MCP session when possible.
+
+    A pooled session may have expired server-side; in that case the client is
+    discarded and the same tool call is retried with a fresh fast session and
+    then with a fully initialized session.
+    """
+    cached = _take_exa_client()
+    if cached is not None:
+        try:
+            result = cached.call_tool(name, arguments)
+        except ExaMCPError as exc:
+            _close_exa_client(cached)
+            if _exa_error_is_global(exc):
+                raise
+        except Exception as exc:
+            _close_exa_client(cached)
+            last_error: ExaMCPError | None = ExaMCPError(
+                f"Exa MCP {name} failed: {exc}"
+            )
+        else:
+            _return_exa_client(cached)
+            return result
+    else:
+        last_error = None
+
+    for fast in (True, False):
+        client = _new_exa_client(fast=fast)
+        try:
+            client.connect()
+            result = client.call_tool(name, arguments)
+        except ExaMCPError as exc:
+            last_error = exc
+            _close_exa_client(client)
+            if _exa_error_is_global(exc):
+                raise
+        except Exception as exc:
+            last_error = ExaMCPError(f"Exa MCP {name} failed: {exc}")
+            _close_exa_client(client)
+        else:
+            _return_exa_client(client)
+            return result
+    assert last_error is not None
+    raise last_error
 
 
 def _exa_text_content(result: dict) -> str:
@@ -239,15 +373,14 @@ def exa_web_search(
             f"{keyword}"
         )
     try:
-        with _exa_client() as client:
-            result = client.call_tool(
-                "web_search_exa",
-                {
-                    "query": keyword,
-                    "numResults": num_results,
-                    "objective": objective,
-                },
-            )
+        result = _exa_call_tool(
+            "web_search_exa",
+            {
+                "query": keyword,
+                "numResults": num_results,
+                "objective": objective,
+            },
+        )
     except ExaMCPError:
         raise
     except Exception as exc:
@@ -262,6 +395,139 @@ def exa_web_search(
         if isinstance(structured, dict):
             text = json.dumps(structured, ensure_ascii=False)
     return _exa_parse_search_text(text, num_results)
+
+
+def exa_advanced_search(
+    question: str,
+    num_results: int = EXA_SEARCH_RESULTS,
+    text_max_characters: int = EXA_FAST_TEXT_MAX_CHARS,
+    search_type: str = EXA_FAST_SEARCH_TYPE,
+    on_progress: Callable[[str], None] | None = None,
+    on_source: Callable[[dict], None] | None = None,
+) -> list[dict]:
+    """Ask Exa's advanced web search tool and return normalized cards.
+
+    ``search_type="lite"`` (the default) uses Exa's low-latency cached search
+    with highlights instead of full page text. If lite is unsupported for the
+    request or returns no sources, the call automatically retries with the
+    slower ``auto`` type. ``on_progress`` receives status lines; ``on_source``
+    receives each parsed source card as soon as the result is available.
+    """
+    question = " ".join(str(question or "").split())
+    if not question:
+        return []
+    num_results = max(1, min(int(num_results), 10))
+    attempts: list[str] = []
+    for candidate in (str(search_type or "").strip().lower(), "auto"):
+        if candidate and candidate not in attempts:
+            attempts.append(candidate)
+
+    last_error: ExaMCPError | None = None
+    for attempt_type in attempts:
+        arguments: dict = {
+            "query": question,
+            "numResults": num_results,
+            "type": attempt_type,
+            "enableHighlights": True,
+            "highlightsMaxCharacters": EXA_FAST_HIGHLIGHTS_MAX_CHARS,
+        }
+        if text_max_characters > 0:
+            arguments["textMaxCharacters"] = max(
+                500, int(text_max_characters)
+            )
+        if on_progress is not None:
+            label = "fast lite" if attempt_type == "lite" else attempt_type
+            on_progress(f"[exa: {label} search…]")
+        try:
+            result = _exa_call_tool("web_search_advanced_exa", arguments)
+        except ExaMCPError as exc:
+            last_error = exc
+            if _exa_error_is_global(exc):
+                raise
+            continue
+        except Exception as exc:
+            last_error = ExaMCPError(f"Exa advanced search failed: {exc}")
+            continue
+
+        if result.get("isError"):
+            last_error = ExaMCPError(
+                _exa_text_content(result)
+                or "Exa advanced search returned an error."
+            )
+            if _exa_error_is_global(last_error):
+                raise last_error
+            continue
+
+        text = _exa_text_content(result)
+        if not text:
+            structured = result.get("structuredContent")
+            if isinstance(structured, dict):
+                text = json.dumps(structured, ensure_ascii=False)
+        cards = _exa_parse_search_text(text, num_results)
+        last_error = None
+        if not cards:
+            continue
+        if on_progress is not None:
+            on_progress(
+                f"[exa: received {len(cards)} source(s) from "
+                f"{attempt_type} search]"
+            )
+        if on_source is not None:
+            for card in cards:
+                on_source(card)
+        return cards
+
+    if last_error is not None:
+        raise last_error
+    return []
+
+
+def exa_answer_search(
+    question: str,
+    num_results: int = EXA_SEARCH_RESULTS,
+    objective: str = "",
+    on_progress: Callable[[str], None] | None = None,
+    on_source: Callable[[dict], None] | None = None,
+) -> list[dict]:
+    """Fastest source-gathering path for an answer.
+
+    Try the low-latency advanced search first (lite, then auto as needed).
+    Only when both return no usable sources does it fall back to
+    ``web_search_exa``. This keeps the common case fast while preserving a
+    second, differently-ranked source when advanced search is unavailable.
+    """
+    last_error: ExaMCPError | None = None
+    try:
+        cards = exa_advanced_search(
+            question,
+            num_results=num_results,
+            on_progress=on_progress,
+            on_source=on_source,
+        )
+    except ExaMCPError as exc:
+        if _exa_error_is_global(exc):
+            raise
+        cards = []
+        last_error = exc
+    if cards:
+        return cards
+
+    if on_progress is not None:
+        on_progress("[exa: advanced search had no sources; trying web_search_exa…]")
+    try:
+        cards = exa_web_search(
+            question,
+            num_results=num_results,
+            objective=objective,
+        )
+    except ExaMCPError:
+        if last_error is not None:
+            raise last_error
+        raise
+    if cards and on_source is not None:
+        for card in cards:
+            on_source(card)
+    return cards
 
 
 def exa_answer_prompt(question: str, cards: list[dict]) -> str:

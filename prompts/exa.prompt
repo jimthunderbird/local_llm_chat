@@ -1,6 +1,6 @@
 knowledge {
   exa_mcp {
-    about: The Exa MCP Server is Exa's official Model Context Protocol server that connects AI assistants and coding agents directly to Exa's neural/keyword web search, page extraction, and multi-step research infrastructure.  
+    about: The Exa MCP Server is Exa's official Model Context Protocol server that connects AI assistants and coding agents directly to Exa's neural/keyword web search, page extraction, and multi-step research infrastructure.
 
     readme: "https://github.com/exa-labs/exa-mcp-server/blob/main/README.md"
   }
@@ -9,12 +9,44 @@ knowledge {
 spec {
   command: /exa
   argument {
-    <none>: clear all the chat context, switch over to exa context, turn EXA_MODE on 
+    <none>: clear all the chat context, switch over to exa context, turn EXA_MODE on
     search <keyword>: search the web using web_search_exa tool
+    ask <question>: answer <question> through the fast Exa answer path
     off: quit exa and back to main chat
+  }
+  fast_answer_path {
+    primary: web_search_advanced_exa with type "lite" (low-latency cached search) and highlights instead of full page text
+    fallback: web_search_advanced_exa with type "auto" when lite is unavailable or returns no sources
+    last_resort: web_search_exa when both advanced search attempts return no sources
+    used_by: /exa ask <question> and ordinary questions while EXA_MODE is on
+  }
+  mcp_session_reuse {
+    keep initialized Exa MCP sessions warm and reuse them across searches
+    cold sessions skip the tools/list round trip and the initialized notification for the first fast call
+    retry with a fully initialized session if a fast call fails
+  }
+}
+
+task.speed_up_answer (completed) {
+  please speed up the time to answer on /exa ask and also time to answer on the chat when EXA_MODE is on
+  please find ways to speed up the search result gathering from exa mcp, we can use mixture of web_search_exa and web_search_advanced_exa as needed
+  please, DO NOT optimize in the local llm level, just focus on exa mcp optimization
+  update spec
+}
+
+task.stream_ask_progress (completed) {
+  in /exa ask <question>:
+  as we are extracting the sources of the <question>, stream the output so we know what is going on
+}
+
+task (completed) {
+  add new argument:
+  - ask <question> {
+    use web_search_advanced_exa, return answer of <question>
+    update {spec}
   }
 }
 
 task (completed) {
-  based on {knowlege}, create {spec.command}  
+  based on {knowlege}, create {spec.command}
 }

@@ -1,3 +1,7 @@
+task.default_with_exa_on (completed) {
+  when the main chat mode is "Online", by default, run /exa
+}
+
 task.refresh (completed) {
   when we type the command /refresh, it should clear all the existing context and start from a new context
 }

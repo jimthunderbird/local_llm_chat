@@ -34,8 +34,9 @@ class ChatState:
         self.code_meditate_mode = False
         self.code_meditate_chunks: list[chat.Chunk] = []
         # /exa answers questions from fresh Exa MCP web results in its own
-        # conversation thread until /exa off is entered.
-        self.exa_mode = False
+        # conversation thread until /exa off is entered. The main Mode selector
+        # defaults to Online, which runs this path by default.
+        self.exa_mode = True
         # The /mathtutor session the browser is currently using. Sessions are
         # also discoverable on disk, so a server restart resumes the latest
         # uploaded test papers.
@@ -75,9 +76,10 @@ class ChatState:
         self.united_healthcare_source = ""
         self.united_healthcare_records = 0
         # /research_with_the_news keeps answering every following question in
-        # the accumulated research context until the user turns it off. The
-        # Mode selector defaults to Online, so the browser starts in this mode.
-        self.research_with_news_mode = True
+        # the accumulated research context until the user turns it off. This is
+        # an explicit research command; the Online Mode selector uses /exa by
+        # default instead.
+        self.research_with_news_mode = False
         # /moonbit answers questions from the official MoonBit documentation
         # in its own conversation thread until /moonbit off.
         self.moonbit_mode = False
@@ -192,6 +194,7 @@ class ChatState:
         mode left active in an earlier session must not become the default
         mode a newly loaded page sees.
         """
+        was_default_exa = self.exa_mode and not self.research_with_news_mode
         provider_mode_was_on = (
             self.anthem_mode
             or self.united_healthcare_mode
@@ -200,14 +203,17 @@ class ChatState:
             or self.claude_university_mode
             or self.code_meditate_mode
             or self.exa_mode
+            or self.research_with_news_mode
         )
         self.moonbit_mode = False
         self.sat_mode = False
         self.claude_university_mode = False
         self.code_meditate_mode = False
         self.code_meditate_chunks = []
-        self.exa_mode = False
-        self.research_with_news_mode = True
+        # Online is the default main chat mode, and its default behavior is
+        # /exa web search rather than the explicit news-research pipeline.
+        self.exa_mode = True
+        self.research_with_news_mode = False
         self.anthem_mode = False
         self.anthem_context = ""
         self.anthem_plan = {}
@@ -221,7 +227,7 @@ class ChatState:
         self.united_healthcare_providers = []
         self.united_healthcare_source = ""
         self.united_healthcare_records = 0
-        if provider_mode_was_on:
+        if provider_mode_was_on or not was_default_exa:
             self.reset_conversation()
         self.cache.clear()
 

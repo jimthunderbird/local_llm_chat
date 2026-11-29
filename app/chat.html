@@ -5591,7 +5591,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online uses /research_with_the_news; Local answers from the local corpus">
+             title="Online uses /exa web search; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -23743,16 +23743,20 @@ function applyState(state, loadHistory = false) {
         ? `article ${state.article_title || state.article} · ${state.chunks ?? "?"} paragraphs · ${modelLabel} · /help`
         : `global corpus · ${state.chunks ?? "?"} trunks · ${modelLabel} · /help`;
   updateModeUI();
+  const exaOn = Boolean(state.exa_mode);
   const researchOn = Boolean(state.research_with_news_mode);
+  const onlineOn = exaOn || researchOn;
   if (researchModeSelect) {
-    researchModeSelect.value = researchOn ? "online" : "local";
+    researchModeSelect.value = onlineOn ? "online" : "local";
   }
   if (statusResearch) {
-    statusResearch.textContent = researchOn ? "online" : "local";
-    statusResearch.className = researchOn ? "online" : "local";
-    statusResearch.title = researchOn
-      ? "Online knowledge mode: /research_with_the_news is on"
-      : "Local knowledge mode: /research_with_the_news is off";
+    statusResearch.textContent = onlineOn ? "online" : "local";
+    statusResearch.className = onlineOn ? "online" : "local";
+    statusResearch.title = exaOn
+      ? "Online mode: /exa web search is on"
+      : researchOn
+        ? "Online knowledge mode: /research_with_the_news is on"
+        : "Local knowledge mode: local corpus";
   }
   syncEnglishCornerVocabulary(state);
   if (helpPanel.hidden === false) renderHelp();
@@ -24278,11 +24282,15 @@ function submitText(text, fromChoice = false) {
     && !["on", "start", "enable", "enabled", "off", "stop", "disable", "disabled"].includes(
       String(commandArgs[0] || "").toLowerCase()
     );
+  const exaAskAnswer = commandName === "exa"
+    && String(commandArgs[0] || "").toLowerCase() === "ask"
+    && commandArgs.length > 1;
   const entry = makeEntry(isCommand ? "command" : "assistant", {
     clickable: !isCommand
       || commandName === "ask"
       || researchWithNewsAnswer
-      || anthemAnswer,
+      || anthemAnswer
+      || exaAskAnswer,
     language: appState?.code_language || "",
     wikiArticle: commandName === "wiki_article",
     label: image
@@ -25585,20 +25593,20 @@ imageAttachmentRemoveEl.addEventListener("click", () => {
   inputEl.focus({ preventScroll: true });
 });
 
-/* The Mode selector is a shortcut for /research_with_the_news on|off. */
+/* The Mode selector turns the default Online behavior (/exa) on or off. */
 if (researchModeSelect) {
   researchModeSelect.addEventListener("change", () => {
     const wantOnline = researchModeSelect.value === "online";
-    const isOnline = Boolean(appState?.research_with_news_mode);
+    const isOnline = Boolean(
+      appState?.exa_mode || appState?.research_with_news_mode
+    );
     if (wantOnline === isOnline) return;
     if (busy) {
       toast("Wait for the current answer to finish, or press Ctrl+C to cancel.");
       researchModeSelect.value = isOnline ? "online" : "local";
       return;
     }
-    submitText(
-      wantOnline ? "/research_with_the_news on" : "/research_with_the_news off"
-    );
+    submitText(wantOnline ? "/exa" : "/exa off");
     inputEl.focus({ preventScroll: true });
   });
 }

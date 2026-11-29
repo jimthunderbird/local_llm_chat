@@ -8,6 +8,7 @@ from .exa import (
     EXA_SEARCH_RESULTS,
     ExaMCPError,
     exa_answer_prompt,
+    exa_answer_search,
     exa_web_search,
 )
 
@@ -20,17 +21,21 @@ class HandlerExaMixin:
         normalized = value.casefold()
 
         if normalized in {"off", "stop", "exit", "disable", "disabled"}:
-            if not state.exa_mode:
+            if not state.exa_mode and not state.research_with_news_mode:
                 self._sse_text(
                     "output",
-                    "\nExa mode is already off; normal chat is active.\n",
+                    "\nExa mode is already off; local chat is active.\n",
                 )
                 return
+            # Online runs /exa by default, so turning Exa off also leaves an
+            # explicit /research_with_the_news session and returns to the
+            # local corpus.
+            state.research_with_news_mode = False
             self._reset_exa_context()
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nExa mode is off; normal chat is back.\n",
+                "\nExa mode is off; local chat is back.\n",
             )
             return
 
@@ -50,12 +55,28 @@ class HandlerExaMixin:
             self._run_exa_search(keyword)
             return
 
+        ask_match = re.match(r"(?i)^ask(?:\s+(.*))?$", value)
+        if ask_match:
+            question = (ask_match.group(1) or "").strip()
+            if not question:
+                self._sse_text(
+                    "output",
+                    "\nUsage: /exa ask <question>\n"
+                    "Example: /exa ask what changed in the latest Python release?\n",
+                )
+                return
+            if not state.exa_mode:
+                self._enter_exa_mode()
+            self._sse("meta", state.snapshot())
+            self._run_exa_ask(question)
+            return
+
         if normalized in {"", "on", "start", "enable", "enabled"}:
             if state.exa_mode:
                 self._sse_text(
                     "output",
                     "\nExa mode is already on. Ask a question or use "
-                    "/exa search <keyword>.\n",
+                    "/exa search <keyword> or /exa ask <question>.\n",
                 )
                 return
             self._enter_exa_mode()
@@ -64,8 +85,9 @@ class HandlerExaMixin:
                 "output",
                 "\nExa mode is on. Questions are answered from fresh web "
                 "results through the Exa MCP server; /exa search <keyword> "
-                "lists raw results. Exa works anonymously with rate limits; "
-                "set EXA_API_KEY or .chat/exa_mcp.json for more. Use "
+                "lists raw results and /exa ask <question> answers with "
+                "web_search_advanced_exa. Exa works anonymously with rate "
+                "limits; set EXA_API_KEY or .chat/exa_mcp.json for more. Use "
                 "/exa off to return to normal chat.\n",
             )
             return
@@ -74,6 +96,7 @@ class HandlerExaMixin:
             "output",
             "\nUsage: /exa\n"
             "       /exa search <keyword>\n"
+            "       /exa ask <question>\n"
             "       /exa off\n",
         )
 
@@ -88,6 +111,9 @@ class HandlerExaMixin:
         state.united_healthcare_mode = False
         state.code_meditate_mode = False
         state.code_meditate_chunks = []
+        # /exa is the default Online path, so it also takes over from an
+        # explicit /research_with_the_news session while it is active.
+        state.research_with_news_mode = False
         state.exa_mode = True
         # prompts/exa.prompt: entering clears all existing chat context and
         # switches to the Exa context.
@@ -196,10 +222,11 @@ class HandlerExaMixin:
                 resolved = resolution.question
 
         self._sse_text(
-            "log", f"[exa: searching the web for {resolved!r} with web_search_exa]"
+            "log",
+            f"[exa: searching the web for {resolved!r} with the fast Exa path]",
         )
         try:
-            cards = exa_web_search(
+            cards = exa_answer_search(
                 resolved,
                 num_results=EXA_SEARCH_RESULTS,
                 objective=(
@@ -228,11 +255,22 @@ class HandlerExaMixin:
             state.record_turn(question, resolved, message)
             return
 
-        for card in cards:
-            self._sse_text(
-                "log",
-                f"[exa: {card.get('title', '')} — {card.get('link', '')}]",
-            )
+        self._stream_exa_answer(question, resolved, cards)
+
+    def _stream_exa_answer(
+        self,
+        question: str,
+        resolved: str,
+        cards: list[dict],
+        log_sources: bool = True,
+    ) -> None:
+        state = self.state
+        if log_sources:
+            for card in cards:
+                self._sse_text(
+                    "log",
+                    f"[exa: {card.get('title', '')} — {card.get('link', '')}]",
+                )
         prompt = exa_answer_prompt(resolved, cards)
         metrics: dict = {}
         try:
@@ -259,3 +297,85 @@ class HandlerExaMixin:
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
         state.record_turn(question, resolved, answer)
+
+    def _run_exa_ask(self, question: str) -> None:
+        state = self.state
+        question = " ".join(str(question or "").split())
+        if not question:
+            self._sse_text(
+                "output", "\nUsage: /exa ask <question>\n"
+            )
+            return
+
+        resolved = question
+        if state.conversation:
+            resolution = state.resolve_question(question)
+            if resolution.question != question:
+                self._sse_text(
+                    "log",
+                    "[exa: interpreting the follow-up as: "
+                    f"{resolution.question}]",
+                )
+                resolved = resolution.question
+
+        self._sse_text(
+            "log",
+            f"[exa: asking {resolved!r} with the fast Exa answer path]",
+        )
+        stop_progress = threading.Event()
+
+        def report_progress() -> None:
+            seconds = 0
+            while not stop_progress.wait(3.0):
+                seconds += 3
+                self._sse_text(
+                    "log",
+                    f"[exa: still extracting sources… {seconds}s]",
+                )
+
+        progress_thread = threading.Thread(
+            target=report_progress, daemon=True
+        )
+        progress_thread.start()
+        try:
+            cards = exa_answer_search(
+                resolved,
+                num_results=EXA_SEARCH_RESULTS,
+                objective=(
+                    "Find the most authoritative and current pages that "
+                    f"answer this question: {resolved}"
+                ),
+                on_progress=lambda text: self._sse_text("log", text),
+                on_source=lambda card: self._sse_text(
+                    "log",
+                    f"[exa: source: {card.get('title', '')} — "
+                    f"{card.get('link', '')}]",
+                ),
+            )
+        except ExaMCPError as exc:
+            message = f"Exa search failed: {exc}"
+            self._sse_text("output", f"\n{message}\n")
+            state.latest_answer = message
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(question, resolved, message)
+            return
+        finally:
+            stop_progress.set()
+            progress_thread.join(timeout=0.2)
+
+        if not cards:
+            message = (
+                "Exa returned no web results for this question. Try "
+                "rephrasing it or use /exa search <keyword>."
+            )
+            self._sse_text("output", f"\n{message}\n")
+            state.latest_answer = message
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(question, resolved, message)
+            return
+
+        self._stream_exa_answer(
+            question, resolved, cards, log_sources=False
+        )
