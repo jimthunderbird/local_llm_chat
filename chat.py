@@ -148,6 +148,11 @@ EXPANSION_MODEL = LFM_MODEL
 # Model used to filter BM25 candidates before synthesis.
 FILTER_MODEL = LFM_MODEL
 CHAT_MODEL = LFM_MODEL
+# Exa uses the same main answer model as the rest of the chat. It can still be
+# overridden with OLLAMA_EXA_ANSWER_MODEL when a separate model is wanted.
+EXA_ANSWER_MODEL = os.environ.get(
+    "OLLAMA_EXA_ANSWER_MODEL", ANSWER_MODEL
+)
 # Models that must stay resident: the helper model and the answer model.
 RESIDENT_MODELS = tuple(dict.fromkeys((CHAT_MODEL, ANSWER_MODEL)))
 # Coding questions (code samples for a language feature, structure, or

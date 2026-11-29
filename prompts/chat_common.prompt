@@ -1,3 +1,11 @@
+task (completed) {
+  for the main answer model, still use ollama local model ornith-1.5:35b
+}
+
+task.speed_up_again (completed) {
+  please try your best to speed up the exa answer return time, the goal is to speed it up by 50%
+}
+
 task.default_with_exa_on (completed) {
   when the main chat mode is "Online", by default, run /exa
 }

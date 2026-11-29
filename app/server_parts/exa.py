@@ -20,7 +20,9 @@ EXA_MCP_TOOLS = (
 EXA_MCP_CONFIG_FILE = SCRIPT_DIR / ".chat" / "exa_mcp.json"
 EXA_MCP_TIMEOUT = 90.0
 EXA_SEARCH_RESULTS = 5
-EXA_ANSWER_MODEL = chat.ANSWER_MODEL
+# Exa answers use the main chat answer model in chat.py, so the resident answer
+# model handles both local chat and web-grounded answers.
+EXA_ANSWER_MODEL = chat.EXA_ANSWER_MODEL
 EXA_CONTEXT_CHARS = 24_000
 
 # Speed path for answer generation. Exa's "lite" search type serves cached
@@ -73,6 +75,11 @@ Use the search result excerpts below as your evidence. Prefer specific,
 current facts from the results, and mention the source domain or title when it
 helps the reader verify a claim. Do not invent facts that the results do not
 support. If the results are insufficient, say what is missing.
+
+Be concise and direct: aim for roughly 120-220 words, using short paragraphs or
+bullet points. Do not restate the question. If the question asks for an
+explanation, give the key points and the most important details rather than an
+exhaustive survey.
 
 <search_results>
 {context}
