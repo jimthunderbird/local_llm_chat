@@ -1,0 +1,16 @@
+code_meditate_model: ollama local model flint:40b
+code_tree {
+  - {directory_of_this_prompt}/../app/chat.html
+  - "{directory_of_this_prompt}/../app/server_parts/*.py"
+  - {directory_of_this_prompt}/../app/chat_server.py
+}
+context_dir: {directory_of_this_prompt}/../.chat/code_meditate
+
+task (completed) {
+  create command /code_meditate:
+  - after enter, clear all existing context
+    enter the code meditation mode
+    it will use {code_tree} as context to answer any subsequent questions
+    the context trunks should be stored in {context_dir}
+  - option:off will turn of code meditation mode and back to chat
+}

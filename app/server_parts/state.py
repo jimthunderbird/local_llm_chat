@@ -29,6 +29,10 @@ class ChatState:
         self.article_title: str = ""
         self.article_structure: dict | None = None
         self.article_iterative = False
+        # /code_meditate uses its own indexed chunks for the app source tree
+        # instead of replacing the main corpus in self.chunks.
+        self.code_meditate_mode = False
+        self.code_meditate_chunks: list[chat.Chunk] = []
         # The /mathtutor session the browser is currently using. Sessions are
         # also discoverable on disk, so a server restart resumes the latest
         # uploaded test papers.
@@ -191,10 +195,13 @@ class ChatState:
             or self.moonbit_mode
             or self.sat_mode
             or self.claude_university_mode
+            or self.code_meditate_mode
         )
         self.moonbit_mode = False
         self.sat_mode = False
         self.claude_university_mode = False
+        self.code_meditate_mode = False
+        self.code_meditate_chunks = []
         self.research_with_news_mode = True
         self.anthem_mode = False
         self.anthem_context = ""
@@ -373,18 +380,23 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
-                f"news {self.news_id!r}"
-                if self.news_id is not None
+                "code meditation (app/chat.html, app/chat_server.py, "
+                "app/server_parts/*.py)"
+                if self.code_meditate_mode
                 else (
-                    f"PDF book {self.pdf_name!r}"
-                    if self.pdf_name is not None
+                    f"news {self.news_id!r}"
+                    if self.news_id is not None
                     else (
-                        f"article {self.article_path!r}"
-                        if self.article_path is not None
+                        f"PDF book {self.pdf_name!r}"
+                        if self.pdf_name is not None
                         else (
-                            f"transcript {self.transcript!r}"
-                            if self.transcript is not None
-                            else "global corpus (all learned trunks)"
+                            f"article {self.article_path!r}"
+                            if self.article_path is not None
+                            else (
+                                f"transcript {self.transcript!r}"
+                                if self.transcript is not None
+                                else "global corpus (all learned trunks)"
+                            )
                         )
                     )
                 )
@@ -406,7 +418,10 @@ class ChatState:
                 "translation_to_chinese": ANSWER_TRANSLATION_MODEL,
                 "conversation": CONVERSATION_MODEL,
                 "dict": chat.DICT_MODEL,
+                "code_meditate": CODE_MEDITATE_MODEL,
             },
+            "code_meditate_mode": self.code_meditate_mode,
+            "code_meditate_chunks": len(self.code_meditate_chunks),
             "benchmark_mode": self.benchmark_mode,
             "anthem_mode": self.anthem_mode,
             "anthem_has_context": bool(self.anthem_context),
@@ -498,6 +513,7 @@ class ChatState:
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .command_config import COMMAND_ARGUMENTS
+from .code_meditate import CODE_MEDITATE_MODEL
 from .config import CONVERSATION_COMPACT_AFTER_TURNS, CONVERSATION_MAX_TURNS, CONVERSATION_MODEL, CONVERSATION_RECENT_TURNS_AFTER_COMPACT, CONVERSATION_SUMMARY_NUM_PREDICT
 from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, fallback_conversation_summary, format_conversation, question_needs_context, rewrite_follow_up
 from .core import WEB_COMMANDS

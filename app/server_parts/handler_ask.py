@@ -454,6 +454,11 @@ class HandlerAskMixin:
             # available for follow-up references, until /anthem off.
             self._run_anthem_question(question)
             return
+        if state.code_meditate_mode:
+            # /code_meditate answers only from the indexed app source tree
+            # until /code_meditate off is entered.
+            self._run_code_meditate_question(question)
+            return
         if state.research_with_news_mode:
             if _anthem_online_tool_matches(question):
                 self._sse_text(
@@ -1526,6 +1531,8 @@ class HandlerAskMixin:
             self._command_zillow(argument)
         elif name == "/moonbit":
             self._command_moonbit(argument)
+        elif name == "/code_meditate":
+            self._command_code_meditate(argument)
         elif name == "/claude_university":
             self._command_claude_university(argument)
         elif name == "/sat":

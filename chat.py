@@ -6455,6 +6455,7 @@ def build_prompt(
     question: str,
     answer_language: str | None = None,
     prefix: str = "",
+    suffix: str = "",
 ) -> str:
     """Fill the file-based 100-trunk prompt template.
 
@@ -6496,7 +6497,7 @@ def build_prompt(
             )
         else:
             template = f"{instruction}{template}"
-    return prefix + template
+    return prefix + template + suffix
 
 
 def answer(
@@ -6511,6 +6512,7 @@ def answer(
     stats: dict | None = None,
     progressive: bool = False,
     prompt_prefix: str = "",
+    prompt_suffix: str = "",
     model: str | None = None,
     think: bool = False,
     use_all_chunks: bool = False,
@@ -6788,6 +6790,7 @@ def answer(
             question,
             answer_language,
             article_instruction + prompt_prefix,
+            prompt_suffix,
         )
         prompt_done = time.monotonic()
         first_metrics: dict = {}
@@ -6876,6 +6879,7 @@ def answer(
                 question,
                 answer_language,
                 article_instruction + prompt_prefix,
+                prompt_suffix,
             )
             prompt_done = time.monotonic()
             response = stream_answer(

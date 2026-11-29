@@ -139,6 +139,7 @@ WEB_COMMANDS = {
     "/robinhood": "show your Robinhood holdings, pending orders, and recent transactions for a symbol through the Robinhood MCP server: /robinhood <stock_symbol>",
     "/zillow": "show nearby for-sale and rental listings from Zillow's official MCP server: /zillow <latitude,longitude> [radius_miles]",
     "/moonbit": "ask about the MoonBit programming language using the official docs; /moonbit off returns to normal chat",
+    "/code_meditate": "answer questions from the indexed app source tree (app/chat.html, app/chat_server.py, app/server_parts/*.py); /code_meditate off returns to normal chat",
     "/claude_university": "ask about Claude using https://claude.com/ and https://academy.claude.com/ as the source of truth; /claude_university off returns to normal chat",
     "/sat": "ask an SAT math question using the PineSAT question bank and local model; /sat off returns to normal chat",
     "/deepresearch": "run a bounded multi-round research report on <topic>: /deepresearch <topic>",
