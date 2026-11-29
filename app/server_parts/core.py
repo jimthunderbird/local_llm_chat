@@ -109,6 +109,7 @@ CHANGELOG_TIMESTAMP_RE = re.compile(
 
 WEB_COMMANDS = {
     **chat.COMMANDS,
+    "/refresh": "clear the current conversation context and start from a fresh context (reloads the active knowledge scope)",
     "/help": "show commands and keyboard shortcuts",
     "/compact": "summarize older conversation turns and keep only a short recent tail",
     "/youtube": "YouTube commands: learn <hash|url> | relearn <hash|url> | "

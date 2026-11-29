@@ -1,3 +1,7 @@
+task.refresh (completed) {
+  when we type the command /refresh, it should clear all the existing context and start from a new context
+}
+
 task (completed) {
   reference task.dedicated_chat_modal:
   - as answer is streaming, do not scroll, only scroll when user drag on the scroll bar!

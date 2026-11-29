@@ -147,6 +147,37 @@ class ChatState:
         self.conversation_summary_turns = 0
         self.conversation_revision += 1
 
+    def clear_context(self) -> None:
+        """Drop every conversational/answer context and start fresh.
+
+        Used by ``/refresh``: the next question must not inherit earlier
+        questions, answers, sources, follow-up rewrites, or a provider-mode
+        thread. Knowledge scopes (global corpus, transcript, article) and the
+        active mode flags are deliberately left in place; the caller decides
+        which corpus to reload.
+        """
+        self.reset_conversation()
+        self.cache.clear()
+        self.latest_answer = None
+        self.latest_sources = []
+        self.latest_benchmark = None
+        self.code_language = ""
+        # Provider directories keep their own accumulated search thread.
+        self.anthem_context = ""
+        self.anthem_plan = {}
+        self.anthem_providers = []
+        self.anthem_source = ""
+        self.anthem_records = 0
+        self.anthem_items_sent = False
+        self.united_healthcare_context = ""
+        self.united_healthcare_plan = {}
+        self.united_healthcare_providers = []
+        self.united_healthcare_source = ""
+        self.united_healthcare_records = 0
+        # A pending SAT question/reveal history belongs to the old thread.
+        self.sat_pending_question = None
+        self.sat_recent_question_ids = []
+
     def default_to_online_mode(self) -> None:
         """Reset the knowledge mode to Online for a fresh chat load.
 

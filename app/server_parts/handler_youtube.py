@@ -7,6 +7,10 @@ from .core import *
 class HandlerYoutubeMixin:
     def _command_refresh(self) -> None:
         state = self.state
+        # /refresh always starts a new conversation: drop the previous
+        # questions/answers, sources, follow-up state, and provider threads
+        # before reloading whichever knowledge scope is active.
+        state.clear_context()
         if state.article_path is not None:
             self._refresh_article(state.article_path)
             return
@@ -25,7 +29,8 @@ class HandlerYoutubeMixin:
             "output",
             "\n" + (printed + "\n" if printed else "")
             + chat.index_memory_report(new_chunks, build_index=False)
-            + "\nGlobal corpus refreshed.\n",
+            + "\nContext cleared; global corpus refreshed. Starting a new "
+            "context.\n",
         )
         self._sse("meta", state.snapshot())
 
