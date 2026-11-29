@@ -50,9 +50,10 @@ class HandlerCodeMeditateMixin:
             self._sse_text(
                 "output",
                 "\nCode meditation mode is on. Ask about app/chat.html, "
-                "app/chat_server.py, or app/server_parts/*.py; answers use "
-                "the indexed source trunks under .chat/code_meditate. "
-                "Use /code_meditate off to return to normal chat.\n",
+                "app/chat_server.py, app/server_parts/*.py, or chat.py; "
+                "answers use the indexed source trunks under "
+                ".chat/code_meditate. Use /code_meditate off to return to "
+                "normal chat.\n",
             )
             return
 
@@ -75,7 +76,7 @@ class HandlerCodeMeditateMixin:
         self._sse_text(
             "log",
             "[code_meditate: indexing app/chat.html, app/chat_server.py, "
-            "and app/server_parts/*.py]",
+            "app/server_parts/*.py, and chat.py]",
         )
         try:
             chunks = code_meditate_chunks()
@@ -176,6 +177,7 @@ class HandlerCodeMeditateMixin:
                 think=False,
                 prompt_prefix=CODE_MEDITATE_PROMPT_PREFIX,
                 prompt_suffix=CODE_MEDITATE_PROMPT_SUFFIX,
+                disable_filter=True,
                 emit=lambda text: self._sse_text("delta", text),
                 log=lambda text: self._sse_text("log", text),
             )

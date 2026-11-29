@@ -6513,6 +6513,7 @@ def answer(
     progressive: bool = False,
     prompt_prefix: str = "",
     prompt_suffix: str = "",
+    disable_filter: bool = False,
     model: str | None = None,
     think: bool = False,
     use_all_chunks: bool = False,
@@ -6664,6 +6665,7 @@ def answer(
 
         should_filter = (
             LLM_FILTER_ENABLED
+            and not disable_filter
             and not LIST_QUERY_PATTERN.search(question)
             and FILTER_MIN_CANDIDATES <= len(raw) <= FILTER_MAX_CANDIDATES
         )

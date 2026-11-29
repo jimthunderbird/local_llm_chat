@@ -3,8 +3,15 @@ code_tree {
   - {directory_of_this_prompt}/../app/chat.html
   - "{directory_of_this_prompt}/../app/server_parts/*.py"
   - {directory_of_this_prompt}/../app/chat_server.py
+  - {directory_of_this_prompt}/../chat.py
 }
 context_dir: {directory_of_this_prompt}/../.chat/code_meditate
+
+task.bug (completed) {
+  question: what local model is used for the dictionary searching
+  expect: a correct answer should be found
+  actual: The provided context does not contain sufficient information to answer this question...
+}
 
 task (completed) {
   create command /code_meditate:

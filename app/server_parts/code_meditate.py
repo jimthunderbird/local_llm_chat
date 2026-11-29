@@ -4,7 +4,8 @@ The source tree named in ``prompts/code_meditate.prompt`` is split into
 retrievable code trunks under ``.chat/code_meditate``.  The trunks are plain
 files with the repository path and line range in the body, so BM25 retrieval
 can point the answer model at the right implementation without loading the
-whole tree into one prompt.
+whole tree into one prompt.  ``chat.py`` is included because the app server
+imports it for the model constants, retrieval code, and answer prompts.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ tree:
 - app/chat.html
 - app/chat_server.py
 - app/server_parts/*.py
+- chat.py (imported by the app server for models and retrieval)
 
 Each chunk begins with its file path and line range. The code excerpts ARE
 the authoritative evidence. Read the implementation directly: when a
@@ -63,10 +65,13 @@ def code_meditate_sources() -> list[Path]:
     files: list[Path] = []
     chat_html = SCRIPT_DIR / "app" / "chat.html"
     server_entry = SCRIPT_DIR / "app" / "chat_server.py"
+    chat_module = SCRIPT_DIR / "chat.py"
     if chat_html.is_file():
         files.append(chat_html)
     if server_entry.is_file():
         files.append(server_entry)
+    if chat_module.is_file():
+        files.append(chat_module)
     parts_dir = SCRIPT_DIR / "app" / "server_parts"
     if parts_dir.is_dir():
         files.extend(sorted(parts_dir.glob("*.py")))

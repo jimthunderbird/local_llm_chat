@@ -40,7 +40,7 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `github.py` | GitHub code-snippet fallback | `programming*.prompt` |
 | `programming_docs.py` | Official Go, Rust, and PHP documentation lookups | `performance_improvement.prompt`, `programming*.prompt` |
 | `moonbit.py` | MoonBit documentation index search and page extraction | `moonbit.prompt` |
-| `code_meditate.py` | App source-tree chunking and `.chat/code_meditate` trunks | `code_meditate.prompt` |
+| `code_meditate.py` | App and `chat.py` source-tree chunking and `.chat/code_meditate` trunks | `code_meditate.prompt` |
 | `claude_university.py` | claude.com and academy.claude.com sitemap ranking and page extraction | `claude_university.prompt` |
 | `sat.py` | PineSAT question-bank search, caching, domain navigation, and teacher analysis | `sat.prompt` |
 | `conversation.py` | Follow-up rewriting and conversation memory | `chat_common.prompt` |
