@@ -30,6 +30,7 @@ COMMAND_ARGUMENTS = {
     "/moonbit",
     "/code_meditate",
     "/exa",
+    "/parallel_ai",
     "/claude_university",
     "/sat",
     "/medium",

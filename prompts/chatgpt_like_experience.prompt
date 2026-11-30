@@ -3,9 +3,10 @@ main_chat_model: ollama local model ornith-1.5:35b
 session_dir: {directory_of_this_prompt}/../.chat/session
 
 task.alternate_between_exa_and_google_ai_search (completed) {
-  for each question, make a chances of exa and google_ai_search answer 30-70, meaning:
-  30% chance exa will be used to answer
-  70% chance google ai search will be used to answer
+  for each question, make the following:
+  20% change parallel_ai will be used to answer
+  20% chance exa will be used to answer
+  60% chance google ai search will be used to answer
 }
 
 task.refactor.default_answer_generation_swith_to_google_ai_search (completed) {

@@ -21,6 +21,32 @@ from .exa import (
     is_image_question,
     is_youtube_video_question,
 )
+from .parallel_ai import (
+    PARALLEL_AI_ANSWER_MODEL,
+    PARALLEL_AI_SEARCH_RESULTS,
+    ParallelAIMCPError,
+    parallel_ai_answer_prompt,
+    parallel_ai_web_search,
+)
+
+
+ONLINE_SOURCE_LABELS = {
+    "google_ai_mode": "Google AI Mode",
+    "exa": "Exa",
+    "parallel_ai": "Parallel AI",
+}
+# prompts/chatgpt_like_experience.prompt: ordinary Online questions are
+# answered by Google AI Mode 60% of the time, Exa 20%, and Parallel AI 20%.
+ONLINE_SOURCE_WEIGHTS = (
+    ("google_ai_mode", 0.60),
+    ("exa", 0.20),
+    ("parallel_ai", 0.20),
+)
+ONLINE_FALLBACK_ORDER = {
+    "google_ai_mode": ("exa", "parallel_ai"),
+    "exa": ("google_ai_mode", "parallel_ai"),
+    "parallel_ai": ("google_ai_mode", "exa"),
+}
 
 
 class HandlerExaMixin:
@@ -94,11 +120,10 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question uses "
-                "Google AI Mode 70% of the time and Exa 30% of the time, "
-                "with the other as fallback. /exa search <keyword> and "
-                "/exa ask <question> "
-                "still use Exa directly. Use /exa off to return to local "
-                "chat.\n",
+                "Google AI Mode 60% of the time, Exa 20%, and Parallel AI "
+                "20%, with the other two as fallback. /exa search "
+                "<keyword> and /exa ask <question> still use Exa directly. "
+                "Use /exa off to return to local chat.\n",
             )
             return
 
@@ -130,7 +155,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Google AI Mode 70% / Exa 30%]",
+            "[online: Google AI Mode 60% / Exa 20% / Parallel AI 20%]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -290,6 +315,28 @@ class HandlerExaMixin:
         state.record_turn(question, resolved, answer)
         return True
 
+    def _pick_online_source(self) -> str:
+        """Pick the primary Online source using the 60/20/20 weights."""
+        roll = random.random()
+        cumulative = 0.0
+        for source, weight in ONLINE_SOURCE_WEIGHTS:
+            cumulative += weight
+            if roll < cumulative:
+                return source
+        return ONLINE_SOURCE_WEIGHTS[-1][0]
+
+    def _try_online_source(
+        self, source: str, question: str, resolved: str
+    ) -> tuple[bool, str]:
+        """Try one Online source; return (answered, error_message)."""
+        if source == "google_ai_mode":
+            if self._try_google_ai_mode_answer(question, resolved):
+                return True, ""
+            return False, "Google AI Mode did not return a complete answer."
+        if source == "exa":
+            return self._try_exa_answer(question, resolved)
+        return self._try_parallel_ai_answer(question, resolved)
+
     def _run_exa_question(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -312,52 +359,109 @@ class HandlerExaMixin:
                 )
                 resolved = resolution.question
 
-        # prompts/chatgpt_like_experience.prompt: Google AI Mode answers 70%
-        # of ordinary Online questions, Exa answers the remaining 30%.
-        google_first = random.random() < 0.7
-        if google_first:
-            self._sse_text(
-                "log",
-                "[online: 70/30 weighting selected Google AI Mode first]",
-            )
-            if self._try_google_ai_mode_answer(question, resolved):
-                return
-            self._sse_text(
-                "log",
-                "[online: Google AI Mode failed; falling back to Exa]",
-            )
-            ok, exa_error = self._try_exa_answer(question, resolved)
+        primary = self._pick_online_source()
+        sources = (primary,) + ONLINE_FALLBACK_ORDER[primary]
+        self._sse_text(
+            "log",
+            "[online: 60/20/20 weighting selected "
+            f"{ONLINE_SOURCE_LABELS[primary]} first]",
+        )
+        errors: list[str] = []
+        for index, source in enumerate(sources):
+            ok, error = self._try_online_source(source, question, resolved)
             if ok:
                 return
-            message = (
-                exa_error
-                or "Both Google AI Mode and Exa failed to return an answer."
-            )
-        else:
-            self._sse_text(
-                "log",
-                "[online: 70/30 weighting selected Exa first]",
-            )
-            ok, exa_error = self._try_exa_answer(question, resolved)
-            if ok:
-                return
-            self._sse_text(
-                "log",
-                "[online: Exa did not return an answer; falling back to "
-                "Google AI Mode]",
-            )
-            if self._try_google_ai_mode_answer(question, resolved):
-                return
-            message = (
-                exa_error
-                or "Both Exa and Google AI Mode failed to return an answer."
-            )
+            if error:
+                errors.append(error)
+            if index + 1 < len(sources):
+                next_source = sources[index + 1]
+                self._sse_text(
+                    "log",
+                    f"[online: {ONLINE_SOURCE_LABELS[source]} did not return "
+                    "an answer; falling back to "
+                    f"{ONLINE_SOURCE_LABELS[next_source]}]",
+                )
+
+        message = (
+            errors[-1]
+            if errors
+            else "Google AI Mode, Exa, and Parallel AI all failed to "
+            "return an answer."
+        )
 
         self._sse_text("output", f"\n{message}\n")
         state.latest_answer = message
         state.latest_sources = []
         state.latest_benchmark = None
         state.record_turn(question, resolved, message)
+
+    def _try_parallel_ai_answer(
+        self, question: str, resolved: str
+    ) -> tuple[bool, str]:
+        """Try Parallel AI; return (answered, error_message)."""
+        state = self.state
+        self._sse_text("log", "[online: trying Parallel AI]")
+        try:
+            cards = parallel_ai_web_search(
+                resolved,
+                num_results=PARALLEL_AI_SEARCH_RESULTS,
+                on_progress=lambda text: self._sse_text("log", text),
+            )
+        except ParallelAIMCPError as exc:
+            self._sse_text(
+                "log",
+                f"[online: Parallel AI failed: {exc}; trying the other "
+                "online source]",
+            )
+            return False, f"Parallel AI search failed: {exc}"
+
+        if not cards:
+            self._sse_text(
+                "log",
+                "[online: Parallel AI returned no web results; trying the "
+                "other online source]",
+            )
+            return False, "Parallel AI returned no web results for this question."
+
+        for card in cards:
+            self._sse_text(
+                "log",
+                f"[parallel_ai: {card.get('title', '')} — "
+                f"{card.get('link', '')}]",
+            )
+
+        prompt = parallel_ai_answer_prompt(resolved, cards)
+        self._sse_answer_source(
+            source="parallel_ai",
+            label="Parallel AI web search",
+            model=PARALLEL_AI_ANSWER_MODEL,
+            detail="Answer produced from fresh Parallel AI web results",
+        )
+        metrics: dict = {}
+        try:
+            answer = chat.stream_answer(
+                prompt,
+                model=PARALLEL_AI_ANSWER_MODEL,
+                metrics=metrics,
+                emit=lambda text: self._sse_text("delta", text),
+                think=False,
+            )
+        except Exception as exc:
+            self._sse_text(
+                "log",
+                f"[online: Parallel AI answer generation failed: {exc}; "
+                "trying the other online source]",
+            )
+            return False, f"Parallel AI answer generation failed: {exc}"
+
+        state.latest_answer = answer
+        state.latest_sources = []
+        metrics["context_tokens"] = chat.estimate_tokens(prompt)
+        metrics["trunks"] = len(cards)
+        metrics["candidates"] = len(cards)
+        state.latest_benchmark = metrics
+        state.record_turn(question, resolved, answer)
+        return True, ""
 
     def _try_exa_answer(
         self, question: str, resolved: str

@@ -18,7 +18,7 @@ spec {
     primary: web_search_advanced_exa with type "lite" (low-latency cached search) and highlights instead of full page text
     fallback: web_search_advanced_exa with type "auto" when lite is unavailable or returns no sources
     last_resort: web_search_exa when both advanced search attempts return no sources
-    used_by: /exa ask <question> and ordinary questions while EXA_MODE is on
+    used_by: /exa ask <question>, and ordinary Online questions when the weighted router selects Exa (Google AI Mode 60% / Exa 20% / Parallel AI 20%)
   }
   mcp_session_reuse {
     keep initialized Exa MCP sessions warm and reuse them across searches

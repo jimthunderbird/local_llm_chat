@@ -1,0 +1,11 @@
+knowledge {
+  Parallel AI provides a free, hosted MCP server that requires no API key and no account.
+  Server URL: [https://mcp.parallel.ai/mcp](https://mcp.parallel.ai/mcp) (Streamable HTTP)
+  Keyless tools included:
+  web_search — Real-time web search returning ranked URLs and query-relevant excerpts.
+  web_fetch — Extracts clean Markdown from public URLs, including JS-heavy pages and PDFs.
+}
+
+task (completed) {
+  learn from /exa ask <question>, create command /parallel_ai ask <question>
+}

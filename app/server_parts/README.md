@@ -43,6 +43,7 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `moonbit.py` | MoonBit documentation index search and page extraction | `moonbit.prompt` |
 | `code_meditate.py` | App and `chat.py` source-tree chunking and `.chat/code_meditate` trunks | `code_meditate.prompt` |
 | `exa.py` | Exa MCP web search, result parsing, and answer prompts | `exa.prompt` |
+| `parallel_ai.py` | Parallel AI MCP web search, result parsing, and answer prompts | `parallel_ai.prompt` |
 | `claude_university.py` | claude.com and academy.claude.com sitemap ranking and page extraction | `claude_university.prompt` |
 | `sat.py` | PineSAT question-bank search, caching, domain navigation, and teacher analysis | `sat.prompt` |
 | `conversation.py` | Follow-up rewriting and conversation memory | `chat_common.prompt` |
@@ -66,7 +67,8 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `handler_commands_c.py` | Article, dictionary, code, video, settings commands | `article_loading.prompt`, `dictionary.prompt`, `code_snippet_block.prompt`, `programming*.prompt`, `youtube.prompt` |
 | `handler_moonbit.py` | MoonBit documentation mode requests | `moonbit.prompt` |
 | `handler_code_meditate.py` | App source-tree meditation mode | `code_meditate.prompt` |
-| `handler_exa.py` | Exa web-search mode | `exa.prompt` |
+| `handler_exa.py` | Online-mode weighted routing (Google AI Mode/Exa/Parallel AI) and Exa web-search mode | `exa.prompt`, `chatgpt_like_experience.prompt` |
+| `handler_parallel_ai.py` | `/parallel_ai ask` web-search answers | `parallel_ai.prompt` |
 | `handler_claude_university.py` | Claude source knowledge-mode requests | `claude_university.prompt` |
 | `handler_sat.py` | PineSAT SAT math question-bank mode requests | `sat.prompt` |
 | `handler_system_design.py` | System Design and Architecture reading-mode requests | `system_design_and_architecture.prompt` |

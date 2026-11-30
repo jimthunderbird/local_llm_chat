@@ -1600,6 +1600,8 @@ class HandlerAskMixin:
             self._command_code_meditate(argument)
         elif name == "/exa":
             self._command_exa(argument)
+        elif name == "/parallel_ai":
+            self._command_parallel_ai(argument)
         elif name == "/claude_university":
             self._command_claude_university(argument)
         elif name == "/sat":
