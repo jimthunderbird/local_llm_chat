@@ -506,15 +506,58 @@ async function main() {
     return { ...snapshot, kind: "unknown" };
   }
 
+  async function expandShowMore() {
+    return Boolean(await evaluate(`(() => {
+      const candidates = Array.from(document.querySelectorAll(
+        'button, [role="button"], a'
+      ));
+      const target = candidates.find((el) => {
+        const text = (el.innerText || el.textContent || '').trim();
+        const aria = (el.getAttribute('aria-label') || '').trim();
+        return /^(show more|read more|see more|expand|show all)$/i.test(text) ||
+          /show more|read more|see more|expand|show all/i.test(aria);
+      });
+      if (!target) return false;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      target.click();
+      return true;
+    })()`));
+  }
+
   async function waitForAnswerStable(timeoutMs = 45000, stableMs = 700) {
     const started = Date.now();
+    const doneMarkers = [
+      /AI Mode response is ready/i,
+      /AI can make mistakes/i,
+      /AI responses may include mistakes/i,
+      /Would you like to explore:/i,
+      /Sponsored/i,
+    ];
     let lastAnswer = "";
     let lastChange = 0;
+    let expansions = 0;
+    let lastExpandAt = 0;
     while (Date.now() - started < timeoutMs) {
       const snapshot = await pageSnapshot();
       if (snapshot.blocked) return { ...snapshot, kind: "blocked" };
       if (snapshot.unavailable) return { ...snapshot, kind: "unavailable" };
       const text = snapshot.text;
+
+      if (
+        expansions < 3 &&
+        Date.now() - lastExpandAt > 1000 &&
+        await expandShowMore()
+      ) {
+        expansions += 1;
+        lastExpandAt = Date.now();
+        step(`Expanded a Show more control (${expansions}/3) to reveal the full answer.`);
+        lastAnswer = "";
+        lastChange = 0;
+        await sleep(400);
+        continue;
+      }
+
       const index = text.lastIndexOf(question);
       const afterQuestion = index >= 0
         ? text.slice(index + question.length)
@@ -523,12 +566,23 @@ async function main() {
         .replace("[Highlight start]", "")
         .replace("[Highlight end]", "")
         .trim();
+      const done = doneMarkers.some((marker) => marker.test(text));
       if (answer.length > 80 || text.length > 800) {
         if (answer !== lastAnswer) {
           lastAnswer = answer;
           lastChange = Date.now();
-        } else if (lastChange && Date.now() - lastChange >= stableMs) {
-          return { ...snapshot, kind: "stable" };
+        } else if (lastChange) {
+          const stableFor = Date.now() - lastChange;
+          if (done && stableFor >= 300) {
+            return { ...snapshot, kind: "stable", complete: true };
+          }
+          if (
+            !done &&
+            stableFor >= 3000 &&
+            Date.now() - started > 4000
+          ) {
+            return { ...snapshot, kind: "stable", complete: false };
+          }
         }
       }
       await sleep(200);
@@ -703,6 +757,11 @@ async function main() {
     });
     return;
   }
+  step(
+    answerWait.complete
+      ? "Detected the AI Mode completion marker; the full answer is ready."
+      : "Answer stabilized without a completion marker; using the stability fallback."
+  );
   step("The AI Mode answer text stabilized.");
 
   const answerText = String(answerWait.text || "");
@@ -727,6 +786,7 @@ async function main() {
     route: openedRoute,
     screenshot,
     answer_text: answerText,
+    answer_complete: Boolean(answerWait.complete),
   });
 }
 

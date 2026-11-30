@@ -201,7 +201,6 @@ ANSWER_STOP_MARKERS = (
     "Sponsored",
     "AI Mode response is ready",
     "People also ask",
-    "Show more",
     "Related searches",
     "Sources",
 )
@@ -338,6 +337,12 @@ def _format_answer_lines(lines: list[str]) -> str:
             return False
         if not line[0].isupper():
             return False
+        last_word = re.sub(r"[^a-z]", "", words[-1].casefold())
+        if last_word in {
+            "a", "an", "the", "and", "or", "of", "in", "on", "for", "to",
+            "with", "from", "by", "at", "as", "is", "are", "was", "were",
+        }:
+            return False
         if len(next_line.split()) < 8:
             return False
         return not (
@@ -467,7 +472,7 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
     return formatted.strip()
 
 
-CACHE_VERSION = 2
+CACHE_VERSION = 4
 
 
 def _answer_cache_path(question: str) -> Path:
@@ -552,6 +557,7 @@ def google_ai_search(
             "ai_mode_available": True,
             "blocked": False,
             "cached": True,
+            "complete": True,
             "steps": steps,
         }
 
@@ -612,12 +618,20 @@ def google_ai_search(
         }
 
     add_step(f"Cleaned the AI Mode answer to {len(answer)} characters.")
-    _save_cached_answer(question, answer)
-    add_step("Cached the answer for future identical questions.")
+    answer_complete = result.get("answer_complete") is not False
+    if answer_complete:
+        _save_cached_answer(question, answer)
+        add_step("Cached the answer for future identical questions.")
+    else:
+        add_step(
+            "Skipped caching because the AI Mode completion marker was not "
+            "detected; the answer may be incomplete."
+        )
     add_step("Returning the full AI Mode answer text.")
     return {
         "answer": answer,
         "cached": False,
+        "complete": answer_complete,
         "screenshot": str(result.get("screenshot") or ""),
         "ai_mode_available": True,
         "blocked": False,

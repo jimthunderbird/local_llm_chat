@@ -24747,6 +24747,7 @@ function submitText(text, fromChoice = false) {
   const entry = makeEntry(isCommand ? "command" : "assistant", {
     clickable: !isCommand
       || commandName === "ask"
+      || commandName === "google_ai_search"
       || researchWithNewsAnswer
       || anthemAnswer
       || exaAskAnswer,

@@ -1,3 +1,12 @@
+task.dictionary_searchable (completed) {
+  make the answer dictionary searchable  
+}
+
+task.answer_cutoff (completed) {
+  can you check if the answer is cut-off?
+  can we capture the entire answer or are we already doing it?
+}
+
 task.render_answer_nicely (completed) {
   currently the answer from google ai mode is displayed as a big paragraph
   can we display it more nicely?
