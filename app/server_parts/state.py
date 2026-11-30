@@ -4,6 +4,33 @@ from __future__ import annotations
 
 from .core import *
 
+
+# The global trunk corpus is shared by every chat session. It used to be
+# loaded while the server started, before the browser had chosen a mode. The
+# main chat defaults to Online, so loading it eagerly wasted both startup time
+# and hundreds of megabytes until the user actually switched to Local mode.
+# ``load_shared_global_corpus`` loads it once, on first demand, and every
+# session shares the same immutable list of chunk objects.
+_GLOBAL_CORPUS_LOCK = threading.RLock()
+_GLOBAL_CORPUS: list[chat.Chunk] | None = None
+
+
+def load_shared_global_corpus() -> list[chat.Chunk]:
+    """Load (once) and return the process-wide global corpus."""
+    global _GLOBAL_CORPUS
+    if _GLOBAL_CORPUS is not None:
+        return _GLOBAL_CORPUS
+    with _GLOBAL_CORPUS_LOCK:
+        if _GLOBAL_CORPUS is None:
+            chunks, _printed, error = load_all_chunks_captured()
+            if error or chunks is None:
+                raise RuntimeError(
+                    error or "No trunks found in the global corpus"
+                )
+            _GLOBAL_CORPUS = chunks
+    return _GLOBAL_CORPUS
+
+
 class ChatState:
     """The server-side equivalent of chat.py's interactive session state."""
 
@@ -12,10 +39,17 @@ class ChatState:
         max_context_tokens: int = chat.MAX_CONTEXT_TOKENS,
         progressive: bool = False,
         chunks: list[chat.Chunk] | None = None,
+        *,
+        lazy_corpus: bool = False,
+        session_id: str = "",
     ) -> None:
         self.lock = threading.RLock()
         self.max_context_tokens = max_context_tokens
         self.progressive = progressive
+        # Each browser tab is a chat session with its own conversation and a
+        # directory under .chat/session/<session_id>/.
+        self.session_id = str(session_id or "")
+        self.created_at = __import__("time").time()
         self.depth: int | None = chat.DEFAULT_DEPTH
         # The language of the most recent code question, when one was named.
         # It lets a follow-up such as "now add error handling" keep using the
@@ -112,10 +146,15 @@ class ChatState:
         self.english_words_label = ""
         chat.HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
         chat.HISTORY_FILE.touch(exist_ok=True)
-        if chunks is None:
+        self.lazy_corpus = bool(lazy_corpus and chunks is None)
+        self._corpus_loaded = chunks is not None
+        if chunks is None and not self.lazy_corpus:
             chunks, _printed, error = load_all_chunks_captured()
             if error or chunks is None:
                 raise SystemExit(error or "No trunks found in the global corpus")
+            self._corpus_loaded = True
+        if chunks is None:
+            chunks = []
         self.chunks = chunks
         # The global corpus stays loaded even while /transcript or /article uses
         # a narrower in-memory scope.
@@ -124,6 +163,127 @@ class ChatState:
         self.global_chunks = chunks
         self.history: list[str] = self.read_history()
         self.started_at = __import__("time").time()
+
+    # ---- corpus ------------------------------------------------------
+    def ensure_corpus(self) -> bool:
+        """Load the shared global corpus on first use of Local mode.
+
+        Returns True when a corpus is available. An explicit scope such as a
+        transcript or article already carries its own chunks, so it does not
+        need the global corpus.
+        """
+        if self._corpus_loaded and self.chunks:
+            return True
+        if self.chunks:
+            self._corpus_loaded = True
+            return True
+        if self.transcript:
+            try:
+                chunks = chat.load_chunks(
+                    {self.transcript}, announce=False
+                )
+            except SystemExit:
+                chunks = []
+            if chunks:
+                self.chunks = chunks
+                self.global_chunks = chunks
+                self._corpus_loaded = True
+                chat.clear_bm25_cache()
+                return True
+        if self.article_path is not None:
+            return False
+        chunks = load_shared_global_corpus()
+        self.chunks = chunks
+        self.global_chunks = chunks
+        self._corpus_loaded = True
+        chat.clear_bm25_cache()
+        return True
+
+    # ---- session persistence ----------------------------------------
+    @property
+    def session_dir(self) -> Path | None:
+        if not self.session_id:
+            return None
+        return chat.CHAT_DIR / "session" / self.session_id
+
+    def load_session(self) -> None:
+        """Restore this session's saved conversation from disk, if present."""
+        directory = self.session_dir
+        if directory is None:
+            return
+        path = directory / "context.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(data, dict):
+            return
+        conversation = data.get("conversation")
+        if isinstance(conversation, list):
+            self.conversation = [
+                turn for turn in conversation if isinstance(turn, dict)
+            ]
+        self.conversation_summary = str(
+            data.get("conversation_summary") or ""
+        )
+        try:
+            self.conversation_summary_turns = int(
+                data.get("conversation_summary_turns") or 0
+            )
+        except (TypeError, ValueError):
+            self.conversation_summary_turns = 0
+        self.latest_answer = data.get("latest_answer")
+        if not isinstance(self.latest_answer, str):
+            self.latest_answer = None
+        self.exa_mode = bool(data.get("exa_mode", True))
+        depth = data.get("depth")
+        if depth is None or isinstance(depth, int):
+            self.depth = depth
+        self.transcript = (
+            str(data.get("transcript"))
+            if data.get("transcript")
+            else None
+        )
+        self.conversation_revision += 1
+
+    def save_session(self) -> None:
+        """Persist the conversation context for this browser tab."""
+        directory = self.session_dir
+        if directory is None:
+            return
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "session_id": self.session_id,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "conversation": self.conversation,
+                "conversation_summary": self.conversation_summary,
+                "conversation_summary_turns": self.conversation_summary_turns,
+                "latest_answer": self.latest_answer,
+                "exa_mode": self.exa_mode,
+                "depth": self.depth,
+                "transcript": self.transcript,
+            }
+            path = directory / "context.json"
+            temp = directory / ".context.json.tmp"
+            temp.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            temp.replace(path)
+        except OSError:
+            return
+
+    def delete_session(self) -> None:
+        """Close this tab's session and clear its saved context."""
+        directory = self.session_dir
+        if directory is None:
+            return
+        try:
+            shutil.rmtree(directory, ignore_errors=True)
+        except OSError:
+            pass
+        self.session_id = ""
 
     # ---- history -----------------------------------------------------
     def read_history(self) -> list[str]:
@@ -377,6 +537,7 @@ class ChatState:
             format_conversation(self.conversation)
         )
         data = {
+            "session_id": self.session_id,
             "transcript": self.transcript,
             "depth": self.depth,
             "depth_label": self.depth_label,
@@ -474,6 +635,10 @@ class ChatState:
         }
         if include_history:
             data["history"] = self.history[-1000:]
+            # The browser uses this to restore a tab's visible conversation
+            # after a page reload. Per-turn SSE metadata never includes it.
+            data["conversation"] = list(self.conversation)
+            data["conversation_summary"] = self.conversation_summary
         return data
 
     def cache_key(

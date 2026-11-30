@@ -1,0 +1,39 @@
+main_chat_model: ollama local model ornith-1.5:35b
+
+session_dir: {directory_of_this_prompt}/../.chat/session
+
+task.render_urls_in_answer (completed) {
+  in the answer, whenever there are urls, for each url: render it so that we can click open it in a new browser tab
+}
+
+task.feature.amazon_product_link.bug (completed) {
+  question: show me some water steel bottles on amazon
+  expect: the answer should contain urls to each matching bottle url in amazon
+  actual: it is not happening, no urls presented in the answer
+}
+
+task.feature.amazon_product_link (completed) {
+  when the question is about products on amazon, try to give the amazon product links associated with the products
+}
+
+task.bug.inconsistent_context (completed) {
+  question 1: who is jensen huang
+  question 2: what is his opinion on open weight models
+
+  the answer for question 2 should be related to question 1, so it shoud be about jensen huang's opinion on open weight models
+
+  the actual results shows that the answer for question 2 is not related to question 1
+}
+
+task.chatgpt_like_experience_init (completed) {
+  - when the chat mode is "Online", do not load global corpus
+    the global corpus should be loaded only on "Local" mode
+  - the main chat should behave like chatgpt:
+    - each chat belongs to a new "session", each "session" in itself is a "tab"
+    - with keyboard shortcut Ctrl + T, we should be able to open up a new tab (session)
+    - each session should have its own independent context
+    - each tab should have a x market, when clicking on it, the tab will close and the session context should be cleared
+    - within each session, just like chatgpt, we should be able to continuously ask follow up question based on the current session context
+    - each session should have a unique session_id
+    - the session context should be stored in {session_dir}/{session_id}/ directory
+}

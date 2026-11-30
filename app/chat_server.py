@@ -22,7 +22,12 @@ Usage:
 
 Endpoints:
     GET  /                       app/chat.html
-    GET  /api/state              current chat state + command list + history
+    GET  /api/state              current chat state + command list + history;
+                                  ?session_id=<tab id> scopes it to one browser
+                                  tab's independent session
+    GET  /api/sessions           saved browser-tab sessions on disk
+    POST /api/session_close      {session_id} close a tab and delete its
+                                  .chat/session/<id> context
     GET  /api/english_words      ?range=<10k|20k|30k|50k|100k|range> the
                                   English Corner vocabulary used to highlight
                                   words in article readers
@@ -46,7 +51,9 @@ Endpoints:
     GET  /api/gutenberg_book     ?id=<book_id>&url=<plaintext_url>&title=...
                                   the cached plaintext used by the book modal
     POST /api/ask                SSE: question or slash-command stream
-                                  (an optional `image` data URL attaches one
+                                  (an optional `session_id` routes it to one
+                                  browser tab's independent conversation. An
+                                  optional `image` data URL attaches one
                                   PNG/JPEG/WebP/GIF and answers visually.
                                   Answers include a per-paragraph
                                   source-video annotation event. A question that
@@ -432,6 +439,7 @@ def main() -> None:
         state = ChatState(
             max_context_tokens=args.max_context_tokens,
             progressive=args.progressive,
+            lazy_corpus=True,
         )
     except SystemExit as exc:
         sys.exit(f"Cannot start chat server: {exc}")
@@ -462,13 +470,13 @@ def main() -> None:
 
     # Build the BM25 index before accepting requests. Otherwise the first
     # question pays the index-construction cost for the whole corpus. The
-    # startup corpus is the full global one, so this is also the safe place to
-    # prune DB rows whose trunk files were deleted. Merge FTS5 segments after
-    # the sync so the first MATCH scans an optimized b-tree.
+    # corpus is lazy in Online mode, so this only runs when it was already
+    # loaded explicitly (for example by an older caller or a test harness).
     try:
-        startup_index = chat.get_bm25_index(state.chunks, prune=True)
-        startup_index.bm25.optimize()
-        startup_index.bm25.vacuum()
+        if state.chunks:
+            startup_index = chat.get_bm25_index(state.chunks, prune=True)
+            startup_index.bm25.optimize()
+            startup_index.bm25.vacuum()
     except Exception:
         # Index maintenance is best-effort; a later question rebuilds lazily.
         pass
@@ -476,11 +484,14 @@ def main() -> None:
         # Build the paragraph-only retrieval list as well. The first question
         # otherwise paid for article heading annotation and filtering before
         # its first retrieval round.
-        _iterative_paragraph_chunks(state.chunks)
+        if state.chunks:
+            _iterative_paragraph_chunks(state.chunks)
     except Exception:
         pass
 
     ChatRequestHandler.state = state
+    ChatRequestHandler.session_max_context_tokens = args.max_context_tokens
+    ChatRequestHandler.session_progressive = args.progressive
     server = ThreadingHTTPServer((args.host, args.port), ChatRequestHandler)
     server.daemon_threads = True
     address = f"http://{args.host}:{args.port}/"
@@ -492,11 +503,18 @@ def main() -> None:
             f"({len(all_ids) - news_count} videos, "
             f"{news_count} articles)"
         )
-    print(
-        f"Loaded {len(state.chunks)} trunks into the global corpus "
-        f"{source_summary}.",
-        flush=True,
-    )
+    if state.chunks:
+        print(
+            f"Loaded {len(state.chunks)} trunks into the global corpus "
+            f"{source_summary}.",
+            flush=True,
+        )
+    else:
+        print(
+            "Online mode is active; the global corpus will be loaded only "
+            "when Local mode is used.",
+            flush=True,
+        )
     print(f"YouTube local chat server running at {address}", flush=True)
     print("Press Ctrl+C to stop.", flush=True)
     # Warm the optional text-to-speech engine (Kokoro when installed) after the

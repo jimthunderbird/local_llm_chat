@@ -7,39 +7,71 @@ from .core import *
 class HandlerAskMixin:
     # ---- SSE: ask / commands -----------------------------------------
     def _handle_ask(
-        self, question: str, image: str | None = None
+        self,
+        question: str,
+        image: str | None = None,
+        session_id: str | None = None,
     ) -> None:
-        state = self.state
-        with state.lock:
-            state.append_history(question)
-            self._begin_sse()
+        session = None
+        previous_state = self.state
+        if session_id:
             try:
-                self._sse("meta", state.snapshot())
-                if image is not None:
-                    self._run_image_question(question, image)
-                elif question.startswith("/"):
-                    self._run_command(question)
-                else:
-                    self._run_question(question)
-                self._sse(
-                    "done",
-                    {
-                        "state": state.snapshot(),
-                        "benchmark": (
-                            chat.format_benchmark_line(state.latest_benchmark)
-                            if state.latest_benchmark is not None
-                            else ""
-                        ),
-                    },
+                from .sessions import get_chat_session
+
+                session = get_chat_session(
+                    session_id,
+                    max_context_tokens=getattr(
+                        self, "session_max_context_tokens",
+                        chat.MAX_CONTEXT_TOKENS,
+                    ),
+                    progressive=bool(
+                        getattr(self, "session_progressive", False)
+                    ),
                 )
-            except ClientDisconnected:
-                pass
-            except Exception as exc:  # Keep the browser informed on failure.
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            self.state = session
+        state = self.state
+        try:
+            with state.lock:
+                state.append_history(question)
+                self._begin_sse()
                 try:
-                    self._sse("error", {"message": str(exc)})
-                    self._sse("done", {"state": state.snapshot()})
+                    self._sse("meta", state.snapshot())
+                    if image is not None:
+                        self._run_image_question(question, image)
+                    elif question.startswith("/"):
+                        self._run_command(question)
+                    else:
+                        self._run_question(question)
+                    self._sse(
+                        "done",
+                        {
+                            "state": state.snapshot(),
+                            "benchmark": (
+                                chat.format_benchmark_line(
+                                    state.latest_benchmark
+                                )
+                                if state.latest_benchmark is not None
+                                else ""
+                            ),
+                        },
+                    )
                 except ClientDisconnected:
                     pass
+                except Exception as exc:  # Keep the browser informed on failure.
+                    try:
+                        self._sse("error", {"message": str(exc)})
+                        self._sse("done", {"state": state.snapshot()})
+                    except ClientDisconnected:
+                        pass
+                finally:
+                    if session is not None:
+                        session.save_session()
+        finally:
+            if session is not None:
+                self.state = previous_state
 
     def _handle_video_chat(
         self, video_id: str, question: str, reset: bool = False
@@ -481,6 +513,19 @@ class HandlerAskMixin:
             initial = not state.conversation and not state.conversation_summary
             self._run_research_with_the_news(question, initial=initial)
             return
+        # Online modes do not need the local corpus. A Local-mode question
+        # loads the shared corpus lazily on first use, so starting the server
+        # in the default Online mode no longer pays for hundreds of megabytes
+        # of trunks that may never be queried.
+        if not state.chunks and state.article_path is None:
+            self._sse_text(
+                "log", "[local: loading the shared global corpus]"
+            )
+            try:
+                state.ensure_corpus()
+            except RuntimeError as exc:
+                self._sse_text("error", f"\n{exc}\n")
+                return
         article_mode = state.article_path is not None
         # Iterative evidence is reused within this question.
         iterative_cache: dict = {}
@@ -1500,6 +1545,12 @@ class HandlerAskMixin:
         elif name == "/help":
             self._command_help()
         elif name == "/memory":
+            if not self.state.chunks:
+                try:
+                    self.state.ensure_corpus()
+                except RuntimeError as exc:
+                    self._sse_text("error", f"\n{exc}\n")
+                    return
             report = chat.index_memory_report(
                 self.state.chunks, article=self.state.article_path
             )

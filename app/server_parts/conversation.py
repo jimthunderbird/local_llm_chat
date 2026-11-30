@@ -17,7 +17,8 @@ CONVERSATION_REWRITE_PROMPT = """Decide whether the latest user question depends
 
 Rules:
 - If the latest question is a follow-up that refers to the conversation, rewrite it as a standalone question.
-- Replace "he", "she", "him", "her", "his", or "hers" with the person named in the conversation.
+- If the latest question contains a personal pronoun ("he", "she", "him", "her", "his", "hers", "they", "them", or "their"), it is always a follow-up. Never output UNRELATED for it.
+- Replace "he", "she", "him", "her", "his", or "hers" with the person named in the conversation. Prefer the person named in the earlier *user question*, not a different person mentioned in an assistant answer.
 - Replace "it" or "its" with the thing or topic being discussed.
 - Replace "they" or "them" with the people or things being discussed.
 - Replace "this", "that", "these", or "those" with the specific thing or things they point to.
@@ -30,6 +31,25 @@ Rules:
 Output only the standalone question on one line, or the single word UNRELATED, with no quotes, labels, or explanation.
 
 Standalone question:"""
+
+PRONOUN_REWRITE_PROMPT = """The latest question contains a pronoun. Replace only the pronoun with the person or thing named in the previous user question, then return the standalone question.
+
+<previous_question>
+{previous_question}
+</previous_question>
+
+<latest_question>
+{question}
+</latest_question>
+
+Rules:
+- The pronoun refers to the subject of the previous user question.
+- Keep the latest question's wording, word order, and question word unchanged. Only replace the pronoun.
+- If the pronoun is possessive ("his", "her", "their"), replace it with the name plus "'s".
+- Do not answer the question and do not add outside facts.
+- Output only the rewritten question on one line.
+
+Rewritten question:"""
 
 CONVERSATION_SUMMARY_PROMPT = """Maintain a compact running summary of an ongoing chat for future follow-up questions.
 
@@ -177,6 +197,60 @@ def question_needs_context(question: str, turns: list[dict]) -> bool:
     # topic words to stand on their own and skip the model call.
     return len(conversation_content_terms(text)) <= FOLLOW_UP_MAX_CONTENT_WORDS
 
+PERSONAL_PRONOUNS = re.compile(
+    r"\b(?:he|she|him|her|his|hers|they|them|their|theirs)\b",
+    re.IGNORECASE,
+)
+
+def has_personal_pronoun(text: str) -> bool:
+    """Whether a question uses an anaphoric personal pronoun."""
+    return bool(PERSONAL_PRONOUNS.search(str(text or "")))
+
+def pronoun_follow_up(
+    question: str, turns: list[dict]
+) -> str | None:
+    """Resolve a pronoun against the latest user question.
+
+    The general rewrite prompt also carries the assistant's answer, which can
+    mention several other people. A small conversation model sometimes then
+    calls a pronoun follow-up UNRELATED. This focused rewrite sees only the
+    previous *question* so "what is his opinion…" after "who is Jensen
+    Huang" reliably becomes a Jensen Huang question.
+    """
+    if not has_personal_pronoun(question):
+        return None
+    previous_question = ""
+    for turn in reversed(turns):
+        candidate = str(
+            turn.get("resolved_question") or turn.get("question") or ""
+        ).strip()
+        if candidate:
+            previous_question = candidate
+            break
+    if not previous_question:
+        return None
+    prompt = PRONOUN_REWRITE_PROMPT.format(
+        previous_question=previous_question,
+        question=question,
+    )
+    try:
+        response = chat.generate_text(
+            prompt,
+            model=CONVERSATION_MODEL,
+            temperature=0.0,
+            num_predict=96,
+            num_ctx=chat.ANSWER_NUM_CTX,
+            stop=["\n\n", "</latest_question>"],
+        )
+    except RuntimeError:
+        return None
+    cleaned = clean_standalone_question(response)
+    if not cleaned:
+        return None
+    if is_unrelated_response(response):
+        return None
+    return cleaned
+
 def format_conversation(
     turns: list[dict],
     summary: str = "",
@@ -313,6 +387,17 @@ def rewrite_follow_up(
         except RuntimeError:
             continue
         if is_unrelated_response(response):
+            # A pronoun cannot be a new topic: it needs an antecedent from the
+            # conversation. Ignore a mistaken UNRELATED verdict and resolve it
+            # with the focused, answer-free rewrite prompt.
+            if has_personal_pronoun(question):
+                focused = pronoun_follow_up(question, turns)
+                if focused and (
+                    normalize_question_for_comparison(focused)
+                    != normalize_question_for_comparison(question)
+                ):
+                    return ConversationResolution(focused, is_follow_up=True)
+                return ConversationResolution(question, is_follow_up=True)
             # A model may call a standalone question on the same subject a new
             # topic. Keep the conversation when the question still shares its
             # subject with an earlier question; there is nothing to rewrite,
@@ -335,12 +420,26 @@ def rewrite_follow_up(
         # The model returned the question unchanged. It is a follow-up only
         # when it still shares a topic with the recent questions; otherwise it
         # is a fresh question and the stale context must be dropped.
+        if has_personal_pronoun(question):
+            focused = pronoun_follow_up(question, turns)
+            if focused and (
+                normalize_question_for_comparison(focused)
+                != normalize_question_for_comparison(question)
+            ):
+                return ConversationResolution(focused, is_follow_up=True)
+            return ConversationResolution(question, is_follow_up=True)
         related = question_relates_to_conversation(question, turns, summary)
         return ConversationResolution(
             question, is_follow_up=related, is_unrelated=not related
         )
     # No conversation model was available. Fall back to a lexical decision so
-    # an unrelated question still gets a fresh context.
+    # an unrelated question still gets a fresh context. A pronoun still keeps
+    # the conversation because its antecedent is in the earlier turn.
+    if has_personal_pronoun(question):
+        focused = pronoun_follow_up(question, turns)
+        if focused:
+            return ConversationResolution(focused, is_follow_up=True)
+        return ConversationResolution(question, is_follow_up=True)
     related = question_relates_to_conversation(question, turns, summary)
     return ConversationResolution(
         question, is_follow_up=related, is_unrelated=not related

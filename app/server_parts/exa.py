@@ -79,7 +79,9 @@ support. If the results are insufficient, say what is missing.
 Be concise and direct: aim for roughly 120-220 words, using short paragraphs or
 bullet points. Do not restate the question. If the question asks for an
 explanation, give the key points and the most important details rather than an
-exhaustive survey.
+exhaustive survey. If the question asks about products on Amazon, name the
+specific products that appear in the Amazon result titles instead of only
+describing the category.
 
 <search_results>
 {context}
@@ -92,6 +94,92 @@ Answer:"""
 
 class ExaMCPError(RuntimeError):
     """A configuration, transport, or tool error from the Exa MCP server."""
+
+
+# Amazon product questions are searched inside Amazon so the answer can cite
+# real product pages instead of generic review articles. The intent words keep
+# a company question such as "what is Amazon's stock price" from being forced
+# into Amazon's product catalogue.
+AMAZON_DOMAINS = ("amazon.com", "www.amazon.com")
+AMAZON_PRODUCT_PATTERN = re.compile(r"\bamazon(?:\.(?:com|co\.uk|ca|de|co\.jp|fr|it|es))?\b", re.IGNORECASE)
+AMAZON_PRODUCT_INTENT_PATTERN = re.compile(
+    r"\b(?:products?|buy|buying|purchase|purchasing|price|prices|pricing|"
+    r"best|recommend|recommendations?|review|reviews|deal|deals|cheap|"
+    r"cheapest|shop|shopping|order|orders|gift|gifts|under|budget|top|"
+    r"compare|sale|link|links|where\s+to\s+buy|show|list|find|give|"
+    r"suggest|options?|choices?|items?|models?|gear|looking\s+for|need|"
+    r"want)\b",
+    re.IGNORECASE,
+)
+AMAZON_PRODUCT_LINK_PATTERN = re.compile(
+    r"https?://(?:www\.)?amazon\.[^/\s]+/(?:[^\s]*/)?(?:dp|gp/product)/",
+    re.IGNORECASE,
+)
+AMAZON_NON_PRODUCT_PATTERN = re.compile(
+    r"\b(?:stock|stocks|share|shares|ticker|nasdaq|revenue|earnings|"
+    r"profit|market\s+cap|valuation|invest(?:ment|or|ing)?|company|"
+    r"ceo|founder|employees?|headquarters|lawsuit|antitrust|aws|"
+    r"cloud|prime\s+video|history|who\s+owns|business)\b",
+    re.IGNORECASE,
+)
+
+def is_amazon_product_question(text: str) -> bool:
+    """Whether a question asks for Amazon products rather than company facts."""
+    value = " ".join(str(text or "").split())
+    if AMAZON_NON_PRODUCT_PATTERN.search(value):
+        return False
+    return bool(
+        AMAZON_PRODUCT_PATTERN.search(value)
+        and AMAZON_PRODUCT_INTENT_PATTERN.search(value)
+    )
+
+def _amazon_product_link(card: dict) -> str:
+    link = str(card.get("link") or "").strip()
+    if not link:
+        return ""
+    parsed = urlparse(link)
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if not (host == "amazon.com" or host.startswith("amazon.")):
+        return ""
+    return link
+
+def amazon_product_links(cards: list[dict], query: str) -> list[dict]:
+    """Return real Amazon product-page links from search cards.
+
+    Prefer canonical ``/dp/`` and ``/gp/product/`` product pages. If the
+    search only returned Amazon category or search pages, they are still
+    better than no Amazon link at all.
+    """
+    product: list[dict] = []
+    other: list[dict] = []
+    seen: set[str] = set()
+    for card in cards or []:
+        link = _amazon_product_link(card)
+        if not link or link in seen:
+            continue
+        seen.add(link)
+        item = {
+            "title": " ".join(str(card.get("title") or "").split())
+            or link,
+            "link": link,
+        }
+        if AMAZON_PRODUCT_LINK_PATTERN.search(link):
+            product.append(item)
+        else:
+            other.append(item)
+    links = product or other
+    if links:
+        return links[:6]
+    keyword = " ".join(str(query or "").split()) or "products"
+    return [
+        {
+            "title": f'Search Amazon for "{keyword}"',
+            "link": "https://www.amazon.com/s?k=" + quote_plus(keyword),
+            "search": True,
+        }
+    ]
 
 
 def _exa_mcp_config() -> dict:
@@ -411,6 +499,7 @@ def exa_advanced_search(
     search_type: str = EXA_FAST_SEARCH_TYPE,
     on_progress: Callable[[str], None] | None = None,
     on_source: Callable[[dict], None] | None = None,
+    include_domains: list[str] | tuple[str, ...] | None = None,
 ) -> list[dict]:
     """Ask Exa's advanced web search tool and return normalized cards.
 
@@ -438,6 +527,8 @@ def exa_advanced_search(
             "enableHighlights": True,
             "highlightsMaxCharacters": EXA_FAST_HIGHLIGHTS_MAX_CHARS,
         }
+        if include_domains:
+            arguments["includeDomains"] = list(include_domains)
         if text_max_characters > 0:
             arguments["textMaxCharacters"] = max(
                 500, int(text_max_characters)
@@ -504,12 +595,18 @@ def exa_answer_search(
     second, differently-ranked source when advanced search is unavailable.
     """
     last_error: ExaMCPError | None = None
+    include_domains: list[str] | None = (
+        list(AMAZON_DOMAINS)
+        if is_amazon_product_question(question)
+        else None
+    )
     try:
         cards = exa_advanced_search(
             question,
             num_results=num_results,
             on_progress=on_progress,
             on_source=on_source,
+            include_domains=include_domains,
         )
     except ExaMCPError as exc:
         if _exa_error_is_global(exc):

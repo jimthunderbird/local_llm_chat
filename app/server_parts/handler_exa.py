@@ -7,9 +7,11 @@ from .exa import (
     EXA_ANSWER_MODEL,
     EXA_SEARCH_RESULTS,
     ExaMCPError,
+    amazon_product_links,
     exa_answer_prompt,
     exa_answer_search,
     exa_web_search,
+    is_amazon_product_question,
 )
 
 
@@ -296,6 +298,27 @@ class HandlerExaMixin:
         metrics["trunks"] = len(cards)
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
+        # Product questions need clickable product pages, not only prose. The
+        # links come from the verified search cards, so the model cannot
+        # invent an Amazon URL. A plain Amazon search link is the fallback
+        # when the search cards contain no product page.
+        if is_amazon_product_question(question):
+            links = [
+                item
+                for item in amazon_product_links(cards, resolved)
+                if item.get("link") and item["link"] not in answer
+            ]
+            if links:
+                lines = ["", "", "**Amazon product links**"]
+                for item in links:
+                    title = str(item.get("title") or "Amazon").replace(
+                        "[", "("
+                    ).replace("]", ")")
+                    lines.append(f"- [{title}]({item['link']})")
+                block = "\n".join(lines) + "\n"
+                answer = answer.rstrip() + block
+                self._sse_text("delta", block)
+                state.latest_answer = answer
         state.record_turn(question, resolved, answer)
 
     def _run_exa_ask(self, question: str) -> None:

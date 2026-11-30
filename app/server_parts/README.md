@@ -52,7 +52,8 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `library.py` | Gutenberg, Open Library, Internet Archive | `project_gutenberg.prompt`, `openlibrary.prompt`, `internet_archive.prompt` |
 | `directory_anthem.py` | Anthem provider directory | `anthem_bluecross.prompt` |
 | `directory_uhc.py` | UnitedHealthcare provider directory | `united_healthcare.prompt` |
-| `state.py` | Server-side `ChatState` and answer streaming | `chat_common.prompt` |
+| `state.py` | Server-side `ChatState`, lazy shared corpus, and answer streaming | `chat_common.prompt`, `chatgpt_like_experience.prompt` |
+| `sessions.py` | Per-browser-tab chat sessions and `.chat/session/<id>` persistence | `chatgpt_like_experience.prompt` |
 | `reddit.py` | Reddit search and thread extraction | `reddit.prompt` |
 | `handler_core.py` | HTTP routes, static files, shared response helpers | shared |
 | `handler_ask.py` | Question and slash-command dispatch | `chat_common.prompt` |

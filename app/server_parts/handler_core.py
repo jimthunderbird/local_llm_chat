@@ -154,12 +154,42 @@ class HandlerCoreMixin:
             self.send_response(204)
             self.end_headers()
             return
-        if path == "/api/state":
+        if parsed.path == "/api/state":
             params = parse_qs(parsed.query)
+            session_id = (params.get("session_id") or [""])[0].strip()
+            if session_id:
+                try:
+                    from .sessions import get_chat_session
+
+                    session = get_chat_session(
+                        session_id,
+                        max_context_tokens=getattr(
+                            self, "session_max_context_tokens",
+                            chat.MAX_CONTEXT_TOKENS,
+                        ),
+                        progressive=bool(
+                            getattr(self, "session_progressive", False)
+                        ),
+                    )
+                except ValueError as exc:
+                    self._send_error_json(str(exc), 400)
+                    return
+                with session.lock:
+                    if (params.get("initial") or [""])[0] == "1":
+                        session.default_to_online_mode()
+                    self._send_json(
+                        session.snapshot(include_history=True)
+                    )
+                return
             with self.state.lock:
                 if (params.get("initial") or [""])[0] == "1":
                     self.state.default_to_online_mode()
                 self._send_json(self.state.snapshot(include_history=True))
+            return
+        if path == "/api/sessions":
+            from .sessions import list_chat_sessions
+
+            self._send_json({"sessions": list_chat_sessions()})
             return
         if path == "/api/english_words":
             params = parse_qs(parsed.query)
@@ -1617,7 +1647,23 @@ class HandlerCoreMixin:
                     400,
                 )
                 return
-            self._handle_ask(question, image=image)
+            session_id = str(payload.get("session_id") or "").strip()
+            self._handle_ask(
+                question, image=image, session_id=session_id or None
+            )
+            return
+        if parsed.path == "/api/session_close":
+            payload = self._read_json()
+            if payload is None:
+                return
+            from .sessions import close_chat_session
+
+            session_id = str(payload.get("session_id") or "").strip()
+            if not session_id:
+                self._send_error_json("Missing session_id", 400)
+                return
+            closed = close_chat_session(session_id)
+            self._send_json({"closed": closed, "session_id": session_id})
             return
         if parsed.path == "/api/pdf_knowledge_graph":
             payload = self._read_json()
