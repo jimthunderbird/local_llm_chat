@@ -119,7 +119,7 @@ WEB_COMMANDS = {
     "/brave_search": "search search.brave.com and show the results: /brave_search <keywords>",
     "/britanica": "search Encyclopædia Britannica by keywords: /britanica <keywords>",
     "/googlenews": "search Google News for the latest stories: /googlenews <keywords>",
-    "/google_ai_search": "ask Google AI Mode directly in a headless browser and show its full answer text: /google_ai_search <question>",
+    "/google_ai_search": "ask Google AI Mode directly in a headless browser and show its full answer; follow-up questions continue the current thread; use new to start fresh: /google_ai_search [new] <question>",
     "/gkg": "search the latest GDELT 2.0 Global Knowledge Graph news: /gkg <keyword>[:<location>] (the location is geocoded and searched within 15 km; for example /gkg restaurant:san francisco, ca)",
     "/howstuffworks": "search HowStuffWorks articles by keywords: /howstuffworks <keywords>",
     "/wikivoyage": "search Wikivoyage destinations by keywords: /wikivoyage <keywords>",

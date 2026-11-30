@@ -1,3 +1,11 @@
+task.google_ai_mode_chat_session (completed) {
+  I would like to ask follow up questions based on the current google ai mode session, will that be possible? If possible, please do so!
+}
+
+task.render_code_nicely (completed) {
+  please render code blocks nicely in the answer
+}
+
 task.retain_the_sources (completed) {
   seems like each answer contains a list of source (or reference) urls, can we please make those urls clickable so that i can open it in a new browser tab?
 }

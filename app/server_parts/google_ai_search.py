@@ -102,6 +102,7 @@ def _run_node(
     question: str,
     screenshot_path: Path,
     log: Callable[[str], None] | None = None,
+    mode: str = "auto",
 ) -> dict:
     node = shutil.which("node")
     if not node:
@@ -110,7 +111,13 @@ def _run_node(
     log = log or (lambda _text: None)
     try:
         process = subprocess.Popen(
-            [node, str(GOOGLE_AI_SCRIPT), question, str(screenshot_path)],
+            [
+                node,
+                str(GOOGLE_AI_SCRIPT),
+                question,
+                str(screenshot_path),
+                str(mode or "auto"),
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -193,7 +200,7 @@ def _ocr_screenshot(path: Path) -> str:
 
 
 ANSWER_STOP_MARKERS = (
-    "Would you like to explore:",
+    "Would you like to",
     "AI can make mistakes",
     "AI responses may include mistakes",
     "Are you preparing",
@@ -254,6 +261,45 @@ CONVERSION_WIDGET_START = re.compile(
 
 def _normalized_answer_line(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
+
+
+CODE_UI_LABEL_RE = re.compile(
+    r"^(?:python|py|javascript|js|typescript|ts|bash|sh|shell|sql|go|golang|"
+    r"rust|php|java|c|c\+\+|cpp|html|css|json|yaml|yml|ruby|rb|kotlin|swift|"
+    r"scala|r|matlab|powershell)$",
+    re.IGNORECASE,
+)
+CODE_PLACEHOLDER_MARK = "[[GOOGLE_AI_CODE_BLOCK_"
+
+
+def _nearest_nonempty(lines: list[str], index: int, step: int) -> str:
+    position = index + step
+    while 0 <= position < len(lines):
+        if lines[position]:
+            return lines[position]
+        position += step
+    return ""
+
+
+def _strip_code_ui_lines(lines: list[str]) -> list[str]:
+    output: list[str] = []
+    for index, line in enumerate(lines):
+        normalized = line.strip().casefold()
+        if (
+            normalized.startswith("use code with caution")
+            or normalized in {"copy", "copy code"}
+        ):
+            continue
+        if CODE_UI_LABEL_RE.fullmatch(line.strip()):
+            previous = _nearest_nonempty(lines, index, -1)
+            following = _nearest_nonempty(lines, index, 1)
+            if (
+                CODE_PLACEHOLDER_MARK in previous
+                or CODE_PLACEHOLDER_MARK in following
+            ):
+                continue
+        output.append(line)
+    return output
 
 
 def _filter_widget_lines(lines: list[str]) -> list[str]:
@@ -414,6 +460,15 @@ def _format_answer_lines(lines: list[str]) -> str:
 def clean_ai_mode_answer(raw: str, question: str = "") -> str:
     """Strip Google chrome and format the AI Mode answer body."""
     text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    if question:
+        text = re.sub(
+            r"(?is)^AI Mode reply for\s+"
+            + re.escape(question)
+            + r"\s*:?\s*",
+            "",
+            text.strip(),
+            count=1,
+        )
     lines: list[str] = []
     for raw_line in text.split("\n"):
         had_highlight_marker = (
@@ -427,7 +482,11 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
         if not line and had_highlight_marker:
             continue
         line = re.sub(r" +", " ", line)
+        if re.match(r"(?i)^AI Mode reply for\b", line):
+            continue
         lines.append(line)
+
+    lines = _strip_code_ui_lines(lines)
 
     start = 0
     question_line = _normalized_answer_line(question)
@@ -472,7 +531,65 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
     return formatted.strip()
 
 
-CACHE_VERSION = 5
+CACHE_VERSION = 8
+
+
+def _normalize_code_language(value: object) -> str:
+    language = re.sub(r"[^A-Za-z0-9+#._-]", "", str(value or "").lower())
+    aliases = {
+        "js": "javascript",
+        "ts": "typescript",
+        "sh": "bash",
+        "shell": "bash",
+        "py": "python",
+        "rb": "ruby",
+        "yml": "yaml",
+        "c++": "cpp",
+    }
+    return aliases.get(language, language)
+
+
+def _fenced_code_block(text: str, language: str = "") -> str:
+    body = str(text or "").strip("\n")
+    runs = re.findall(r"`+", body)
+    longest = max((len(run) for run in runs), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}{language}\n{body}\n{fence}"
+
+
+def _insert_code_blocks(answer: str, code_blocks: object) -> tuple[str, int]:
+    answer = str(answer or "")
+    if not isinstance(code_blocks, list):
+        return answer, 0
+    inserted = 0
+    missing: list[str] = []
+    for index, block in enumerate(code_blocks):
+        if not isinstance(block, dict):
+            continue
+        text = str(block.get("text") or "").strip("\n")
+        if not text:
+            continue
+        placeholder = f"[[GOOGLE_AI_CODE_BLOCK_{index}]]"
+        fenced = _fenced_code_block(
+            text, _normalize_code_language(block.get("language"))
+        )
+        if placeholder in answer:
+            answer = answer.replace(
+                placeholder, "\n\n" + fenced + "\n\n"
+            )
+            inserted += 1
+        else:
+            missing.append(fenced)
+    if missing:
+        answer = (
+            answer.rstrip()
+            + "\n\n### Code\n\n"
+            + "\n\n".join(missing)
+        )
+        inserted += len(missing)
+    answer = re.sub(r"\[\[GOOGLE_AI_CODE_BLOCK_\d+\]\]", "", answer)
+    answer = re.sub(r"\n{3,}", "\n\n", answer)
+    return answer.strip(), inserted
 
 
 def _format_sources_markdown(sources: object) -> str:
@@ -509,9 +626,9 @@ def _answer_cache_path(question: str) -> Path:
 
 def _cache_ttl_seconds() -> int:
     try:
-        return max(0, int(os.environ.get("GOOGLE_AI_CACHE_TTL_SECONDS", "21600")))
+        return max(0, int(os.environ.get("GOOGLE_AI_CACHE_TTL_SECONDS", "0")))
     except ValueError:
-        return 21600
+        return 0
 
 
 def _load_cached_answer(question: str) -> dict | None:
@@ -560,6 +677,50 @@ def _save_cached_answer(question: str, answer: str) -> None:
         return
 
 
+AI_THREAD_TTL_SECONDS = 30 * 60
+
+
+def _chrome_state_path() -> Path:
+    return GOOGLE_AI_DIR / "chrome-state.json"
+
+
+def _active_ai_thread() -> bool:
+    try:
+        data = json.loads(_chrome_state_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    thread = data.get("ai_thread") if isinstance(data, dict) else None
+    if not isinstance(thread, dict) or not thread.get("active"):
+        return False
+    try:
+        last_activity = float(thread.get("last_activity") or 0)
+    except (TypeError, ValueError):
+        return False
+    return time.time() - last_activity < AI_THREAD_TTL_SECONDS
+
+
+def _reset_ai_thread() -> None:
+    path = _chrome_state_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data["ai_thread"] = {
+        "active": False,
+        "last_activity": time.time(),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
 def google_ai_search(
     question: str, log: Callable[[str], None] | None = None
 ) -> dict:
@@ -574,7 +735,37 @@ def google_ai_search(
         steps.append(message)
         log(f"[google_ai_search: {message}]")
 
-    cached = _load_cached_answer(question)
+    force_new = False
+    reset_only = False
+    new_match = re.match(r"(?i)^(?:--new|new)[:\s]+(.+)$", question)
+    if new_match:
+        force_new = True
+        question = new_match.group(1).strip()
+    elif question.casefold() in {"new", "reset"}:
+        reset_only = True
+
+    if reset_only:
+        _reset_ai_thread()
+        add_step("Reset the current Google AI Mode thread.")
+        return {
+            "answer": (
+                "Started a new Google AI Mode thread. Ask your next question "
+                "with /google_ai_search <question>."
+            ),
+            "screenshot": "",
+            "ai_mode_available": True,
+            "blocked": False,
+            "cached": False,
+            "complete": True,
+            "steps": steps,
+        }
+
+    if force_new:
+        add_step("Starting a new Google AI Mode thread as requested.")
+    elif _active_ai_thread():
+        add_step("An active AI Mode thread exists; continuing it for this question.")
+
+    cached = None if force_new or _active_ai_thread() else _load_cached_answer(question)
     if cached is not None:
         add_step("Found a cached AI Mode answer for this question.")
         add_step("Returning the cached answer without starting Chrome.")
@@ -593,7 +784,12 @@ def google_ai_search(
     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
 
     add_step("Launching headless Chrome for Google AI Mode.")
-    result = _run_node(question, screenshot_path, log=log)
+    result = _run_node(
+        question,
+        screenshot_path,
+        log=log,
+        mode="new" if force_new else "auto",
+    )
 
     if not result.get("ok"):
         reason = str(result.get("error") or "Headless Chrome failed")
@@ -645,25 +841,44 @@ def google_ai_search(
         }
 
     add_step(f"Cleaned the AI Mode answer to {len(answer)} characters.")
+    answer, inserted_code_blocks = _insert_code_blocks(
+        answer, result.get("code_blocks")
+    )
+    if inserted_code_blocks:
+        add_step(
+            f"Inserted {inserted_code_blocks} fenced code block(s)."
+        )
     sources_markdown = _format_sources_markdown(result.get("sources"))
     if sources_markdown:
         answer = answer.rstrip() + "\n\n" + sources_markdown
         source_count = sources_markdown.count("\n- ")
         add_step(f"Appended {source_count} clickable source link(s).")
     answer_complete = result.get("answer_complete") is not False
-    if answer_complete:
+    is_followup = bool(result.get("followup"))
+    cache_enabled = _cache_ttl_seconds() > 0
+    if not answer_complete:
+        add_step(
+            "Skipped caching because the AI Mode completion marker was not "
+            "detected; the answer may be incomplete."
+        )
+    elif is_followup:
+        add_step(
+            "Skipped caching the thread-dependent follow-up answer."
+        )
+    elif cache_enabled:
         _save_cached_answer(question, answer)
         add_step("Cached the answer for future identical questions.")
     else:
         add_step(
-            "Skipped caching because the AI Mode completion marker was not "
-            "detected; the answer may be incomplete."
+            "Answer cache is disabled; not caching "
+            "(set GOOGLE_AI_CACHE_TTL_SECONDS to enable)."
         )
     add_step("Returning the full AI Mode answer text.")
     return {
         "answer": answer,
         "cached": False,
         "complete": answer_complete,
+        "followup": bool(result.get("followup")),
         "screenshot": str(result.get("screenshot") or ""),
         "ai_mode_available": True,
         "blocked": False,

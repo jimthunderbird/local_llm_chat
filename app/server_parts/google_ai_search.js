@@ -49,6 +49,8 @@ const userAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const captureScreenshotEnabled = process.env.GOOGLE_AI_SCREENSHOT === "1";
+const forceNewThread = String(process.argv[4] || "auto") === "new";
+const AI_THREAD_TTL_MS = 30 * 60 * 1000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const steps = [];
@@ -179,6 +181,7 @@ async function startPersistentChrome() {
         started_at: Date.now(),
         last_success_route: previous.last_success_route || "",
         last_success_at: Number(previous.last_success_at) || 0,
+        ai_thread: null,
       },
       null,
       2
@@ -424,6 +427,136 @@ async function main() {
   }
   step("Applied browser-stealth patches (webdriver, UA, locale, timezone, plugins).");
 
+  let followupMode = false;
+  if (!forceNewThread) {
+    const state = readChromeState() || {};
+    const thread = state.ai_thread || {};
+    const recent =
+      Boolean(thread.active) &&
+      Date.now() - Number(thread.last_activity || 0) < AI_THREAD_TTL_MS;
+    if (recent) {
+      const snapshot = await pageSnapshot();
+      if (
+        /udm=50/.test(snapshot.pageUrl) &&
+        /AI Mode|AI Overview/i.test(snapshot.text)
+      ) {
+        if (await hasFollowupInput()) {
+          followupMode = true;
+          step("Found an active Google AI Mode thread; continuing it.");
+        } else {
+          step("The saved AI Mode thread has no follow-up input; starting a new thread.");
+        }
+      } else {
+        step("The saved AI Mode page is no longer open; starting a new thread.");
+      }
+    }
+  } else {
+    step("Starting a new Google AI Mode thread as requested.");
+  }
+
+  if (followupMode) {
+    const baselineSnapshot = await pageSnapshot();
+    const baselineText = String(baselineSnapshot.text || "");
+    const baselineSources = await extractSourceLinks();
+    const baselineSourceKeys = new Set(
+      baselineSources.map((item) => `${item.url}|${item.title}`)
+    );
+    const submitted = await submitFollowup(question);
+    let followupWait = null;
+    if (submitted) {
+      step("Waiting for the follow-up answer to finish streaming.");
+      followupWait = await waitForFollowupAnswer(baselineText, question);
+    } else {
+      step("Could not focus the AI Mode follow-up input; starting a new thread.");
+    }
+
+    if (submitted && followupWait?.kind === "stable" && followupWait.newText) {
+      step(
+        followupWait.complete
+          ? "Detected a completion marker for the follow-up answer."
+          : "The follow-up answer stabilized; the completion marker was not detected."
+      );
+      step("Extracting code blocks from the follow-up answer.");
+      const codeData = await extractCodeBlocks(followupWait.newText);
+      const answerText = String(codeData?.answer || followupWait.newText || "");
+      const codeBlocks = Array.isArray(codeData?.blocks) ? codeData.blocks : [];
+      step(
+        `Captured ${answerText.length} characters with ${codeBlocks.length} code block(s) for the follow-up.`
+      );
+      step("Extracting new source links from the follow-up answer.");
+      const allSources = await extractSourceLinks();
+      const newSources = allSources.filter(
+        (item) => !baselineSourceKeys.has(`${item.url}|${item.title}`)
+      );
+      step(`Found ${newSources.length} new source link(s) for the follow-up.`);
+
+      let screenshot = "";
+      if (captureScreenshotEnabled) {
+        step("Capturing a screenshot of the follow-up answer.");
+        screenshot = await captureScreenshot();
+        step(screenshot ? "Captured the follow-up screenshot." : "Could not capture a screenshot.");
+      } else {
+        step("Skipped screenshot capture (set GOOGLE_AI_SCREENSHOT=1 to enable).");
+      }
+
+      updateChromeState({
+        ai_thread: {
+          active: true,
+          last_activity: Date.now(),
+          thread_url: followupWait.pageUrl,
+          question,
+        },
+      });
+      ws.close();
+      finish({
+        ok: true,
+        ai_mode_available: true,
+        blocked: false,
+        followup: true,
+        prompt_entered: true,
+        page_url: followupWait.pageUrl,
+        title: followupWait.title,
+        route: "followup",
+        screenshot,
+        answer_text: answerText,
+        answer_complete: Boolean(followupWait.complete),
+        code_blocks: codeBlocks,
+        sources: newSources,
+      });
+      return;
+    }
+
+    if (
+      followupWait &&
+      (followupWait.kind === "blocked" || followupWait.kind === "unavailable")
+    ) {
+      const reason =
+        followupWait.kind === "blocked"
+          ? "AI Mode is not available because Google returned a robot/unusual-traffic page."
+          : "AI Mode is not available: Google reports it is not currently available on this device or account.";
+      updateChromeState({
+        ai_thread: { active: false, last_activity: Date.now() },
+      });
+      step(reason);
+      ws.close();
+      finish({
+        ok: true,
+        ai_mode_available: false,
+        blocked: followupWait.kind === "blocked",
+        followup: true,
+        reason,
+        screenshot: "",
+      });
+      return;
+    }
+
+    if (submitted) {
+      step("The follow-up did not produce a complete answer; starting a new thread for this question.");
+    }
+    followupMode = false;
+  }
+
+
   const consentScript = `(() => {
     const buttons = Array.from(document.querySelectorAll('button, a, [role="button"]'));
     const target = buttons.find((el) => {
@@ -525,6 +658,53 @@ async function main() {
     })()`));
   }
 
+  async function extractCodeBlocks(baseAnswer = null) {
+    const initialAnswer = baseAnswer === null ? null : String(baseAnswer);
+    const answerInitializer = initialAnswer === null
+      ? "(root.innerText || '')"
+      : JSON.stringify(initialAnswer);
+    return await evaluate(`(() => {
+      const root = document.querySelector('main') || document.body;
+      let answer = ${answerInitializer};
+      const blocks = [];
+      const seen = new Set();
+      const nodes = Array.from(root.querySelectorAll('pre, code'));
+      for (const node of nodes) {
+        if (node.tagName === 'CODE' && node.closest('pre')) continue;
+        let text = (node.innerText || node.textContent || '');
+        text = text.split('\\r\\n').join('\\n').split('\\r').join('\\n');
+        text = text.replace(/[ \t]+$/gm, '').replace(/\\n+$/g, '');
+        if (!text) continue;
+        if (node.tagName !== 'PRE' && !text.includes('\\n')) continue;
+        if (seen.has(text)) continue;
+        const className = (
+          (node.className || '') + ' ' +
+          ((node.querySelector && node.querySelector('code') &&
+            node.querySelector('code').className) || '')
+        ).toString();
+        let language = '';
+        const match =
+          className.match(/language-([A-Za-z0-9+#._-]+)/i) ||
+          className.match(/lang-([A-Za-z0-9+#._-]+)/i);
+        if (match) language = match[1].toLowerCase();
+        if (!language) {
+          language = String(
+            node.getAttribute('data-language') ||
+            node.getAttribute('data-lang') || ''
+          ).toLowerCase();
+        }
+        const at = answer.indexOf(text);
+        if (at < 0) continue;
+        seen.add(text);
+        const placeholder = '[[GOOGLE_AI_CODE_BLOCK_' + blocks.length + ']]';
+        answer = answer.slice(0, at) + placeholder + answer.slice(at + text.length);
+        blocks.push({ text, language });
+        if (blocks.length >= 20) break;
+      }
+      return { answer, blocks };
+    })()`);
+  }
+
   async function extractSourceLinks() {
     return await evaluate(`(() => {
       const root = document.querySelector('[role="main"]') ||
@@ -566,6 +746,186 @@ async function main() {
       }
       return output;
     })()`);
+  }
+
+  async function hasFollowupInput() {
+    return Boolean(await evaluate(`(() => {
+      const selectors = [
+        'textarea[aria-label="Ask anything"]',
+        'textarea[placeholder="Ask anything"]',
+        'textarea[aria-label*="follow" i]',
+        'textarea[placeholder*="follow" i]',
+        '[contenteditable="true"][aria-label*="Ask anything" i]'
+      ];
+      const elements = selectors.flatMap((selector) =>
+        Array.from(document.querySelectorAll(selector))
+      );
+      return elements.some((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+    })()`));
+  }
+
+  async function focusFollowupInput() {
+    return Boolean(await evaluate(`(() => {
+      const selectors = [
+        'textarea[aria-label="Ask anything"]',
+        'textarea[placeholder="Ask anything"]',
+        'textarea[aria-label*="follow" i]',
+        'textarea[placeholder*="follow" i]',
+        '[contenteditable="true"][aria-label*="Ask anything" i]'
+      ];
+      const elements = selectors.flatMap((selector) =>
+        Array.from(document.querySelectorAll(selector))
+      );
+      const target = elements.find((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (!target) return false;
+      target.focus();
+      target.click();
+      return true;
+    })()`));
+  }
+
+  async function followupInputStillHasText() {
+    return Boolean(await evaluate(`(() => {
+      const selectors = [
+        'textarea[aria-label="Ask anything"]',
+        'textarea[placeholder="Ask anything"]',
+        'textarea[aria-label*="follow" i]',
+        'textarea[placeholder*="follow" i]',
+        '[contenteditable="true"][aria-label*="Ask anything" i]'
+      ];
+      const elements = selectors.flatMap((selector) =>
+        Array.from(document.querySelectorAll(selector))
+      );
+      const target = elements.find((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (!target) return false;
+      const value = target.value !== undefined
+        ? target.value
+        : (target.innerText || '');
+      return String(value).trim().length > 0;
+    })()`));
+  }
+
+  async function clickSendButton() {
+    return Boolean(await evaluate(`(() => {
+      const buttons = Array.from(document.querySelectorAll(
+        'button, [role="button"]'
+      ));
+      const target = buttons.find((element) => {
+        const aria = (element.getAttribute('aria-label') || '').trim().toLowerCase();
+        const text = (element.innerText || element.textContent || '').trim().toLowerCase();
+        const rect = element.getBoundingClientRect();
+        return (
+          rect.width > 0 && rect.height > 0 &&
+          (aria === 'send' || text === 'send')
+        );
+      });
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`));
+  }
+
+  async function submitFollowup(questionText) {
+    if (!(await focusFollowupInput())) return false;
+    step("Focused the current AI Mode follow-up input.");
+    await send("Input.insertText", { text: questionText });
+    await sleep(400);
+    step("Typed the follow-up question into the AI Mode thread.");
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await sleep(900);
+    if (await followupInputStillHasText()) {
+      if (await clickSendButton()) {
+        step("Clicked Send to submit the follow-up question.");
+      }
+    } else {
+      step("Submitted the follow-up question.");
+    }
+    return true;
+  }
+
+  function commonPrefixLength(left, right) {
+    const limit = Math.min(left.length, right.length);
+    let index = 0;
+    while (index < limit && left[index] === right[index]) index += 1;
+    return index;
+  }
+
+  async function waitForFollowupAnswer(
+    baselineText,
+    questionText,
+    timeoutMs = 45000
+  ) {
+    const started = Date.now();
+    const baselineMarkers = (
+      String(baselineText).match(/AI Mode response is ready/g) || []
+    ).length;
+    let lastNewText = "";
+    let lastChange = 0;
+    while (Date.now() - started < timeoutMs) {
+      const snapshot = await pageSnapshot();
+      if (snapshot.blocked) return { ...snapshot, kind: "blocked" };
+      if (snapshot.unavailable) return { ...snapshot, kind: "unavailable" };
+      const currentText = snapshot.text;
+      const prefix = commonPrefixLength(String(baselineText), currentText);
+      let newText = currentText.slice(prefix).trim();
+      if (newText.length < 80) {
+        const questionIndex = currentText.lastIndexOf(questionText);
+        if (questionIndex >= 0) {
+          newText = currentText.slice(questionIndex).trim();
+        }
+      }
+      if (newText.length >= 80) {
+        if (newText !== lastNewText) {
+          lastNewText = newText;
+          lastChange = Date.now();
+        } else if (lastChange && Date.now() - lastChange >= 1500) {
+          const currentMarkers = (
+            currentText.match(/AI Mode response is ready/g) || []
+          ).length;
+          const complete =
+            currentMarkers > baselineMarkers ||
+            /AI Mode response is ready|AI can make mistakes|Would you like to/i.test(
+              newText
+            ) ||
+            Date.now() - lastChange >= 2500;
+          return {
+            ...snapshot,
+            kind: "stable",
+            newText: lastNewText,
+            complete,
+          };
+        }
+      }
+      await sleep(200);
+    }
+    return {
+      ...(await pageSnapshot()),
+      kind: "timeout",
+      newText: lastNewText,
+      complete: false,
+    };
   }
 
   async function waitForAnswerStable(timeoutMs = 45000, stableMs = 700) {
@@ -747,11 +1107,20 @@ async function main() {
     updateChromeState({
       last_success_route: openedRoute,
       last_success_at: Date.now(),
+      ai_thread: {
+        active: true,
+        last_activity: Date.now(),
+        thread_url: openedUrl,
+        question,
+      },
     });
     break;
   }
 
   if (!openedUrl) {
+    updateChromeState({
+      ai_thread: { active: false, last_activity: Date.now() },
+    });
     let screenshot = "";
     if (captureScreenshotEnabled) {
       step("All direct AI Mode routes failed; capturing the last page for inspection.");
@@ -807,8 +1176,11 @@ async function main() {
   );
   step("The AI Mode answer text stabilized.");
 
-  const answerText = String(answerWait.text || "");
-  step(`Captured ${answerText.length} characters of AI Mode answer text.`);
+  step("Extracting code blocks from the AI Mode answer.");
+  const codeData = await extractCodeBlocks();
+  const answerText = String(codeData?.answer || answerWait.text || "");
+  const codeBlocks = Array.isArray(codeData?.blocks) ? codeData.blocks : [];
+  step(`Captured ${answerText.length} characters with ${codeBlocks.length} code block(s).`);
 
   step("Extracting source/reference links from the AI Mode page.");
   const sources = await extractSourceLinks();
@@ -831,9 +1203,11 @@ async function main() {
     page_url: openedUrl,
     title: openedTitle,
     route: openedRoute,
+    followup: false,
     screenshot,
     answer_text: answerText,
     answer_complete: Boolean(answerWait.complete),
+    code_blocks: Array.isArray(codeBlocks) ? codeBlocks : [],
     sources: Array.isArray(sources) ? sources : [],
   });
 }

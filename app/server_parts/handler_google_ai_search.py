@@ -14,7 +14,9 @@ class HandlerGoogleAISearchMixin:
                 "output",
                 "\nUsage: /google_ai_search <question>\n"
                 "Opens Google AI Mode in a headless browser, asks the "
-                "question directly, and displays the full answer text.\n",
+                "question directly, and displays the full answer text.\n"
+                "Follow-up questions continue the current AI Mode thread. "
+                "Use new <question> to start a fresh thread.\n",
             )
             return
         self._sse_text(
