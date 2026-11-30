@@ -1,0 +1,4 @@
+task (completed) {
+  learn from ./brightdata_image_search.prompt
+  create command /brightdata_search <keyword> using the BrightData MCP with the api token
+}

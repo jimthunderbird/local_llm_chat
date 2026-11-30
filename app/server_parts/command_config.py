@@ -34,6 +34,7 @@ COMMAND_ARGUMENTS = {
     "/caesar_mcp_search",
     "/keenable",
     "/brightdata_image_search",
+    "/brightdata_search",
     "/google_ai_image_search",
     "/claude_university",
     "/sat",

@@ -1698,6 +1698,8 @@ class HandlerAskMixin:
             self._command_keenable(argument)
         elif name == "/brightdata_image_search":
             self._command_brightdata_image_search(argument)
+        elif name == "/brightdata_search":
+            self._command_brightdata_search(argument)
         elif name == "/google_ai_image_search":
             self._command_google_ai_image_search(argument)
         elif name == "/claude_university":

@@ -44,12 +44,12 @@ ONLINE_SOURCE_LABELS = {
     "keenable": "Keenable",
 }
 # prompts/chatgpt_like_experience.prompt: ordinary Online questions are
-# answered by Parallel AI 20% of the time, Exa 20%, Google AI Mode 40%, and
+# answered by Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, and
 # Keenable 20%.
 ONLINE_SOURCE_WEIGHTS = (
-    ("parallel_ai", 0.20),
-    ("exa", 0.20),
-    ("google_ai_mode", 0.40),
+    ("parallel_ai", 0.10),
+    ("exa", 0.10),
+    ("google_ai_mode", 0.60),
     ("keenable", 0.20),
 )
 ONLINE_FALLBACK_ORDER = {
@@ -131,7 +131,7 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question uses "
-                "Parallel AI 20% of the time, Exa 20%, Google AI Mode 40%, "
+                "Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, "
                 "and Keenable 20%, with the other three as fallback. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
@@ -166,7 +166,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Parallel AI 20% / Exa 20% / Google AI Mode 40% / "
+            "[online: Parallel AI 10% / Exa 10% / Google AI Mode 60% / "
             "Keenable 20%]",
         )
 
@@ -328,7 +328,7 @@ class HandlerExaMixin:
         return True
 
     def _pick_online_source(self) -> str:
-        """Pick the primary Online source using the 20/20/40/20 weights."""
+        """Pick the primary Online source using the 10/10/60/20 weights."""
         roll = random.random()
         cumulative = 0.0
         for source, weight in ONLINE_SOURCE_WEIGHTS:
@@ -377,7 +377,7 @@ class HandlerExaMixin:
         sources = (primary,) + ONLINE_FALLBACK_ORDER[primary]
         self._sse_text(
             "log",
-            "[online: 20/20/40/20 weighting selected "
+            "[online: 10/10/60/20 weighting selected "
             f"{ONLINE_SOURCE_LABELS[primary]} first]",
         )
         errors: list[str] = []

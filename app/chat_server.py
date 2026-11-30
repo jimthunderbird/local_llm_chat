@@ -9,8 +9,8 @@ Ollama streaming, transcript/article scoping, history, /memory,
 /gutenberg, /openlibrary, /internet_archive, /changelog, /wikivoyage, /map,
 /game, /system_design_and_architecture, /claude_university, /wiki,
 /code_meditate, /exa, /parallel_ai, /caesar_mcp_search, /keenable,
-/brightdata_image_search, /google_ai_image_search, /wiki_article,
-/deepresearch, /write_a_book, /books,
+/brightdata_image_search, /brightdata_search, /google_ai_image_search,
+/wiki_article, /deepresearch, /write_a_book, /books,
 /pdf_books, /robinhood,
 /article, /dict, /dictionary_history, and /ask. The browser is a
 pure HTML/CSS/JavaScript single-page app served from ./app/chat.html.
@@ -238,6 +238,7 @@ from server_parts.handler_parallel_ai import HandlerParallelAIMixin
 from server_parts.handler_caesar_mcp import HandlerCaesarMCPMixin
 from server_parts.handler_keenable import HandlerKeenableMixin
 from server_parts.handler_brightdata_image_search import HandlerBrightDataImageSearchMixin
+from server_parts.handler_brightdata_search import HandlerBrightDataSearchMixin
 from server_parts.handler_google_ai_image_search import HandlerGoogleAIImageSearchMixin
 from server_parts.handler_google_ai_search import HandlerGoogleAISearchMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
@@ -264,6 +265,7 @@ class ChatRequestHandler(
     HandlerCaesarMCPMixin,
     HandlerKeenableMixin,
     HandlerBrightDataImageSearchMixin,
+    HandlerBrightDataSearchMixin,
     HandlerGoogleAIImageSearchMixin,
     HandlerGoogleAISearchMixin,
     HandlerClaudeUniversityMixin,
