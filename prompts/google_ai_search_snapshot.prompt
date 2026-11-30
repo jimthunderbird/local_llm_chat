@@ -1,3 +1,8 @@
+task.render_answer_nicely (completed) {
+  currently the answer from google ai mode is displayed as a big paragraph
+  can we display it more nicely?
+}
+
 task.capture_ai_mode_search_text_completely (completed) {
   refactor:
   now, instead of returning the url, can we just ask the answer directly in https://www.google.com/search?udm=50&q=<answer>, and then capture the entire answer and return the answer?

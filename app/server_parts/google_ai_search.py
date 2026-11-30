@@ -195,6 +195,9 @@ def _ocr_screenshot(path: Path) -> str:
 ANSWER_STOP_MARKERS = (
     "Would you like to explore:",
     "AI can make mistakes",
+    "AI responses may include mistakes",
+    "Are you preparing",
+    "Let me know if you'd like",
     "Sponsored",
     "AI Mode response is ready",
     "People also ask",
@@ -231,15 +234,180 @@ ANSWER_CITATION_LABELS = {
     "esquire",
     "men's health",
     "abebooks",
+    "japantravel",
+    "oanda",
+    "navsea (.mil)",
+    "日本銀行ホームページ",
+    "bank of japan",
+    "unesco world heritage centre",
+    "japan national tourism organization",
+    "fuji mountain guides",
+    "worldatlas",
 }
+KEY_VALUE_LINE = re.compile(
+    r"^(?P<label>[A-Z][A-Za-z0-9 /&()'’.-]{1,40}):\s*(?P<value>.+)$"
+)
+BULLET_LINE = re.compile(r"^[-*•]\s*(.+)$")
+CONVERSION_WIDGET_START = re.compile(
+    r"^\d+\s+[A-Za-z][A-Za-z ]{0,30}\s+equals$", re.IGNORECASE
+)
 
 
 def _normalized_answer_line(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
 
 
+def _filter_widget_lines(lines: list[str]) -> list[str]:
+    """Drop interactive conversion/chart widgets from the text answer."""
+    filtered: list[str] = []
+    skipping = False
+    for line in lines:
+        if skipping:
+            if "disclaimer" in line.casefold():
+                skipping = False
+            continue
+        if CONVERSION_WIDGET_START.match(line):
+            skipping = True
+            continue
+        filtered.append(line)
+    return filtered
+
+
+def _strip_citation_suffix(value: str) -> str:
+    text = value.strip()
+    for label in sorted(ANSWER_CITATION_LABELS, key=len, reverse=True):
+        suffix = " " + label
+        if text.casefold().endswith(suffix):
+            text = text[: -len(suffix)].rstrip()
+            break
+    return re.sub(r"\s+\+\d+$", "", text).strip()
+
+
+def _markdown_table(rows: list[str]) -> str:
+    parsed: list[list[str]] = []
+    for row in rows:
+        cells = [_strip_citation_suffix(cell) for cell in row.split("\t")]
+        parsed.append(cells)
+    width = max(len(row) for row in parsed)
+    parsed = [row + [""] * (width - len(row)) for row in parsed]
+    escaped = [
+        [cell.replace("|", "\\|") for cell in row] for row in parsed
+    ]
+    header = escaped[0]
+    output = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in header) + " |",
+    ]
+    for row in escaped[1:]:
+        output.append("| " + " | ".join(row) + " |")
+    return "\n".join(output)
+
+
+def _format_answer_lines(lines: list[str]) -> str:
+    """Turn Google's line soup into paragraphs, bullets, and tables."""
+    lines = _filter_widget_lines(lines)
+
+    def table_start(index: int) -> bool:
+        return (
+            index + 1 < len(lines)
+            and "\t" in lines[index]
+            and "\t" in lines[index + 1]
+        )
+
+    def kv_start(index: int) -> bool:
+        return (
+            index + 1 < len(lines)
+            and bool(KEY_VALUE_LINE.match(lines[index]))
+            and bool(KEY_VALUE_LINE.match(lines[index + 1]))
+        )
+
+    def bullet_start(index: int) -> bool:
+        return bool(BULLET_LINE.match(lines[index]))
+
+    def heading_start(index: int) -> bool:
+        if index + 1 >= len(lines):
+            return False
+        line = lines[index].strip()
+        next_line = lines[index + 1].strip()
+        if not line or not next_line:
+            return False
+        words = line.split()
+        if not (2 <= len(words) <= 8):
+            return False
+        if line.endswith((".", "!", "?", ":", ";")):
+            return False
+        if not line[0].isupper():
+            return False
+        if len(next_line.split()) < 8:
+            return False
+        return not (
+            table_start(index) or kv_start(index) or bullet_start(index)
+        )
+
+    blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line:
+            index += 1
+            continue
+        if table_start(index):
+            rows: list[str] = []
+            while index < len(lines) and "\t" in lines[index]:
+                rows.append(lines[index])
+                index += 1
+            blocks.append(_markdown_table(rows))
+            continue
+        if kv_start(index):
+            items: list[str] = []
+            while index < len(lines) and KEY_VALUE_LINE.match(lines[index]):
+                match = KEY_VALUE_LINE.match(lines[index])
+                assert match is not None
+                items.append(
+                    f"- **{match.group('label').strip()}:** "
+                    f"{_strip_citation_suffix(match.group('value'))}"
+                )
+                index += 1
+            blocks.append("\n".join(items))
+            continue
+        if bullet_start(index):
+            items = []
+            while index < len(lines) and BULLET_LINE.match(lines[index]):
+                match = BULLET_LINE.match(lines[index])
+                assert match is not None
+                items.append(f"- {match.group(1).strip()}")
+                index += 1
+            blocks.append("\n".join(items))
+            continue
+        if heading_start(index):
+            blocks.append(f"### {line.strip()}")
+            index += 1
+            continue
+
+        paragraph: list[str] = []
+        while index < len(lines):
+            current = lines[index]
+            if not current:
+                break
+            if paragraph and (
+                table_start(index)
+                or kv_start(index)
+                or bullet_start(index)
+                or heading_start(index)
+            ):
+                break
+            paragraph.append(current.replace("\t", " "))
+            index += 1
+        text = " ".join(paragraph)
+        text = re.sub(r"\s+", " ", text).strip()
+        text = _strip_citation_suffix(text)
+        if text:
+            blocks.append(text)
+    return "\n\n".join(blocks)
+
+
 def clean_ai_mode_answer(raw: str, question: str = "") -> str:
-    """Strip Google chrome and return the AI Mode answer body."""
+    """Strip Google chrome and format the AI Mode answer body."""
     text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
     lines: list[str] = []
     for raw_line in text.split("\n"):
@@ -253,7 +421,8 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
         )
         if not line and had_highlight_marker:
             continue
-        lines.append(re.sub(r"[ \t]+", " ", line))
+        line = re.sub(r" +", " ", line)
+        lines.append(line)
 
     start = 0
     question_line = _normalized_answer_line(question)
@@ -282,6 +451,8 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
         if normalized in ANSWER_BOILERPLATE_LINES:
             continue
         if normalized in ANSWER_CITATION_LABELS:
+            if output and output[-1] != "":
+                output.append("")
             continue
         if re.fullmatch(r"\+\d+", line):
             continue
@@ -291,10 +462,12 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
         output.pop(0)
     while output and not output[-1]:
         output.pop()
-    cleaned = "\n".join(output)
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
-    cleaned = re.sub(r"[ \t]+([.,;:!?])", r"\1", cleaned)
-    return cleaned.strip()
+    formatted = _format_answer_lines(output)
+    formatted = re.sub(r"[ \t]+([.,;:!?])", r"\1", formatted)
+    return formatted.strip()
+
+
+CACHE_VERSION = 2
 
 
 def _answer_cache_path(question: str) -> Path:
@@ -320,6 +493,8 @@ def _load_cached_answer(question: str) -> dict | None:
         return None
     if not isinstance(data, dict):
         return None
+    if int(data.get("cache_version") or 0) != CACHE_VERSION:
+        return None
     saved_at = float(data.get("saved_at") or 0)
     answer = str(data.get("answer") or "").strip()
     if not answer or time.time() - saved_at > ttl:
@@ -337,6 +512,7 @@ def _save_cached_answer(question: str, answer: str) -> None:
         temporary.write_text(
             json.dumps(
                 {
+                    "cache_version": CACHE_VERSION,
                     "question": question,
                     "answer": answer,
                     "saved_at": time.time(),
