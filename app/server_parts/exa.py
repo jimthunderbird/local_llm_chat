@@ -182,6 +182,96 @@ def amazon_product_links(cards: list[dict], query: str) -> list[dict]:
     ]
 
 
+IMAGE_NOUN_PATTERN = re.compile(
+    r"\b(?:images?|photos?|pictures?|pics?|photographs?|illustrations?|"
+    r"drawings?|wallpapers?|galleries|gallery|visuals?)\b",
+    re.IGNORECASE,
+)
+IMAGE_REQUEST_PATTERN = re.compile(
+    r"\b(?:show|find|give|see|view|display|fetch|look\s+(?:at|for)|get)\b",
+    re.IGNORECASE,
+)
+IMAGE_TECHNICAL_PATTERN = re.compile(
+    r"\b(?:images?|photos?|pictures?)\s+(?:processing|recognition|"
+    r"classification|segmentation|compression|generation|editing|"
+    r"analysis|format|resolution|quality|models?|encoder|decoder|"
+    r"synthesis|filters?|codecs?)\b",
+    re.IGNORECASE,
+)
+IMAGE_LOOK_LIKE_PATTERN = re.compile(
+    r"\bwhat\s+(?:does|do|did)\b.+?\blook\s+like\b",
+    re.IGNORECASE,
+)
+IMAGE_MARKDOWN_PATTERN = re.compile(
+    r"!\[[^\]]*\]\((https?://[^)\s]+)\)", re.IGNORECASE
+)
+IMAGE_HTML_PATTERN = re.compile(
+    r"<img\b[^>]*?\bsrc=[\"'](https?://[^\"']+)[\"']",
+    re.IGNORECASE,
+)
+IMAGE_IGNORE_PATTERN = re.compile(
+    r"(?:favicon|sprite(?:sheet)?|tracking[_-]?pixel)[^/]*$",
+    re.IGNORECASE,
+)
+
+def is_image_question(text: str) -> bool:
+    """Whether a question asks to see, find, or describe pictures."""
+    value = " ".join(str(text or "").split())
+    if not value:
+        return False
+    if IMAGE_LOOK_LIKE_PATTERN.search(value):
+        return True
+    if IMAGE_TECHNICAL_PATTERN.search(value) and not re.search(
+        r"\b(?:photos?|pictures?|pics?)\b", value, re.IGNORECASE
+    ):
+        return False
+    return bool(
+        IMAGE_NOUN_PATTERN.search(value)
+        and IMAGE_REQUEST_PATTERN.search(value)
+    )
+
+def exa_result_images(cards: list[dict], limit: int = 6) -> list[dict]:
+    """Extract image URLs from Exa result cards and their excerpts."""
+    images: list[dict] = []
+    seen: set[str] = set()
+
+    def add(url: object, card: dict) -> None:
+        value = html.unescape(str(url or "").strip())
+        if not value or value in seen:
+            return
+        if not re.match(r"^https?://", value, re.IGNORECASE):
+            return
+        if IMAGE_IGNORE_PATTERN.search(value):
+            return
+        seen.add(value)
+        source = str(card.get("link") or "").strip()
+        images.append(
+            {
+                "url": value,
+                "title": " ".join(str(card.get("title") or "").split())
+                or "Image",
+                "source": source,
+            }
+        )
+
+    for card in cards or []:
+        if len(images) >= limit:
+            break
+        add(card.get("image"), card)
+        details = str(card.get("details") or card.get("summary") or "")
+        for match in IMAGE_MARKDOWN_PATTERN.finditer(details):
+            add(match.group(1), card)
+            if len(images) >= limit:
+                break
+        if len(images) >= limit:
+            break
+        for match in IMAGE_HTML_PATTERN.finditer(details):
+            add(match.group(1), card)
+            if len(images) >= limit:
+                break
+    return images
+
+
 def _exa_mcp_config() -> dict:
     """Resolve the Exa MCP transport and optional credentials."""
     path = Path(
@@ -396,6 +486,11 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
                             or ""
                         ).strip(),
                         "site": urlparse(link).netloc,
+                        "image": str(
+                            raw.get("image")
+                            or raw.get("imageUrl")
+                            or ""
+                        ).strip(),
                     }
                 )
                 if len(cards) >= limit:
@@ -416,7 +511,7 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
         for raw_line in block.splitlines():
             line = raw_line.rstrip()
             match = re.match(
-                r"^(Title|URL|Published|Author|Highlights|Text):\s*(.*)$",
+                r"^(Title|URL|Published|Author|Image|Highlights|Text):\s*(.*)$",
                 line,
             )
             if match:
@@ -444,6 +539,7 @@ def _exa_parse_search_text(text: str, limit: int) -> list[dict]:
                 "details": details,
                 "published": " ".join(fields.get("published", [])).strip(),
                 "site": urlparse(link).netloc,
+                "image": " ".join(fields.get("image", [])).strip(),
             }
         )
         if len(cards) >= limit:
@@ -595,15 +691,22 @@ def exa_answer_search(
     second, differently-ranked source when advanced search is unavailable.
     """
     last_error: ExaMCPError | None = None
+    image_question = is_image_question(question)
     include_domains: list[str] | None = (
         list(AMAZON_DOMAINS)
         if is_amazon_product_question(question)
         else None
     )
+    # Image questions need result metadata that lite searches sometimes omit,
+    # so use the full search type and ask for a few more pages to gather a
+    # useful set of pictures.
+    if image_question:
+        num_results = max(num_results, 8)
     try:
         cards = exa_advanced_search(
             question,
             num_results=num_results,
+            search_type="auto" if image_question else EXA_FAST_SEARCH_TYPE,
             on_progress=on_progress,
             on_source=on_source,
             include_domains=include_domains,

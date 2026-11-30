@@ -10,8 +10,10 @@ from .exa import (
     amazon_product_links,
     exa_answer_prompt,
     exa_answer_search,
+    exa_result_images,
     exa_web_search,
     is_amazon_product_question,
+    is_image_question,
 )
 
 
@@ -318,6 +320,43 @@ class HandlerExaMixin:
                 block = "\n".join(lines) + "\n"
                 answer = answer.rstrip() + block
                 self._sse_text("delta", block)
+                state.latest_answer = answer
+        if is_image_question(question):
+            images = [
+                item
+                for item in exa_result_images(cards)
+                if item.get("url") and item["url"] not in answer
+            ]
+            if images:
+                lines = ["", "", "**Images**"]
+                for item in images:
+                    title = " ".join(str(item.get("title") or "").split())
+                    alt = title.replace("[", "(").replace("]", ")")
+                    image_url = (
+                        str(item["url"])
+                        .replace(" ", "%20")
+                        .replace("(", "%28")
+                        .replace(")", "%29")
+                        .replace("[", "%5B")
+                        .replace("]", "%5D")
+                    )
+                    lines.append(f"![{alt or 'Image'}]({image_url})")
+                    source = str(item.get("source") or "").strip()
+                    if source:
+                        source_url = (
+                            source.replace(" ", "%20")
+                            .replace("(", "%28")
+                            .replace(")", "%29")
+                            .replace("[", "%5B")
+                            .replace("]", "%5D")
+                        )
+                        lines.append(f"[Source: {alt or source}]({source_url})")
+                block = "\n\n".join(lines) + "\n\n"
+                answer = answer.rstrip() + block
+                self._sse_text("delta", block)
+                self._sse_text(
+                    "log", f"[exa: extracted {len(images)} image(s)]"
+                )
                 state.latest_answer = answer
         state.record_turn(question, resolved, answer)
 

@@ -2,6 +2,10 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.render_image (completed) {
+  if the question is about images, extract the images from the search result
+}
+
 task.render_urls_in_answer (completed) {
   in the answer, whenever there are urls, for each url: render it so that we can click open it in a new browser tab
 }
