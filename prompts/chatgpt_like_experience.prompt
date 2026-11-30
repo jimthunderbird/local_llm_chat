@@ -2,6 +2,17 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.google_ai_image_analyzer (completed) {
+  when a chat includes an image, use /google_ai_image_search to return the image result
+}
+
+task.local_image_analyzer (completed) {
+  when a chat includes an image, use {main_chat_model} to:
+  1. give a detail description of an image
+  2. extra location information as much as possible
+  - return the information gathered in step 1 and step 2 to the chat result
+}
+
 task.adjust_answer_engine_add_keenable (completed) {
   for each question, make the following:
   20% change parallel_ai will be used to answer
@@ -32,7 +43,7 @@ task.refactor.default_answer_generation_swith_to_google_ai_search (completed) {
 
 task.learn_the_answer (completed) {
   - when chat mode is Online, in the right hand side of each answer, present a learn button, when click, learn this answer as a piece of knowledge, the knowledge will be stored in {directory_of_this_prompt}/../.chat/articles_cache/ with naming pattern like exa_knowledge_<a unique md5 hash of this knowledge>.<offset>.trunk
-  - when the chat mode is "Local", it should also search the exa_knowledge_* trunks 
+  - when the chat mode is "Local", it should also search the exa_knowledge_* trunks
 }
 
 task.tool.youtube_video.enhance (completed) {

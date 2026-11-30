@@ -4,3 +4,4 @@ __pycache__/
 .article_cache/
 .logs/
 /*.pdf
+app/public/images/search/

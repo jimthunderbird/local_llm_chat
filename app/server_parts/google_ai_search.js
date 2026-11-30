@@ -19,7 +19,9 @@ const path = require("path");
 
 const question = String(process.argv[2] || "").trim();
 const screenshotPath = String(process.argv[3] || "").trim();
-if (!question || !screenshotPath) {
+const imagePath = String(process.argv[5] || "").trim();
+const imageMode = Boolean(imagePath);
+if ((!question && !imagePath) || !screenshotPath) {
   console.log(JSON.stringify({ ok: false, error: "missing question or screenshot path" }));
   process.exit(0);
 }
@@ -52,6 +54,7 @@ const captureScreenshotEnabled = process.env.GOOGLE_AI_SCREENSHOT === "1";
 const forceNewThread = String(process.argv[4] || "auto") === "new";
 const AI_THREAD_TTL_MS = 30 * 60 * 1000;
 const wantsImages =
+  imageMode ||
   /\b(?:images?|photos?|pictures?)\b/i.test(question) ||
   (
     /^\s*(?:tell me about|what is|what are|who is|who was|describe|where is|show me)\b/i.test(question) &&
@@ -372,6 +375,7 @@ async function main() {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
+  await send("DOM.enable");
   try {
     const blockedUrls = [
       "*.woff", "*.woff2", "*.ttf", "*.otf", "*.mp4", "*.webm",
@@ -434,7 +438,7 @@ async function main() {
   step("Applied browser-stealth patches (webdriver, UA, locale, timezone, plugins).");
 
   let followupMode = false;
-  if (!forceNewThread) {
+  if (!forceNewThread && !imageMode) {
     const state = readChromeState() || {};
     const thread = state.ai_thread || {};
     const recent =
@@ -1076,8 +1080,188 @@ async function main() {
     return { ...(await pageSnapshot()), kind: "timeout" };
   }
 
+  const imageAnswerSlice = (text) => {
+    const value = String(text || "");
+    const match = value.match(/AI Mode reply for\s+\d+\s+images?/i);
+    return match ? value.slice(match.index) : value;
+  };
+
+  async function waitForImageAttachment(timeoutMs = 15000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const attached = await evaluate(`(() => {
+        const inputs = Array.from(document.querySelectorAll('input[type=file]'));
+        const plate = document.querySelector('[data-xid="aim-mars-input-plate"]');
+        const plateText = plate ? (plate.innerText || '') : '';
+        const hasFileName = /\.(?:png|jpe?g|webp|gif)/i.test(plateText);
+        const hasPlateImage = Boolean(plate) && Array.from(
+          plate.querySelectorAll('img')
+        ).some((img) => {
+          const src = String(img.currentSrc || img.src || '');
+          return src.startsWith('data:image/');
+        });
+        if (hasFileName || hasPlateImage) return true;
+        return inputs.some((el) => el.files && el.files.length > 0);
+      })()`);
+      if (attached) return true;
+      await sleep(200);
+    }
+    return false;
+  }
+
+  async function uploadImageInput(filePath) {
+    const opened = await evaluate(`(() => {
+      const button = document.querySelector(
+        'button[aria-label="Add files, tools, and select a model"]'
+      );
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!opened) {
+      step("Could not find the AI Mode attachment menu.");
+      return false;
+    }
+    await sleep(700);
+    const choseImages = await evaluate(`(() => {
+      const item = Array.from(document.querySelectorAll(
+        '[role="menuitem"], button'
+      )).find((el) =>
+        (el.getAttribute('aria-label') || '').trim().toLowerCase() ===
+        'add images'
+      );
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`);
+    if (!choseImages) {
+      step("Could not find the Add images menu item.");
+      return false;
+    }
+    await sleep(700);
+    try {
+      const documentTree = await send("DOM.getDocument", { depth: -1 });
+      let node = await send("DOM.querySelector", {
+        nodeId: documentTree.root.nodeId,
+        selector: 'input[type=file][accept*="image"]',
+      });
+      if (!node?.nodeId) {
+        node = await send("DOM.querySelector", {
+          nodeId: documentTree.root.nodeId,
+          selector: "input[type=file]",
+        });
+      }
+      if (!node?.nodeId) {
+        step("Could not find the AI Mode image file input.");
+        return false;
+      }
+      await send("DOM.setFileInputFiles", {
+        files: [filePath],
+        nodeId: node.nodeId,
+      });
+    } catch (error) {
+      step(`Could not attach the image: ${error?.message || error}`);
+      return false;
+    }
+    const attached = await waitForImageAttachment();
+    if (!attached) step("The image was set but no preview became visible.");
+    return attached;
+  }
+
+  async function submitImagePrompt(questionText = "") {
+    const focused = await evaluate(`(() => {
+      const target = Array.from(document.querySelectorAll(
+        'textarea[aria-label="Ask anything"]'
+      )).find((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (!target) return false;
+      target.focus();
+      target.click();
+      return true;
+    })()`);
+    if (!focused) return false;
+    await sleep(500);
+    if (questionText) {
+      await send("Input.insertText", { text: questionText });
+      await sleep(300);
+      step("Typed the image question into the AI Mode textbox.");
+    }
+    await send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await send("Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await sleep(900);
+    const stillPending = await evaluate(`(() => {
+      const body = document.body.innerText || '';
+      if (/You sent:\s*\d+\s+images?/i.test(body)) return false;
+      const plate = document.querySelector('[data-xid="aim-mars-input-plate"]');
+      return Boolean(
+        plate && /\.(?:png|jpe?g|webp|gif)/i.test(plate.innerText || '')
+      );
+    })()`);
+    if (stillPending && (await clickSendButton())) {
+      step("Clicked Send to submit the image prompt.");
+      await sleep(500);
+    }
+    return true;
+  }
+
+  async function waitForImageAnswer(timeoutMs = 60000, stableMs = 1200) {
+    const started = Date.now();
+    let lastText = "";
+    let lastChange = 0;
+    while (Date.now() - started < timeoutMs) {
+      const snapshot = await pageSnapshot();
+      if (snapshot.blocked) return { ...snapshot, kind: "blocked" };
+      if (snapshot.unavailable) return { ...snapshot, kind: "unavailable" };
+      const fullText = String(snapshot.text || "");
+      if (/AI Mode reply for\s+\d+\s+images?/i.test(fullText)) {
+        const text = imageAnswerSlice(fullText);
+        if (text.length >= 40) {
+          if (text !== lastText) {
+            lastText = text;
+            lastChange = Date.now();
+          } else if (lastChange && Date.now() - lastChange >= stableMs) {
+            const complete = /AI Mode response is ready/i.test(fullText);
+            if (complete || Date.now() - lastChange >= 8000) {
+              return {
+                ...snapshot,
+                kind: "stable",
+                text,
+                complete,
+                image_mode: true,
+              };
+            }
+          }
+        }
+      }
+      await sleep(200);
+    }
+    return {
+      ...(await pageSnapshot()),
+      kind: "timeout",
+      text: lastText,
+      complete: false,
+      image_mode: true,
+    };
+  }
+
   const directUrl = (host, suffix = "") =>
-    `https://${host}/search?udm=50&q=${encodedPrompt}${suffix}`;
+    imageMode
+      ? `https://${host}/search?udm=50${suffix}`
+      : `https://${host}/search?udm=50&q=${encodedPrompt}${suffix}`;
 
   const attempts = [
     {
@@ -1194,7 +1378,9 @@ async function main() {
         active: true,
         last_activity: Date.now(),
         thread_url: openedUrl,
-        question,
+        question: imageMode
+          ? `image search: ${path.basename(imagePath)}`
+          : question,
       },
     });
     break;
@@ -1225,8 +1411,37 @@ async function main() {
     return;
   }
 
-  step("Waiting for the AI Mode answer to finish streaming.");
-  const answerWait = await waitForAnswerStable();
+  if (imageMode) {
+    step("Opening the AI Mode attachment menu.");
+    const uploaded = await uploadImageInput(imagePath);
+    if (!uploaded) {
+      ws.close();
+      finish({
+        ok: false,
+        error: "Could not upload the image into Google AI Mode.",
+      });
+      return;
+    }
+    step("Added the image to the AI Mode prompt.");
+    if (!(await submitImagePrompt(question))) {
+      ws.close();
+      finish({
+        ok: false,
+        error: "Could not focus or submit the Google AI Mode image prompt.",
+      });
+      return;
+    }
+    step("Pressed Enter in the AI Mode textbox.");
+  }
+
+  step(
+    imageMode
+      ? "Waiting for the AI Mode image answer to finish streaming."
+      : "Waiting for the AI Mode answer to finish streaming."
+  );
+  const answerWait = imageMode
+    ? await waitForImageAnswer()
+    : await waitForAnswerStable();
   if (answerWait.kind !== "stable") {
     let reason = "AI Mode did not return a stable answer.";
     if (answerWait.kind === "blocked") {
@@ -1260,7 +1475,9 @@ async function main() {
   step("The AI Mode answer text stabilized.");
 
   step("Extracting code blocks from the AI Mode answer.");
-  const codeData = await extractCodeBlocks();
+  const codeData = await extractCodeBlocks(
+    imageMode ? String(answerWait.text || "") : null
+  );
   const answerText = String(codeData?.answer || answerWait.text || "");
   const codeBlocks = Array.isArray(codeData?.blocks) ? codeData.blocks : [];
   step(`Captured ${answerText.length} characters with ${codeBlocks.length} code block(s).`);
@@ -1294,6 +1511,7 @@ async function main() {
     title: openedTitle,
     route: openedRoute,
     followup: false,
+    image_mode: imageMode,
     screenshot,
     answer_text: answerText,
     answer_complete: Boolean(answerWait.complete),

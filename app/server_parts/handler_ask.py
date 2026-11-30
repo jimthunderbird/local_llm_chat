@@ -311,6 +311,96 @@ class HandlerAskMixin:
                 pass
 
     def _run_image_question(self, question: str, image: str) -> None:
+        """Answer an attached-image chat through Google AI Mode image search.
+
+        The browser sends the attachment as base64. It is written to a
+        temporary image file so the existing Google AI Mode browser flow can
+        upload it through the AI Mode attachment menu. If Google cannot return
+        a result, the local vision model remains available as a fallback.
+        """
+        state = self.state
+        original_question = (
+            question or "Describe this image in detail."
+        ).strip()
+        if len(original_question) > MAX_IMAGE_QUESTION_CHARS:
+            raise ValueError(
+                "The question is too long "
+                f"(limit {MAX_IMAGE_QUESTION_CHARS:,} characters)."
+            )
+        google_question = (question or "").strip()
+        try:
+            temporary_image = save_attachment_image(image)
+        except (ValueError, OSError) as exc:
+            self._sse_text(
+                "log",
+                "[image: could not prepare the attachment for Google AI "
+                f"Mode: {exc}] Using the local vision model.",
+            )
+            self._run_local_image_question(question, image)
+            return
+
+        result: dict | None = None
+        try:
+            self._sse_text(
+                "log",
+                "[image: uploading the attached image to Google AI Mode]",
+            )
+            result = google_ai_image_search(
+                str(temporary_image),
+                question=google_question,
+                log=lambda text: self._sse_text("log", text),
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            self._sse_text(
+                "log",
+                f"[image: Google AI Mode image search failed: {exc}]",
+            )
+        finally:
+            try:
+                temporary_image.unlink()
+            except OSError:
+                pass
+
+        answer = str((result or {}).get("answer") or "").strip()
+        if answer:
+            self._sse_answer_source(
+                source="google_ai_image_search",
+                label="Google AI Mode image search",
+                model="",
+                detail=(
+                    "Answer produced by Google AI Mode after uploading the "
+                    "attached image in headless Chrome"
+                ),
+            )
+            self._sse_text("delta", answer + "\n")
+            images = (result or {}).get("images")
+            if isinstance(images, list) and images:
+                self._sse("gallery", {"items": images})
+                self._sse_text(
+                    "log",
+                    f"[image: {len(images)} Google AI Mode image(s)]",
+                )
+            state.latest_answer = answer
+            state.latest_sources = []
+            state.latest_benchmark = None
+            state.record_turn(
+                original_question,
+                google_question or original_question,
+                answer,
+            )
+            return
+
+        reason = str(
+            (result or {}).get("reason")
+            or "Google AI Mode returned no answer for the image"
+        )
+        self._sse_text(
+            "log",
+            f"[image: {reason}; using the local vision model]",
+        )
+        self._run_local_image_question(question, image)
+
+    def _run_local_image_question(self, question: str, image: str) -> None:
         """Answer a question about one attached image with the vision model.
 
         Image questions deliberately bypass transcript retrieval: the answer
@@ -1606,6 +1696,10 @@ class HandlerAskMixin:
             self._command_caesar_mcp_search(argument)
         elif name == "/keenable":
             self._command_keenable(argument)
+        elif name == "/brightdata_image_search":
+            self._command_brightdata_image_search(argument)
+        elif name == "/google_ai_image_search":
+            self._command_google_ai_image_search(argument)
         elif name == "/claude_university":
             self._command_claude_university(argument)
         elif name == "/sat":
@@ -1788,7 +1882,8 @@ from .conversation import conversation_answer_prefix, format_conversation
 from .core import WEB_COMMANDS
 from .directory_anthem import _anthem_online_tool_matches
 from .github import format_github_code_answer, github_code_snippets
-from .image import IMAGE_MODEL, IMAGE_NUM_CTX, IMAGE_QUESTION_PROMPT, ImageModelUnavailable, ImageModelUnsupported, MAX_IMAGE_QUESTION_CHARS, image_conversation_context, image_model_candidates, is_model_unavailable, is_multimodal_unsupported
+from .google_ai_search import google_ai_image_search
+from .image import IMAGE_MODEL, IMAGE_NUM_CTX, IMAGE_QUESTION_PROMPT, ImageModelUnavailable, ImageModelUnsupported, MAX_IMAGE_QUESTION_CHARS, image_conversation_context, image_model_candidates, is_model_unavailable, is_multimodal_unsupported, save_attachment_image
 from .mathtutor import MATHUTOR_LOCK, MATHUTOR_MODEL, _mathtutor_answer_prompt, _mathtutor_append_history, _mathtutor_load_session
 from .programming import coding_prompt_prefix, detect_code_language, explicit_code_request, github_code_fallback_allowed, language_chat_model, language_coding_directive, language_coding_model, language_uses_official_docs, programming_explanation_question, programming_feature_question, question_requests_coding
 from .programming_docs import answer_is_insufficient, attach_documentation_answer, documentation_answer_is_insufficient, documentation_code_request, documentation_descriptor, golang_package_docs_request, php_symbol_docs_request, rust_code_docs_request, rust_crate_docs_request, stream_code_rescue

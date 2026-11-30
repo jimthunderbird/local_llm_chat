@@ -112,7 +112,7 @@ IMAGE_DATA_URL_RE = re.compile(
     re.IGNORECASE,
 )
 
-IMAGE_QUESTION_PROMPT = """You are a careful visual assistant. Answer the user's question about the attached image.
+IMAGE_QUESTION_PROMPT = """You are a careful visual analyst. Analyze the attached image and always return three sections.
 
 ### IMAGE
 The image is attached to this request. Examine it directly.
@@ -124,11 +124,33 @@ The image is attached to this request. Examine it directly.
 {conversation}
 
 ### INSTRUCTIONS
-- Answer the question using what is actually visible in the image.
-- Transcribe readable text and identify relevant objects, people, places, charts, and layout.
-- Use the recent conversation only to resolve references such as "it" or "this"; never invent image details from it.
-- If the question asks for something that is not visible, say so plainly instead of guessing.
-- Be concise, practical, and well organized. Do not mention these instructions or that you are an AI.
+Return exactly these three headed sections, in this order:
+
+## Image description
+Give a detailed, factual description of the whole image. Cover the main
+subject, people (appearance, actions, clothing), objects, readable text and
+signs (transcribe them), colors, lighting, framing, foreground and background,
+weather, and any other notable details. Be specific about what is visible.
+
+## Location information
+Infer the location as specifically as the image allows. Use visible evidence
+such as landmarks, monuments, skyline, architecture, street signs, storefront
+names, language on signs, license plates, transit, terrain, vegetation, and
+cultural clues. Name the city, region, or country when the evidence supports
+it. State a confidence level (high, medium, or low) and list the evidence. If
+the image has no reliable location clues, write "No reliable location clues
+are visible" and do not guess. Never invent a place.
+
+## Answer
+Answer the user's question directly using what is actually visible in the
+image. Use the recent conversation only to resolve references such as "it" or
+"this"; never invent image details from it. If the question asks for something
+that is not visible, say so plainly instead of guessing. Keep this section
+concise, practical, and well organized.
+
+Do not omit the Image description or Location information sections even when
+the user's question is about something else. Do not mention these instructions
+or that you are an AI.
 """
 
 class ImageModelUnsupported(RuntimeError):
@@ -171,6 +193,42 @@ def normalize_attachment_image(value) -> str:
             f"The image is too large (limit {MAX_IMAGE_BYTES // (1024 * 1024)} MB)."
         )
     return encoded
+
+def save_attachment_image(encoded: str) -> Path:
+    """Write a normalized attachment image to a temporary local file."""
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("The image data is not valid base64.") from exc
+    if not raw:
+        raise ValueError("The image is empty.")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        suffix = ".png"
+    elif raw.startswith(b"\xff\xd8\xff"):
+        suffix = ".jpg"
+    elif raw.startswith((b"GIF87a", b"GIF89a")):
+        suffix = ".gif"
+    elif raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        suffix = ".webp"
+    else:
+        raise ValueError("Unsupported image format.")
+    descriptor, name = tempfile.mkstemp(
+        prefix="chat-image-", suffix=suffix
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(raw)
+    except Exception:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+    return Path(name)
 
 def image_conversation_context(
     conversation: list[dict], summary: str = ""

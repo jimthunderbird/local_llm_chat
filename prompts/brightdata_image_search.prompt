@@ -1,0 +1,30 @@
+api_key: {diretory_of_this_prompt}/../.chat/brightdata/api_key
+
+knowlege {
+  mcp_endpoint: https://mcp.brightdata.com/mcp?token={content_of_api_key}
+
+  image_tunnel {
+    sample:
+    # Terminal 1: serve the directory containing your image
+    python3 -m http.server 8000
+
+    # Terminal 2: expose it publicly
+    cloudflared tunnel --url http://localhost:8000
+  }
+
+  web_search_with_image {
+    Bright Data MCP has no dedicated google_lens or reverse_image_search tool. To search by image through the MCP, you have to wrap the public image URL in a search engine's reverse-image endpoint (like [https://lens.google.com/uploadbyurl?url=](https://lens.google.com/uploadbyurl?url=)<encoded_image_url>) and pass that URL to web_fetch tool in Bright Data MCP.
+  }
+}
+
+task (completed) {
+  based on {knowledge}, create command: /brightdata_image_search {
+    options {
+      imagedata <local_image_filepath> {
+        - image_path: copy the content of <local_image_filepath> and save it under {directory_of_this_prompt}/../app/public/images/search/
+        - image_public_url: use the sample from {knowlege.image_tunnel}, return a public url of {image_path} using cloudflare tunnel
+        - reference {knowledge.web_search_with_image}, pass {image_public_url} to Bright Data MCP
+      }
+    }
+  }
+}

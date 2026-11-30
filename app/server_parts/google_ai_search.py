@@ -126,21 +126,26 @@ def _run_node(
     screenshot_path: Path,
     log: Callable[[str], None] | None = None,
     mode: str = "auto",
+    image_path: str = "",
+    log_prefix: str = "google_ai_search",
 ) -> dict:
     node = shutil.which("node")
     if not node:
         return {"ok": False, "error": "Node.js is not installed"}
     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
     log = log or (lambda _text: None)
+    command = [
+        node,
+        str(GOOGLE_AI_SCRIPT),
+        question,
+        str(screenshot_path),
+        str(mode or "auto"),
+    ]
+    if image_path:
+        command.append(str(image_path))
     try:
         process = subprocess.Popen(
-            [
-                node,
-                str(GOOGLE_AI_SCRIPT),
-                question,
-                str(screenshot_path),
-                str(mode or "auto"),
-            ],
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -172,7 +177,7 @@ def _run_node(
             if line.startswith("STEP "):
                 # Stream each browser step while Chrome is still running so
                 # the chat shows what is happening instead of a silent wait.
-                log(f"[google_ai_search: {line[5:].strip()}]")
+                log(f"[{log_prefix}: {line[5:].strip()}]")
             elif line.startswith("RESULT "):
                 try:
                     payload = json.loads(line[7:])
@@ -224,12 +229,15 @@ def _ocr_screenshot(path: Path) -> str:
 
 ANSWER_STOP_MARKERS = (
     "Would you like to",
+    "What would you like to",
     "AI can make mistakes",
     "AI responses may include mistakes",
     "Are you preparing",
     "Let me know if you'd like",
     "Sponsored",
     "AI Mode response is ready",
+    "Skip to previous prompt",
+    "All items removed from input context",
     "People also ask",
     "Related searches",
     "Sources",
@@ -506,6 +514,10 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
             continue
         line = re.sub(r" +", " ", line)
         if re.match(r"(?i)^AI Mode reply for\b", line):
+            continue
+        if re.match(r"(?i)^You sent:\s*\d+\s+images?$", line):
+            continue
+        if re.match(r"(?i)^AI Mode Conversation$", line):
             continue
         lines.append(line)
 
@@ -1082,4 +1094,133 @@ def google_ai_search(
         "steps": steps,
     }
 
-__all__ = ["clean_ai_mode_answer", "google_ai_search"]
+def google_ai_image_search(
+    image_path: str,
+    question: str = "",
+    log: Callable[[str], None] | None = None,
+) -> dict:
+    """Upload one local image to Google AI Mode and return its answer."""
+    path = Path(str(image_path or "")).expanduser()
+    if not path.is_file():
+        raise ValueError(f"Image file not found: {path}")
+    if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        raise ValueError(
+            "Supported image formats are PNG, JPEG, WebP, and GIF."
+        )
+    question = " ".join(str(question or "").split())
+    log = log or (lambda _text: None)
+    steps: list[str] = []
+
+    def add_step(message: str) -> None:
+        steps.append(message)
+        log(f"[google_ai_image_search: {message}]")
+
+    add_step(f"Preparing to upload {path.name} to Google AI Mode.")
+    if question:
+        add_step("A chat question will be submitted with the image.")
+    try:
+        stat = path.stat()
+        key = f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}"
+    except OSError as exc:
+        raise ValueError(f"Could not read the image: {exc}") from exc
+    digest = hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
+    screenshot_path = GOOGLE_AI_DIR / f"image-{digest}.png"
+    screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+
+    add_step("Launching headless Chrome for Google AI Mode image search.")
+    result = _run_node(
+        question,
+        screenshot_path,
+        log=log,
+        mode="new",
+        image_path=str(path),
+        log_prefix="google_ai_image_search",
+    )
+    removed_screenshots = _cleanup_screenshots()
+    if removed_screenshots:
+        add_step(
+            f"Cleaned up {removed_screenshots} AI Mode screenshot(s) after "
+            "capturing the answer."
+        )
+        result["screenshot"] = ""
+
+    if not result.get("ok"):
+        reason = str(result.get("error") or "Headless Chrome failed")
+        add_step(f"Stopped without an answer: {reason}.")
+        return {
+            "answer": "",
+            "reason": reason,
+            "screenshot": str(result.get("screenshot") or ""),
+            "steps": steps,
+            "image_path": str(path),
+        }
+
+    if result.get("blocked"):
+        reason = str(
+            result.get("reason")
+            or "Google returned a robot/unusual-traffic page."
+        )
+        add_step(f"Stopped without an answer: {reason}")
+        return {
+            "answer": "",
+            "reason": reason,
+            "screenshot": str(result.get("screenshot") or ""),
+            "steps": steps,
+            "image_path": str(path),
+        }
+
+    if result.get("ai_mode_available") is False:
+        reason = str(
+            result.get("reason")
+            or "Google AI Mode is not currently available."
+        )
+        add_step(f"Stopped without an answer: {reason}")
+        return {
+            "answer": "",
+            "reason": reason,
+            "screenshot": str(result.get("screenshot") or ""),
+            "steps": steps,
+            "image_path": str(path),
+        }
+
+    raw_answer = str(result.get("answer_text") or "")
+    add_step(f"Received {len(raw_answer)} characters of raw AI Mode page text.")
+    answer = clean_ai_mode_answer(raw_answer, question)
+    if not answer:
+        reason = "AI Mode did not return any answer text for the image."
+        add_step(f"Stopped without an answer: {reason}")
+        return {
+            "answer": "",
+            "reason": reason,
+            "screenshot": str(result.get("screenshot") or ""),
+            "steps": steps,
+            "image_path": str(path),
+        }
+
+    add_step(f"Cleaned the AI Mode image answer to {len(answer)} characters.")
+    answer, inserted_code_blocks = _insert_code_blocks(
+        answer, result.get("code_blocks")
+    )
+    if inserted_code_blocks:
+        add_step(f"Inserted {inserted_code_blocks} fenced code block(s).")
+    sources_markdown = _format_sources_markdown(result.get("sources"))
+    if sources_markdown:
+        answer = answer.rstrip() + "\n\n" + sources_markdown
+        source_count = sources_markdown.count("\n- ")
+        add_step(f"Appended {source_count} clickable source link(s).")
+    add_step("Returning the Google AI Mode image-search answer.")
+    return {
+        "answer": answer,
+        "images": [],
+        "screenshot": str(result.get("screenshot") or ""),
+        "complete": result.get("answer_complete") is not False,
+        "steps": steps,
+        "image_path": str(path),
+    }
+
+
+__all__ = [
+    "clean_ai_mode_answer",
+    "google_ai_image_search",
+    "google_ai_search",
+]

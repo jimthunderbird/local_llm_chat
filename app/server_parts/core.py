@@ -146,6 +146,8 @@ WEB_COMMANDS = {
     "/parallel_ai": "answer a question from fresh web results with the keyless Parallel AI MCP search: /parallel_ai ask <question>",
     "/caesar_mcp_search": "answer a question from fresh Caesar MCP web-search results, falling back to Parallel AI/Exa when Caesar is unreachable: /caesar_mcp_search <question>",
     "/keenable": "answer a question from fresh Keenable MCP web-search results: /keenable ask <question>",
+    "/brightdata_image_search": "reverse-image search a local image through a temporary Cloudflare tunnel, Google Lens, and the Bright Data MCP server: /brightdata_image_search imagedata <local_image_filepath>",
+    "/google_ai_image_search": "upload a local image into Google AI Mode in headless Chrome, press Enter in the textbox, and show the result: /google_ai_image_search <local_image_filepath>",
     "/claude_university": "ask about Claude using https://claude.com/ and https://academy.claude.com/ as the source of truth; /claude_university off returns to normal chat",
     "/sat": "ask an SAT math question using the PineSAT question bank and local model; /sat off returns to normal chat",
     "/deepresearch": "run a bounded multi-round research report on <topic>: /deepresearch <topic>",

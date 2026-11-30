@@ -1,0 +1,7 @@
+task (completed) {
+  learn from ./google_ai_search_snapshot.prompt, create command {
+    /google_ai_image_search <image_path> {
+      use head chrome browser to upload the image at <image_path>, and hit enter in the google ai search textbox, capture the result and return the result to the chat
+    }
+  }
+}
