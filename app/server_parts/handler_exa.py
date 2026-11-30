@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from .core import *
 from .google_ai_search import google_ai_search
 from .exa import (
@@ -91,11 +93,12 @@ class HandlerExaMixin:
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nOnline mode is on. Ordinary questions use Google AI Mode "
-                "first, then fall back to Exa web search when Google does "
-                "not return a complete answer. /exa search <keyword> and "
-                "/exa ask <question> still use Exa directly. Use /exa off to "
-                "return to local chat.\n",
+                "\nOnline mode is on. Each ordinary question uses "
+                "Google AI Mode 70% of the time and Exa 30% of the time, "
+                "with the other as fallback. /exa search <keyword> and "
+                "/exa ask <question> "
+                "still use Exa directly. Use /exa off to return to local "
+                "chat.\n",
             )
             return
 
@@ -127,7 +130,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Google AI Mode first; Exa fallback enabled]",
+            "[online: Google AI Mode 70% / Exa 30%]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -242,7 +245,7 @@ class HandlerExaMixin:
         state = self.state
         self._sse_text(
             "log",
-            "[online: trying Google AI Mode before the Exa fallback]",
+            "[online: trying Google AI Mode]",
         )
         try:
             result = google_ai_search(
@@ -253,7 +256,7 @@ class HandlerExaMixin:
             self._sse_text(
                 "log",
                 "[online: Google AI Mode failed: "
-                f"{exc}; falling back to Exa]",
+                f"{exc}; trying the other online source]",
             )
             return False
 
@@ -267,7 +270,7 @@ class HandlerExaMixin:
             self._sse_text(
                 "log",
                 "[online: Google AI Mode did not return a complete answer "
-                f"({reason}); falling back to Exa]",
+                f"({reason}); trying the other online source]",
             )
             return False
 
@@ -309,9 +312,57 @@ class HandlerExaMixin:
                 )
                 resolved = resolution.question
 
-        if self._try_google_ai_mode_answer(question, resolved):
-            return
+        # prompts/chatgpt_like_experience.prompt: Google AI Mode answers 70%
+        # of ordinary Online questions, Exa answers the remaining 30%.
+        google_first = random.random() < 0.7
+        if google_first:
+            self._sse_text(
+                "log",
+                "[online: 70/30 weighting selected Google AI Mode first]",
+            )
+            if self._try_google_ai_mode_answer(question, resolved):
+                return
+            self._sse_text(
+                "log",
+                "[online: Google AI Mode failed; falling back to Exa]",
+            )
+            ok, exa_error = self._try_exa_answer(question, resolved)
+            if ok:
+                return
+            message = (
+                exa_error
+                or "Both Google AI Mode and Exa failed to return an answer."
+            )
+        else:
+            self._sse_text(
+                "log",
+                "[online: 70/30 weighting selected Exa first]",
+            )
+            ok, exa_error = self._try_exa_answer(question, resolved)
+            if ok:
+                return
+            self._sse_text(
+                "log",
+                "[online: Exa did not return an answer; falling back to "
+                "Google AI Mode]",
+            )
+            if self._try_google_ai_mode_answer(question, resolved):
+                return
+            message = (
+                exa_error
+                or "Both Exa and Google AI Mode failed to return an answer."
+            )
 
+        self._sse_text("output", f"\n{message}\n")
+        state.latest_answer = message
+        state.latest_sources = []
+        state.latest_benchmark = None
+        state.record_turn(question, resolved, message)
+
+    def _try_exa_answer(
+        self, question: str, resolved: str
+    ) -> tuple[bool, str]:
+        """Try Exa; return (answered, error_message)."""
         self._sse_text(
             "log",
             f"[exa: searching the web for {resolved!r} with the fast Exa path]",
@@ -328,28 +379,13 @@ class HandlerExaMixin:
         except ExaMCPError as exc:
             if is_exa_limit_error(exc):
                 self._fallback_to_research_with_news(resolved)
-                return
-            message = f"Exa search failed: {exc}"
-            self._sse_text("output", f"\n{message}\n")
-            state.latest_answer = message
-            state.latest_sources = []
-            state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
-            return
+                return True, ""
+            return False, f"Exa search failed: {exc}"
 
         if not cards:
-            message = (
-                "Exa returned no web results for this question. Try rephrasing "
-                "it or use /exa search <keyword>."
-            )
-            self._sse_text("output", f"\n{message}\n")
-            state.latest_answer = message
-            state.latest_sources = []
-            state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
-            return
-
+            return False, "Exa returned no web results for this question."
         self._stream_exa_answer(question, resolved, cards)
+        return True, ""
 
     def _stream_exa_answer(
         self,
