@@ -15,6 +15,7 @@ NEWS_CACHE_DIR = ARTICLES_CACHE_DIR
 NEWS_CACHE_LOCK = threading.Lock()
 
 NEWS_ID_PATTERN = re.compile(r"news_[A-Za-z0-9]+")
+EXA_KNOWLEDGE_PREFIX = "exa_knowledge_"
 
 class ClientDisconnected(Exception):
     """Raised when the browser closes an SSE connection mid-stream."""
@@ -79,9 +80,13 @@ def chunk_title(chunk: chat.Chunk) -> str:
     return chat.video_title(chunk.video_id)
 
 def chunk_url(chunk: chat.Chunk) -> str:
-    """Return the source URL for a transcript or news chunk."""
+    """Return the source URL for a transcript, news chunk, or learned answer."""
     if chunk_is_news(chunk):
         return news_link(chunk.video_id)
+    if chunk.video_id.startswith(EXA_KNOWLEDGE_PREFIX):
+        # A learned Exa answer is not a YouTube video, so do not fabricate a
+        # YouTube source URL for the Local-mode citation.
+        return ""
     return YOUTUBE_URL_TEMPLATE.format(video_id=chunk.video_id)
 
 def news_key_for_item(payload: dict) -> str:

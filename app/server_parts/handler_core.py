@@ -1665,6 +1665,30 @@ class HandlerCoreMixin:
             closed = close_chat_session(session_id)
             self._send_json({"closed": closed, "session_id": session_id})
             return
+        if parsed.path == "/api/learn_answer":
+            payload = self._read_json()
+            if payload is None:
+                return
+            from .learn_answer import learn_exa_answer
+
+            answer = str(payload.get("answer") or "")
+            try:
+                result = learn_exa_answer(
+                    answer,
+                    title=str(payload.get("title") or ""),
+                    source=str(payload.get("source") or ""),
+                    question=str(payload.get("question") or ""),
+                )
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            except OSError as exc:
+                self._send_error_json(
+                    f"Could not store the learned answer: {exc}", 500
+                )
+                return
+            self._send_json(result)
+            return
         if parsed.path == "/api/pdf_knowledge_graph":
             payload = self._read_json()
             if payload is None:

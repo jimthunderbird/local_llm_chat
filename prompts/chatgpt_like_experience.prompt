@@ -2,6 +2,11 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.learn_the_answer (completed) {
+  - when chat mode is Online, in the right hand side of each answer, present a learn button, when click, learn this answer as a piece of knowledge, the knowledge will be stored in {directory_of_this_prompt}/../.chat/articles_cache/ with naming pattern like exa_knowledge_<a unique md5 hash of this knowledge>.<offset>.trunk
+  - when the chat mode is "Local", it should also search the exa_knowledge_* trunks 
+}
+
 task.tool.youtube_video.enhance (completed) {
   if the question is about videos, assuming it is youtube videos
 }

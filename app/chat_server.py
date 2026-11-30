@@ -232,6 +232,7 @@ from server_parts.handler_commands_c import HandlerCommandsCMixin
 from server_parts.handler_moonbit import HandlerMoonbitMixin
 from server_parts.handler_code_meditate import HandlerCodeMeditateMixin
 from server_parts.handler_exa import HandlerExaMixin
+from server_parts.handler_google_ai_search import HandlerGoogleAISearchMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
@@ -252,6 +253,7 @@ class ChatRequestHandler(
     HandlerMoonbitMixin,
     HandlerCodeMeditateMixin,
     HandlerExaMixin,
+    HandlerGoogleAISearchMixin,
     HandlerClaudeUniversityMixin,
     HandlerSatMixin,
     HandlerSystemDesignMixin,

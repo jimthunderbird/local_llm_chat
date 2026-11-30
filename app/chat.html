@@ -239,6 +239,17 @@
     border-color: #3d6b8f;
   }
   .translate-btn:disabled { opacity: .45; cursor: default; }
+  .learn-answer-btn {
+    margin-left: auto;
+    color: #dff7e6;
+    background: #142c1d;
+    border-color: #2d5c3a;
+  }
+  .learn-answer-btn:hover:not(:disabled) {
+    background: #1b3d28;
+    border-color: #41805a;
+  }
+  .learn-answer-btn[hidden] { display: none; }
 
   .answer-source {
     font: inherit;
@@ -9154,6 +9165,11 @@ function makeEntry(kind, options = {}) {
     translationVisible: false,
     translationRenderPending: false,
     translateController: null,
+    learned: false,
+    learning: false,
+    learnedId: "",
+    learnError: "",
+    question: "",
     newsItems: [],
     newsSource: "",
     newsDescription: "",
@@ -9236,6 +9252,18 @@ function makeEntry(kind, options = {}) {
       toggleAnswerTranslation(entry);
     });
     entry.translateBtn = translateBtn;
+    const learnBtn = document.createElement("button");
+    learnBtn.type = "button";
+    learnBtn.className = "translate-btn learn-answer-btn";
+    learnBtn.textContent = "Learn";
+    learnBtn.hidden = true;
+    learnBtn.title = "Learn this answer as Local-mode knowledge";
+    learnBtn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      learnAnswerAsKnowledge(entry);
+    });
+    entry.learnBtn = learnBtn;
     const sourceEl = document.createElement("span");
     sourceEl.className = "answer-source";
     sourceEl.hidden = true;
@@ -9244,6 +9272,7 @@ function makeEntry(kind, options = {}) {
     label.appendChild(labelText);
     label.appendChild(sourceEl);
     label.appendChild(translateBtn);
+    label.appendChild(learnBtn);
     entry.el.appendChild(label);
   } else if (kind === "command") {
     // /ask renders a plain answer, so it passes an empty label and gets no
@@ -9482,6 +9511,7 @@ function renderEntry(entry) {
   entry.errorEl.hidden = !entry.error;
 
   syncTranslateButton(entry);
+  syncLearnButton(entry);
   renderAnswerSource(entry);
 
   if (savedSelection) {
@@ -23837,6 +23867,82 @@ function resetAnswerSourceStatus() {
   }
 }
 
+function onlineKnowledgeModeActive() {
+  return Boolean(appState?.exa_mode || appState?.research_with_news_mode);
+}
+
+function syncLearnButton(entry) {
+  const button = entry.learnBtn;
+  if (!button) return;
+  const online = onlineKnowledgeModeActive();
+  button.hidden = !online;
+  if (!online) return;
+  if (entry.learning) {
+    button.textContent = "Learning…";
+    button.disabled = true;
+    button.title = "Storing this answer as Local-mode knowledge…";
+    return;
+  }
+  if (entry.learned) {
+    button.textContent = "Learned ✓";
+    button.disabled = true;
+    button.title = entry.learnedId
+      ? `Stored as ${entry.learnedId}`
+      : "This answer is stored as Local-mode knowledge";
+    return;
+  }
+  button.textContent = "Learn";
+  button.disabled = !entry.complete || !String(entry.text || "").trim();
+  button.title = entry.learnError
+    ? `Learn failed: ${entry.learnError}`
+    : "Learn this answer as Local-mode knowledge";
+}
+
+function syncAllLearnButtons() {
+  for (const el of outputEl.querySelectorAll(".entry")) {
+    const entry = el._chatEntry;
+    if (entry) syncLearnButton(entry);
+  }
+}
+
+async function learnAnswerAsKnowledge(entry) {
+  if (!entry || entry.learning || entry.learned) return;
+  const answer = String(entry.text || "").trim();
+  if (!answer) return;
+  entry.learning = true;
+  entry.learnError = "";
+  syncLearnButton(entry);
+  try {
+    const response = await fetch("/api/learn_answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        answer,
+        question: entry.question || "",
+      }),
+    });
+    let data = {};
+    try {
+      data = await response.json();
+    } catch { /* keep the HTTP error below */ }
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+    entry.learned = true;
+    entry.learnedId = String(data.id || "");
+    toast(
+      `Learned ${data.chunks || 1} knowledge chunk`
+      + `${Number(data.chunks) === 1 ? "" : "s"} for Local mode.`
+    );
+  } catch (error) {
+    entry.learnError = error?.message || String(error);
+    toast(`Learn failed: ${entry.learnError}`);
+  } finally {
+    entry.learning = false;
+    syncLearnButton(entry);
+  }
+}
+
 function syncTranslateButton(entry) {
   const button = entry.translateBtn;
   if (!button) return;
@@ -24107,6 +24213,7 @@ function applyState(state, loadHistory = false) {
         : "Local knowledge mode: local corpus";
   }
   syncEnglishCornerVocabulary(state);
+  syncAllLearnButtons();
   if (helpPanel.hidden === false) renderHelp();
 }
 
@@ -24655,6 +24762,8 @@ function submitText(text, fromChoice = false) {
           ? "MDN Web Docs"
           : commandName === "brave_search"
           ? "Brave Search"
+          : commandName === "google_ai_search"
+          ? "Google AI Search"
           : (commandName === "britanica" || commandName === "britannica")
             ? "Britannica"
           : commandName === "wikivoyage"
@@ -24691,6 +24800,7 @@ function submitText(text, fromChoice = false) {
                               ? "Exa"
                               : undefined,
   });
+  entry.question = question;
   appendEntry(entry);
   resetAnswerSourceStatus();
   if (image) clearPendingImage();

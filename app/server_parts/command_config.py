@@ -20,6 +20,7 @@ COMMAND_ARGUMENTS = {
     "/brave_search",
     "/britanica",
     "/googlenews",
+    "/google_ai_search",
     "/gkg",
     "/howstuffworks",
     "/tablelog",

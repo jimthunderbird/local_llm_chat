@@ -517,9 +517,14 @@ class HandlerAskMixin:
         # loads the shared corpus lazily on first use, so starting the server
         # in the default Online mode no longer pays for hundreds of megabytes
         # of trunks that may never be queried.
-        if not state.chunks and state.article_path is None:
+        if state.article_path is None and (
+            not state.chunks or state.corpus_stale()
+        ):
             self._sse_text(
-                "log", "[local: loading the shared global corpus]"
+                "log",
+                "[local: loading the shared global corpus]"
+                if not state.chunks
+                else "[local: refreshing the corpus with newly learned answers]",
             )
             try:
                 state.ensure_corpus()
@@ -1575,6 +1580,8 @@ class HandlerAskMixin:
             self._command_stackoverflow(argument)
         elif name == "/googlenews":
             self._command_googlenews(argument)
+        elif name == "/google_ai_search":
+            self._command_google_ai_search(argument)
         elif name == "/gkg":
             self._command_gkg(argument)
         elif name == "/howstuffworks":

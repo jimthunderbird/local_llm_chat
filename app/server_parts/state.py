@@ -13,6 +13,22 @@ from .core import *
 # session shares the same immutable list of chunk objects.
 _GLOBAL_CORPUS_LOCK = threading.RLock()
 _GLOBAL_CORPUS: list[chat.Chunk] | None = None
+# Learning a chat answer adds trunks to .chat/articles_cache. Bump this
+# generation so Local-mode sessions reload the shared corpus and can retrieve
+# the newly learned exa_knowledge_* trunks.
+_GLOBAL_CORPUS_GENERATION = 0
+
+
+def invalidate_shared_global_corpus() -> None:
+    """Mark the shared Local corpus as stale after learning new knowledge."""
+    global _GLOBAL_CORPUS, _GLOBAL_CORPUS_GENERATION
+    with _GLOBAL_CORPUS_LOCK:
+        _GLOBAL_CORPUS = None
+        _GLOBAL_CORPUS_GENERATION += 1
+
+
+def shared_global_corpus_generation() -> int:
+    return _GLOBAL_CORPUS_GENERATION
 
 
 def load_shared_global_corpus() -> list[chat.Chunk]:
@@ -148,6 +164,7 @@ class ChatState:
         chat.HISTORY_FILE.touch(exist_ok=True)
         self.lazy_corpus = bool(lazy_corpus and chunks is None)
         self._corpus_loaded = chunks is not None
+        self._corpus_generation = shared_global_corpus_generation()
         if chunks is None and not self.lazy_corpus:
             chunks, _printed, error = load_all_chunks_captured()
             if error or chunks is None:
@@ -165,16 +182,29 @@ class ChatState:
         self.started_at = __import__("time").time()
 
     # ---- corpus ------------------------------------------------------
+    def corpus_stale(self) -> bool:
+        """Whether Local mode has a loaded corpus older than learned answers."""
+        if not self._corpus_loaded or not self.chunks:
+            return False
+        if (
+            self.article_path is not None
+            or self.transcript is not None
+            or self.news_id is not None
+            or self.pdf_name is not None
+        ):
+            return False
+        return self._corpus_generation != shared_global_corpus_generation()
+
     def ensure_corpus(self) -> bool:
-        """Load the shared global corpus on first use of Local mode.
+        """Load or refresh the shared global corpus for Local mode.
 
         Returns True when a corpus is available. An explicit scope such as a
         transcript or article already carries its own chunks, so it does not
         need the global corpus.
         """
-        if self._corpus_loaded and self.chunks:
+        if self._corpus_loaded and self.chunks and not self.corpus_stale():
             return True
-        if self.chunks:
+        if self.chunks and not self.corpus_stale():
             self._corpus_loaded = True
             return True
         if self.transcript:
@@ -188,6 +218,7 @@ class ChatState:
                 self.chunks = chunks
                 self.global_chunks = chunks
                 self._corpus_loaded = True
+                self._corpus_generation = shared_global_corpus_generation()
                 chat.clear_bm25_cache()
                 return True
         if self.article_path is not None:
@@ -196,6 +227,7 @@ class ChatState:
         self.chunks = chunks
         self.global_chunks = chunks
         self._corpus_loaded = True
+        self._corpus_generation = shared_global_corpus_generation()
         chat.clear_bm25_cache()
         return True
 

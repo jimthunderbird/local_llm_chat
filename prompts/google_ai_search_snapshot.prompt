@@ -1,0 +1,34 @@
+task.capture_ai_mode_search_text_completely (completed) {
+  refactor:
+  now, instead of returning the url, can we just ask the answer directly in https://www.google.com/search?udm=50&q=<answer>, and then capture the entire answer and return the answer?
+}
+
+task.persistent_headless_chrome (completed) {
+  can we persist the headless chrome instance so that subsequent search will reuse the same instance
+  will it speed up the result?
+}
+
+task.anti_robot (completed) {
+  we got a message "Google AI Mode: AI Mode is not available because Google returned a robot/unusual-traffic page.", can you try different ways to get over it!
+}
+
+task.direct_ai_search_url (completed) {
+  use https://www.google.com/search?udm=50&q=<keyword> as the way to search in ai mode, thus bypassing the AI Mode tab completely
+  please stream the result of every single step so user knows what's going on
+}
+
+task.no_fallback (completed) {
+  DO NOT Fall back to page text, external page links, or Exa if Google returns a robot page or AI Mode is unavailable. Simply tell me AI Mode is not available.
+
+  Also, please tell me every step you took before returning the url. We need to know what's going on.
+}
+
+task (completed) {
+  create command: /google_ai_search <question>:
+  - please use a headless browser to open up https://www.google.com/
+    - simulate a click on "AI Mode"
+    - simulate a type on the search box with the following text:
+      I want to know the answer of "<question>", show me only one most relevant url that contains the answer, return the raw url in plaintext only
+    - capture the screenshot
+    - extract the url from the screenshot and display the url in the chat
+}

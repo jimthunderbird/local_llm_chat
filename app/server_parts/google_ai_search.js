@@ -1,0 +1,739 @@
+#!/usr/bin/env node
+/*
+ * Search Google AI Mode directly through its URL:
+ *
+ *   https://www.google.com/search?udm=50&q=<encoded prompt>
+ *
+ * Google sometimes answers a headless browser with its robot/unusual-traffic
+ * page. This script applies browser-stealth patches and retries several
+ * routes (www / ncr primer / home primer / regional Google domains) before
+ * giving up. It streams every step as a "STEP " line and finishes with
+ * "RESULT <json>". There is no page-link or Exa fallback.
+ */
+"use strict";
+
+const { spawn } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const question = String(process.argv[2] || "").trim();
+const screenshotPath = String(process.argv[3] || "").trim();
+if (!question || !screenshotPath) {
+  console.log(JSON.stringify({ ok: false, error: "missing question or screenshot path" }));
+  process.exit(0);
+}
+
+const CHROME_CANDIDATES = [
+  process.env.GOOGLE_AI_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+].filter(Boolean);
+const chromePath = CHROME_CANDIDATES.find((candidate) => fs.existsSync(candidate));
+if (!chromePath) {
+  console.log(JSON.stringify({ ok: false, error: "Google Chrome was not found" }));
+  process.exit(0);
+}
+
+const encodedPrompt = encodeURIComponent(question);
+const storageRoot = path.dirname(screenshotPath);
+const profileDir = path.join(storageRoot, "chrome-profile");
+const statePath = path.join(storageRoot, "chrome-state.json");
+const lockPath = path.join(storageRoot, "chrome.lock");
+const CHROME_STATE_VERSION = 2;
+fs.mkdirSync(storageRoot, { recursive: true });
+
+const userAgent =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const captureScreenshotEnabled = process.env.GOOGLE_AI_SCREENSHOT === "1";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const steps = [];
+let finished = false;
+let watchdogId = null;
+let chromeReused = false;
+let chromePort = 0;
+
+function step(message) {
+  const numbered = `${steps.length + 1}. ${message}`;
+  steps.push(numbered);
+  console.log(`STEP ${numbered}`);
+}
+
+function readChromeState() {
+  try {
+    const data = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function removeChromeState() {
+  try {
+    fs.unlinkSync(statePath);
+  } catch {
+    /* already gone */
+  }
+}
+
+function updateChromeState(partial) {
+  const current = readChromeState() || {};
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify({ ...current, ...partial }, null, 2)
+  );
+}
+
+function stopChromeProcess(state) {
+  const pid = Number(state?.pid || 0);
+  if (!pid) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    /* already exited */
+  }
+  removeChromeState();
+}
+
+async function cdpAlive(port) {
+  if (!port) return false;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(1200),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = require("net").createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function startPersistentChrome() {
+  const port = await findFreePort();
+  if (!port) throw new Error("Could not allocate a Chrome debugging port");
+  const child = spawn(
+    chromePath,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-blink-features=AutomationControlled",
+      "--exclude-switches=enable-automation",
+      "--disable-infobars",
+      "--disable-notifications",
+      "--disable-popup-blocking",
+      "--disable-dev-shm-usage",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+      "--lang=en-US",
+      "--accept-lang=en-US,en",
+      `--user-agent=${userAgent}`,
+      "--window-size=1400,2200",
+      "about:blank",
+    ],
+    { detached: true, stdio: "ignore" }
+  );
+  child.unref();
+  chromePort = port;
+  for (let i = 0; i < 150; i += 1) {
+    if (await cdpAlive(port)) break;
+    await sleep(100);
+  }
+  if (!(await cdpAlive(port))) {
+    try {
+      process.kill(child.pid, "SIGKILL");
+    } catch {
+      /* already exited */
+    }
+    throw new Error("Persistent Chrome did not start");
+  }
+  const previous = readChromeState() || {};
+  fs.writeFileSync(
+    statePath,
+    JSON.stringify(
+      {
+        version: CHROME_STATE_VERSION,
+        port,
+        pid: child.pid,
+        profile: profileDir,
+        started_at: Date.now(),
+        last_success_route: previous.last_success_route || "",
+        last_success_at: Number(previous.last_success_at) || 0,
+      },
+      null,
+      2
+    )
+  );
+  return { port, reused: false, pid: child.pid };
+}
+
+async function ensurePersistentChrome() {
+  const state = readChromeState();
+  if (state) {
+    if (Number(state.version) !== CHROME_STATE_VERSION) {
+      step("Persistent Chrome state version changed; restarting Chrome.");
+      stopChromeProcess(state);
+    } else if (state.port && (await cdpAlive(Number(state.port)))) {
+      chromePort = Number(state.port);
+      chromeReused = true;
+      step(
+        `Reusing persistent headless Chrome on port ${state.port} ` +
+        `(profile ${state.profile || profileDir}).`
+      );
+      return { port: chromePort, reused: true };
+    } else {
+      step("Persistent Chrome state existed but Chrome is not responding; starting a new instance.");
+      removeChromeState();
+    }
+  }
+  const started = await startPersistentChrome();
+  chromeReused = false;
+  step(
+    `Started persistent headless Chrome on port ${started.port} ` +
+    `(profile ${profileDir}).`
+  );
+  return started;
+}
+
+async function acquireLock() {
+  const started = Date.now();
+  let announced = false;
+  while (Date.now() - started < 140000) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      fs.writeSync(fd, String(process.pid));
+      fs.closeSync(fd);
+      return true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > 180000) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (!announced) {
+        step("Another Google AI search is using the persistent Chrome; waiting for the lock.");
+        announced = true;
+      }
+      await sleep(500);
+    }
+  }
+  return false;
+}
+
+function releaseLock() {
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    /* best effort */
+  }
+}
+
+function finish(payload) {
+  if (finished) return;
+  finished = true;
+  if (watchdogId) clearTimeout(watchdogId);
+  releaseLock();
+  console.log(
+    `RESULT ${JSON.stringify({
+      ...payload,
+      chrome_reused: chromeReused,
+      chrome_port: chromePort,
+      steps,
+    })}`
+  );
+}
+
+async function connect(port) {
+  const listResponse = await fetch(`http://127.0.0.1:${port}/json/list`);
+  const targets = await listResponse.json();
+  const page = targets.find((target) => target.type === "page");
+  if (!page?.webSocketDebuggerUrl) throw new Error("No page target from Chrome");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let nextId = 0;
+  const pending = new Map();
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (!message.id || !pending.has(message.id)) return;
+    const handler = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) handler.reject(new Error(JSON.stringify(message.error)));
+    else handler.resolve(message.result);
+  });
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  return { ws, send };
+}
+
+async function main() {
+  const lockAcquired = await acquireLock();
+  if (!lockAcquired) {
+    finish({
+      ok: false,
+      error: "Timed out waiting for the persistent Chrome lock",
+    });
+    return;
+  }
+  const chromeInfo = await ensurePersistentChrome();
+  const { ws, send } = await connect(chromeInfo.port);
+  step(
+    chromeInfo.reused
+      ? "Connected to the reused persistent Chrome page."
+      : "Connected to the new persistent Chrome page."
+  );
+
+  const evaluate = async (expression) => {
+    const result = await send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.text || "page evaluation failed");
+    }
+    return result.result?.value;
+  };
+  const bodyText = async () =>
+    String(
+      (await evaluate(
+        "document.body ? (document.body.innerText || document.body.textContent || '') : ''"
+      )) || ""
+    );
+  const captureScreenshot = async () => {
+    try {
+      const metrics = await send("Page.getLayoutMetrics");
+      const size = metrics.cssContentSize || metrics.contentSize || {};
+      const width = Math.max(800, Math.min(Number(size.width) || 1400, 1600));
+      const height = Math.max(
+        1200,
+        Math.min(Number(size.height) || 2200, 9000)
+      );
+      const capture = await send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: true,
+        clip: { x: 0, y: 0, width, height, scale: 1 },
+      });
+      fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      fs.writeFileSync(screenshotPath, Buffer.from(capture.data, "base64"));
+      return screenshotPath;
+    } catch {
+      try {
+        const capture = await send("Page.captureScreenshot", { format: "png" });
+        fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+        fs.writeFileSync(screenshotPath, Buffer.from(capture.data, "base64"));
+        return screenshotPath;
+      } catch {
+        return "";
+      }
+    }
+  };
+
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Network.enable");
+  try {
+    const blockedUrls = [
+      "*.woff", "*.woff2", "*.ttf", "*.otf", "*.mp4", "*.webm",
+    ];
+    if (!captureScreenshotEnabled) {
+      blockedUrls.push(
+        "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg"
+      );
+    }
+    await send("Network.setBlockedURLs", { urls: blockedUrls });
+    step("Blocked image/font/media requests to speed up page loading.");
+  } catch {
+    step("Could not block non-essential page resources; continuing.");
+  }
+
+  // Browser-stealth patches applied before every new document.
+  const stealthSource = `
+    Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+    Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+    Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+    Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
+    Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
+    window.chrome = window.chrome || { runtime: {} };
+    const originalQuery = window.navigator.permissions && window.navigator.permissions.query;
+    if (originalQuery) {
+      window.navigator.permissions.query = (parameters) =>
+        parameters && parameters.name === 'notifications'
+          ? Promise.resolve({ state: Notification.permission })
+          : originalQuery(parameters);
+    }
+    const getParameter = WebGLRenderingContext.prototype.getParameter;
+    WebGLRenderingContext.prototype.getParameter = function (parameter) {
+      if (parameter === 37445) return 'Intel Inc.';
+      if (parameter === 37446) return 'Intel Iris OpenGL Engine';
+      return getParameter.call(this, parameter);
+    };
+  `;
+  try {
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: stealthSource });
+  } catch {
+    /* stealth is best-effort */
+  }
+  try {
+    await send("Network.setUserAgentOverride", {
+      userAgent,
+      acceptLanguage: "en-US,en;q=0.9",
+      platform: "MacIntel",
+    });
+  } catch {
+    /* best-effort */
+  }
+  try {
+    await send("Emulation.setLocaleOverride", { locale: "en-US" });
+    await send("Emulation.setTimezoneOverride", {
+      timezoneId: "America/Los_Angeles",
+    });
+  } catch {
+    /* best-effort */
+  }
+  step("Applied browser-stealth patches (webdriver, UA, locale, timezone, plugins).");
+
+  const consentScript = `(() => {
+    const buttons = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+    const target = buttons.find((el) => {
+      const text = ((el.innerText || el.textContent || '') + ' ' +
+        (el.getAttribute('aria-label') || '')).trim();
+      return /^(accept all|i agree|agree to all|reject all)$/i.test(text);
+    });
+    if (target) { target.click(); return true; }
+    return false;
+  })()`;
+
+  async function dismissConsent() {
+    const clicked = await evaluate(consentScript);
+    if (clicked) {
+      step("Dismissed a Google consent prompt.");
+      await sleep(300);
+    }
+    return clicked;
+  }
+
+  async function navigateAndWait(url, timeoutMs = 4000) {
+    const before = await evaluate("location.href");
+    const navigation = await send("Page.navigate", { url });
+    const targetLoader = String(navigation?.loaderId || "");
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      try {
+        const tree = await send("Page.getFrameTree");
+        const loaderId = String(tree?.frameTree?.frame?.loaderId || "");
+        const state = await evaluate(`({
+          href: location.href,
+          ready: document.readyState,
+          text: (document.body ? (document.body.innerText || document.body.textContent || '') : '')
+        })`);
+        const hrefChanged = String(state?.href || "") !== String(before || "");
+        const loaderChanged = !targetLoader || loaderId === targetLoader;
+        if ((hrefChanged || loaderChanged) && (
+          state?.ready === "complete" || String(state?.text || "").trim().length > 0
+        )) {
+          return true;
+        }
+      } catch {
+        /* page is mid-navigation */
+      }
+      await sleep(120);
+    }
+    return false;
+  }
+
+  async function pageSnapshot() {
+    const value = await evaluate(`(() => ({
+      href: location.href,
+      title: document.title,
+      text: (document.querySelector('main') || document.body).innerText || ''
+    }))()`);
+    const text = String(value?.text || "");
+    const href = String(value?.href || "");
+    return {
+      pageUrl: href,
+      title: String(value?.title || ""),
+      text,
+      blocked:
+        /unusual traffic|not a robot|our systems have detected/i.test(text) ||
+        /\/sorry\//i.test(href),
+      unavailable: /AI Mode is not currently available/i.test(text),
+      looksLikeAiMode: /AI Mode|AI Overview/i.test(text),
+    };
+  }
+
+  async function waitForAttemptOutcome(timeoutMs = 8000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const snapshot = await pageSnapshot();
+      if (snapshot.blocked) return { ...snapshot, kind: "blocked" };
+      if (snapshot.unavailable) return { ...snapshot, kind: "unavailable" };
+      if (snapshot.looksLikeAiMode) return { ...snapshot, kind: "ai_mode" };
+      await sleep(180);
+    }
+    const snapshot = await pageSnapshot();
+    return { ...snapshot, kind: "unknown" };
+  }
+
+  async function waitForAnswerStable(timeoutMs = 45000, stableMs = 700) {
+    const started = Date.now();
+    let lastAnswer = "";
+    let lastChange = 0;
+    while (Date.now() - started < timeoutMs) {
+      const snapshot = await pageSnapshot();
+      if (snapshot.blocked) return { ...snapshot, kind: "blocked" };
+      if (snapshot.unavailable) return { ...snapshot, kind: "unavailable" };
+      const text = snapshot.text;
+      const index = text.lastIndexOf(question);
+      const afterQuestion = index >= 0
+        ? text.slice(index + question.length)
+        : text;
+      const answer = afterQuestion
+        .replace("[Highlight start]", "")
+        .replace("[Highlight end]", "")
+        .trim();
+      if (answer.length > 80 || text.length > 800) {
+        if (answer !== lastAnswer) {
+          lastAnswer = answer;
+          lastChange = Date.now();
+        } else if (lastChange && Date.now() - lastChange >= stableMs) {
+          return { ...snapshot, kind: "stable" };
+        }
+      }
+      await sleep(200);
+    }
+    return { ...(await pageSnapshot()), kind: "timeout" };
+  }
+
+  const directUrl = (host, suffix = "") =>
+    `https://${host}/search?udm=50&q=${encodedPrompt}${suffix}`;
+
+  const attempts = [
+    {
+      id: "direct",
+      label: "direct www.google.com URL",
+      run: async () => directUrl("www.google.com", "&hl=en&gl=us"),
+    },
+    {
+      id: "ncr",
+      label: "google.com/ncr primer, then direct URL",
+      run: async () => {
+        step("Opening https://www.google.com/ncr as a primer.");
+        await navigateAndWait("https://www.google.com/ncr", 3000);
+        await dismissConsent();
+        return directUrl("www.google.com", "&hl=en&gl=us");
+      },
+    },
+    {
+      id: "home",
+      label: "home-page primer, then direct URL",
+      run: async () => {
+        step("Opening https://www.google.com/ as a primer.");
+        await navigateAndWait("https://www.google.com/", 3000);
+        await dismissConsent();
+        return directUrl("www.google.com", "&hl=en&gl=us");
+      },
+    },
+    {
+      id: "uk",
+      label: "UK Google domain",
+      run: async () => directUrl("www.google.co.uk", "&hl=en&gl=uk"),
+    },
+    {
+      id: "ca",
+      label: "Canadian Google domain",
+      run: async () => directUrl("www.google.ca", "&hl=en&gl=ca"),
+    },
+    {
+      id: "au",
+      label: "Australian Google domain",
+      run: async () => directUrl("www.google.com.au", "&hl=en&gl=au"),
+    },
+  ];
+
+  const savedState = readChromeState() || {};
+  const warmRoute = String(savedState.last_success_route || "");
+  const warmAt = Number(savedState.last_success_at) || 0;
+  if (warmRoute && Date.now() - warmAt < 30 * 60 * 1000) {
+    const warmIndex = attempts.findIndex((item) => item.id === warmRoute);
+    if (warmIndex > 0) {
+      const [warmAttempt] = attempts.splice(warmIndex, 1);
+      attempts.unshift(warmAttempt);
+      step(`Starting with the last successful route: ${warmAttempt.label}.`);
+    }
+  }
+
+  let lastReason = "";
+  let openedUrl = "";
+  let openedTitle = "";
+  let openedRoute = "";
+  let blockedRoutes = 0;
+  let unavailableRoutes = 0;
+
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    let targetUrl = "";
+    try {
+      targetUrl = await attempt.run();
+    } catch (error) {
+      step(
+        `Attempt ${index + 1} (${attempt.label}) failed while preparing: ` +
+        `${error?.message || error}.`
+      );
+      lastReason = `Attempt ${index + 1} failed while preparing the page.`;
+      continue;
+    }
+    step(`Attempt ${index + 1} (${attempt.label}): opening ${targetUrl}`);
+    await navigateAndWait(targetUrl, 5000);
+    await dismissConsent();
+    const outcome = await waitForAttemptOutcome(5000);
+    const pageUrl = outcome.pageUrl;
+    const title = outcome.title;
+    step(`Attempt ${index + 1} current URL: ${pageUrl}`);
+
+    if (outcome.kind === "blocked") {
+      blockedRoutes += 1;
+      step(`Attempt ${index + 1} hit Google's robot/unusual-traffic page.`);
+      lastReason =
+        "AI Mode is not available because Google returned a robot/unusual-traffic page on every attempted route.";
+      continue;
+    }
+    if (outcome.kind === "unavailable") {
+      unavailableRoutes += 1;
+      step(`Attempt ${index + 1} reports AI Mode is not available here.`);
+      lastReason =
+        "AI Mode is not available: Google reports it is not currently available on this device or account.";
+      continue;
+    }
+    if (outcome.kind !== "ai_mode") {
+      step(`Attempt ${index + 1} did not render an AI Mode answer.`);
+      lastReason =
+        "AI Mode is not available because the direct AI Mode URL did not show an AI Mode answer.";
+      continue;
+    }
+
+    step(`Attempt ${index + 1} rendered an AI Mode page; using it.`);
+    openedUrl = pageUrl;
+    openedTitle = title;
+    openedRoute = attempt.id;
+    updateChromeState({
+      last_success_route: openedRoute,
+      last_success_at: Date.now(),
+    });
+    break;
+  }
+
+  if (!openedUrl) {
+    let screenshot = "";
+    if (captureScreenshotEnabled) {
+      step("All direct AI Mode routes failed; capturing the last page for inspection.");
+      screenshot = await captureScreenshot();
+      step(screenshot ? "Captured the failure screenshot." : "Could not capture a screenshot.");
+    } else {
+      step("All direct AI Mode routes failed; screenshot capture is disabled.");
+    }
+    ws.close();
+    finish({
+      ok: true,
+      ai_mode_available: false,
+      blocked: blockedRoutes === attempts.length,
+      reason:
+        lastReason ||
+        "AI Mode is not available.",
+      screenshot,
+    });
+    return;
+  }
+
+  step("Waiting for the AI Mode answer to finish streaming.");
+  const answerWait = await waitForAnswerStable();
+  if (answerWait.kind !== "stable") {
+    let reason = "AI Mode did not return a stable answer.";
+    if (answerWait.kind === "blocked") {
+      reason =
+        "AI Mode is not available because Google returned a robot/unusual-traffic page.";
+    } else if (answerWait.kind === "unavailable") {
+      reason =
+        "AI Mode is not available: Google reports it is not currently available on this device or account.";
+    }
+    step(reason);
+    let screenshot = "";
+    if (captureScreenshotEnabled) {
+      screenshot = await captureScreenshot();
+      step(screenshot ? "Captured the failure screenshot." : "Could not capture a screenshot.");
+    }
+    ws.close();
+    finish({
+      ok: true,
+      ai_mode_available: false,
+      blocked: answerWait.kind === "blocked",
+      reason,
+      screenshot,
+    });
+    return;
+  }
+  step("The AI Mode answer text stabilized.");
+
+  const answerText = String(answerWait.text || "");
+  step(`Captured ${answerText.length} characters of AI Mode answer text.`);
+
+  let screenshot = "";
+  if (captureScreenshotEnabled) {
+    step("Capturing a screenshot of the AI Mode answer.");
+    screenshot = await captureScreenshot();
+    step(screenshot ? "Captured the AI Mode screenshot." : "Could not capture a screenshot.");
+  } else {
+    step("Skipped screenshot capture (set GOOGLE_AI_SCREENSHOT=1 to enable).");
+  }
+  ws.close();
+  finish({
+    ok: true,
+    ai_mode_available: true,
+    blocked: false,
+    prompt_entered: true,
+    page_url: openedUrl,
+    title: openedTitle,
+    route: openedRoute,
+    screenshot,
+    answer_text: answerText,
+  });
+}
+
+main().catch((error) => {
+  finish({ ok: false, error: error?.message || String(error) });
+});
+
+watchdogId = setTimeout(() => {
+  finish({ ok: false, error: "Headless Chrome timed out" });
+}, 150000);
