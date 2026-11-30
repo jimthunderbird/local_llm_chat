@@ -472,7 +472,34 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
     return formatted.strip()
 
 
-CACHE_VERSION = 4
+CACHE_VERSION = 5
+
+
+def _format_sources_markdown(sources: object) -> str:
+    if not isinstance(sources, list):
+        return ""
+    lines: list[str] = []
+    seen: set[str] = set()
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        title = " ".join(str(item.get("title") or "").split())
+        url = str(item.get("url") or "").strip()
+        if not url or not re.match(r"^https?://", url, re.IGNORECASE):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        title = (title or "Source").replace("[", "(").replace("]", ")")
+        url = (
+            url.replace(" ", "%20")
+            .replace("(", "%28")
+            .replace(")", "%29")
+        )
+        lines.append(f"- [{title}]({url})")
+    if not lines:
+        return ""
+    return "### Sources\n\n" + "\n".join(lines)
 
 
 def _answer_cache_path(question: str) -> Path:
@@ -618,6 +645,11 @@ def google_ai_search(
         }
 
     add_step(f"Cleaned the AI Mode answer to {len(answer)} characters.")
+    sources_markdown = _format_sources_markdown(result.get("sources"))
+    if sources_markdown:
+        answer = answer.rstrip() + "\n\n" + sources_markdown
+        source_count = sources_markdown.count("\n- ")
+        add_step(f"Appended {source_count} clickable source link(s).")
     answer_complete = result.get("answer_complete") is not False
     if answer_complete:
         _save_cached_answer(question, answer)

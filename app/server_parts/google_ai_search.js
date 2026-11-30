@@ -525,6 +525,49 @@ async function main() {
     })()`));
   }
 
+  async function extractSourceLinks() {
+    return await evaluate(`(() => {
+      const root = document.querySelector('[role="main"]') ||
+        document.querySelector('main') || document.body;
+      const anchors = Array.from(root.querySelectorAll('a[href]'));
+      const output = [];
+      const seen = new Set();
+      for (const anchor of anchors) {
+        const href = String(anchor.href || '');
+        const rawTitle = (
+          anchor.innerText || anchor.textContent ||
+          anchor.getAttribute('aria-label') || ''
+        ).trim();
+        if (!href || !(
+          href.startsWith('http://') || href.startsWith('https://')
+        )) continue;
+        if (!rawTitle || rawTitle.length < 2 || rawTitle.length > 200) continue;
+        if (/^[0-9]{1,2}:[0-9]{2}$/.test(rawTitle)) continue;
+        if (/^[0-9]+$/.test(rawTitle)) continue;
+        let hostname = '';
+        try { hostname = new URL(href).hostname.toLowerCase(); } catch {}
+        if (
+          hostname === 'myactivity.google.com' ||
+          hostname === 'policies.google.com' ||
+          hostname === 'support.google.com' ||
+          hostname === 'accounts.google.com'
+        ) continue;
+        const isGoogle = hostname === 'google.com' ||
+          hostname.endsWith('.google.com') ||
+          hostname.includes('gstatic') ||
+          hostname.includes('googleusercontent') ||
+          hostname.includes('googleapis');
+        if (isGoogle && !href.includes('/goto?url=')) continue;
+        const key = href + '|' + rawTitle;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        output.push({ title: rawTitle, url: href });
+        if (output.length >= 12) break;
+      }
+      return output;
+    })()`);
+  }
+
   async function waitForAnswerStable(timeoutMs = 45000, stableMs = 700) {
     const started = Date.now();
     const doneMarkers = [
@@ -767,6 +810,10 @@ async function main() {
   const answerText = String(answerWait.text || "");
   step(`Captured ${answerText.length} characters of AI Mode answer text.`);
 
+  step("Extracting source/reference links from the AI Mode page.");
+  const sources = await extractSourceLinks();
+  step(`Found ${Array.isArray(sources) ? sources.length : 0} source link(s).`);
+
   let screenshot = "";
   if (captureScreenshotEnabled) {
     step("Capturing a screenshot of the AI Mode answer.");
@@ -787,6 +834,7 @@ async function main() {
     screenshot,
     answer_text: answerText,
     answer_complete: Boolean(answerWait.complete),
+    sources: Array.isArray(sources) ? sources : [],
   });
 }
 

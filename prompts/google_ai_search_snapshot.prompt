@@ -1,3 +1,7 @@
+task.retain_the_sources (completed) {
+  seems like each answer contains a list of source (or reference) urls, can we please make those urls clickable so that i can open it in a new browser tab?
+}
+
 task.dictionary_searchable (completed) {
   make the answer dictionary searchable  
 }
