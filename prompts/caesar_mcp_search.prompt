@@ -1,0 +1,20 @@
+knowlege {
+  Caesar (trycaesar.com) is a web search and page-reading API built specifically for AI agents, with a remote MCP server that supports anonymous (keyless) access.
+  Endpoint & Tools
+  Remote MCP URL: [https://mcp.trycaesar.com/mcp?profile=web-search](https://mcp.trycaesar.com/mcp?profile=web-search)
+
+  Exposed Tools:
+
+  web_search — Returns ranked web results with structured IDs (search_id, doc_id) for follow-up reads.
+
+  web_fetch — Fetches full pages as clean Markdown along with capture metadata.
+}
+
+task.bug (completed) {
+  You:/caesar_mcp_search elon musk's birthday
+  Output: Caesar search failed: could not reach Caesar MCP at https://alpha.api.trycaesar.com/mcp?profile=web-search: HTTPSConnectionPool(host='alpha.api.trycaesar.com', port=443): Max retries exceeded with url: /mcp?profile=web-search (Caused by NameResolutionError("HTTPSConnection(host='alpha.api.trycaesar.com', port=443): Failed to resolve 'alpha.api.trycaesar.com' ([Errno 8] nodename nor servname provided, or not known)"))
+}
+
+task (completed) {
+  learn from /parallel_ai <question>, create command /caesar_mcp_search <question>
+}

@@ -288,6 +288,13 @@ class _RobinhoodMCPClient:
         self.command = list(config.get("command") or [])
         self.url = str(config.get("url") or "")
         self.token = str(config.get("token") or "")
+        # Some MCP servers authenticate with service-specific headers rather
+        # than Authorization: Bearer, such as Keenable's X-API-Key.
+        self.extra_headers = {
+            str(key): str(value)
+            for key, value in dict(config.get("headers") or {}).items()
+            if str(key).strip() and value is not None
+        }
         self.env = dict(config.get("env") or os.environ)
         self.config_path = str(config.get("config_path") or "")
         self.credentials_missing = list(config.get("credentials_missing") or [])
@@ -490,6 +497,7 @@ class _RobinhoodMCPClient:
             "MCP-Protocol-Version": self.protocol_version,
             "User-Agent": "personal-chatbot/1.0",
         }
+        headers.update(self.extra_headers)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.session_id:

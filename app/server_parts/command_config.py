@@ -31,6 +31,8 @@ COMMAND_ARGUMENTS = {
     "/code_meditate",
     "/exa",
     "/parallel_ai",
+    "/caesar_mcp_search",
+    "/keenable",
     "/claude_university",
     "/sat",
     "/medium",

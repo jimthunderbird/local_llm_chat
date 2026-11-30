@@ -1602,6 +1602,10 @@ class HandlerAskMixin:
             self._command_exa(argument)
         elif name == "/parallel_ai":
             self._command_parallel_ai(argument)
+        elif name == "/caesar_mcp_search":
+            self._command_caesar_mcp_search(argument)
+        elif name == "/keenable":
+            self._command_keenable(argument)
         elif name == "/claude_university":
             self._command_claude_university(argument)
         elif name == "/sat":

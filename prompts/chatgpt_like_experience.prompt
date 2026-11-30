@@ -2,6 +2,21 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.adjust_answer_engine_add_keenable (completed) {
+  for each question, make the following:
+  20% change parallel_ai will be used to answer
+  20% chance exa will be used to answer
+  40% chance google ai search will be used to answer
+  20% chance keenable will be used to answer
+}
+
+task.adjust_answer_engine (completed) {
+  for each question, make the following:
+  40% change parallel_ai will be used to answer
+  30% chance exa will be used to answer
+  30% chance google ai search will be used to answer
+}
+
 task.alternate_between_exa_and_google_ai_search (completed) {
   for each question, make the following:
   20% change parallel_ai will be used to answer

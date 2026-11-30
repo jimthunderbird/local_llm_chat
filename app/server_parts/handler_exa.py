@@ -28,24 +28,35 @@ from .parallel_ai import (
     parallel_ai_answer_prompt,
     parallel_ai_web_search,
 )
+from .keenable import (
+    KEENABLE_ANSWER_MODEL,
+    KEENABLE_SEARCH_RESULTS,
+    KeenableMCPError,
+    keenable_answer_prompt,
+    keenable_web_search,
+)
 
 
 ONLINE_SOURCE_LABELS = {
     "google_ai_mode": "Google AI Mode",
     "exa": "Exa",
     "parallel_ai": "Parallel AI",
+    "keenable": "Keenable",
 }
 # prompts/chatgpt_like_experience.prompt: ordinary Online questions are
-# answered by Google AI Mode 60% of the time, Exa 20%, and Parallel AI 20%.
+# answered by Parallel AI 20% of the time, Exa 20%, Google AI Mode 40%, and
+# Keenable 20%.
 ONLINE_SOURCE_WEIGHTS = (
-    ("google_ai_mode", 0.60),
-    ("exa", 0.20),
     ("parallel_ai", 0.20),
+    ("exa", 0.20),
+    ("google_ai_mode", 0.40),
+    ("keenable", 0.20),
 )
 ONLINE_FALLBACK_ORDER = {
-    "google_ai_mode": ("exa", "parallel_ai"),
-    "exa": ("google_ai_mode", "parallel_ai"),
-    "parallel_ai": ("google_ai_mode", "exa"),
+    "google_ai_mode": ("exa", "parallel_ai", "keenable"),
+    "exa": ("google_ai_mode", "parallel_ai", "keenable"),
+    "parallel_ai": ("google_ai_mode", "exa", "keenable"),
+    "keenable": ("google_ai_mode", "parallel_ai", "exa"),
 }
 
 
@@ -120,10 +131,10 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question uses "
-                "Google AI Mode 60% of the time, Exa 20%, and Parallel AI "
-                "20%, with the other two as fallback. /exa search "
-                "<keyword> and /exa ask <question> still use Exa directly. "
-                "Use /exa off to return to local chat.\n",
+                "Parallel AI 20% of the time, Exa 20%, Google AI Mode 40%, "
+                "and Keenable 20%, with the other three as fallback. "
+                "/exa search <keyword> and /exa ask <question> still use "
+                "Exa directly. Use /exa off to return to local chat.\n",
             )
             return
 
@@ -155,7 +166,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Google AI Mode 60% / Exa 20% / Parallel AI 20%]",
+            "[online: Parallel AI 20% / Exa 20% / Google AI Mode 40% / "
+            "Keenable 20%]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -316,7 +328,7 @@ class HandlerExaMixin:
         return True
 
     def _pick_online_source(self) -> str:
-        """Pick the primary Online source using the 60/20/20 weights."""
+        """Pick the primary Online source using the 20/20/40/20 weights."""
         roll = random.random()
         cumulative = 0.0
         for source, weight in ONLINE_SOURCE_WEIGHTS:
@@ -335,6 +347,8 @@ class HandlerExaMixin:
             return False, "Google AI Mode did not return a complete answer."
         if source == "exa":
             return self._try_exa_answer(question, resolved)
+        if source == "keenable":
+            return self._try_keenable_answer(question, resolved)
         return self._try_parallel_ai_answer(question, resolved)
 
     def _run_exa_question(self, question: str) -> None:
@@ -363,7 +377,7 @@ class HandlerExaMixin:
         sources = (primary,) + ONLINE_FALLBACK_ORDER[primary]
         self._sse_text(
             "log",
-            "[online: 60/20/20 weighting selected "
+            "[online: 20/20/40/20 weighting selected "
             f"{ONLINE_SOURCE_LABELS[primary]} first]",
         )
         errors: list[str] = []
@@ -385,8 +399,8 @@ class HandlerExaMixin:
         message = (
             errors[-1]
             if errors
-            else "Google AI Mode, Exa, and Parallel AI all failed to "
-            "return an answer."
+            else "Google AI Mode, Exa, Parallel AI, and Keenable all "
+            "failed to return an answer."
         )
 
         self._sse_text("output", f"\n{message}\n")
@@ -453,6 +467,74 @@ class HandlerExaMixin:
                 "trying the other online source]",
             )
             return False, f"Parallel AI answer generation failed: {exc}"
+
+        state.latest_answer = answer
+        state.latest_sources = []
+        metrics["context_tokens"] = chat.estimate_tokens(prompt)
+        metrics["trunks"] = len(cards)
+        metrics["candidates"] = len(cards)
+        state.latest_benchmark = metrics
+        state.record_turn(question, resolved, answer)
+        return True, ""
+
+    def _try_keenable_answer(
+        self, question: str, resolved: str
+    ) -> tuple[bool, str]:
+        """Try Keenable; return (answered, error_message)."""
+        state = self.state
+        self._sse_text("log", "[online: trying Keenable]")
+        try:
+            cards = keenable_web_search(
+                resolved,
+                num_results=KEENABLE_SEARCH_RESULTS,
+                on_progress=lambda text: self._sse_text("log", text),
+            )
+        except KeenableMCPError as exc:
+            self._sse_text(
+                "log",
+                f"[online: Keenable failed: {exc}; trying the other "
+                "online source]",
+            )
+            return False, f"Keenable search failed: {exc}"
+
+        if not cards:
+            self._sse_text(
+                "log",
+                "[online: Keenable returned no web results; trying the "
+                "other online source]",
+            )
+            return False, "Keenable returned no web results for this question."
+
+        for card in cards:
+            self._sse_text(
+                "log",
+                f"[keenable: {card.get('title', '')} — "
+                f"{card.get('link', '')}]",
+            )
+
+        prompt = keenable_answer_prompt(resolved, cards)
+        self._sse_answer_source(
+            source="keenable",
+            label="Keenable web search",
+            model=KEENABLE_ANSWER_MODEL,
+            detail="Answer produced from fresh Keenable web results",
+        )
+        metrics: dict = {}
+        try:
+            answer = chat.stream_answer(
+                prompt,
+                model=KEENABLE_ANSWER_MODEL,
+                metrics=metrics,
+                emit=lambda text: self._sse_text("delta", text),
+                think=False,
+            )
+        except Exception as exc:
+            self._sse_text(
+                "log",
+                f"[online: Keenable answer generation failed: {exc}; "
+                "trying the other online source]",
+            )
+            return False, f"Keenable answer generation failed: {exc}"
 
         state.latest_answer = answer
         state.latest_sources = []

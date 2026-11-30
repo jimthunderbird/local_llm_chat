@@ -1,0 +1,11 @@
+knowlege {
+  Point any MCP-compatible client at https://api.keenable.ai/mcp for web search and page-fetch tools.
+
+  Reference: https://docs.keenable.ai/mcp-server
+}
+
+api_key: {directory_of_this_prompt}/../.chat/keenable
+
+task (completed) {
+  learn from ./parallel_ai.prompt, create /keenable ask <question>, when calling the keenable mcp server, use api key {api_key}
+}
