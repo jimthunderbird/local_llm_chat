@@ -11,9 +11,12 @@ from .exa import (
     exa_answer_prompt,
     exa_answer_search,
     exa_result_images,
+    exa_result_videos,
     exa_web_search,
     is_amazon_product_question,
+    is_exa_limit_error,
     is_image_question,
+    is_youtube_video_question,
 )
 
 
@@ -136,6 +139,32 @@ class HandlerExaMixin:
         """Leave Exa when another chat scope takes over."""
         self.state.exa_mode = False
 
+    def _fallback_to_research_with_news(self, question: str) -> bool:
+        """Answer online when Exa's rate/quota allowance is exhausted.
+
+        This mirrors entering ``/research_with_the_news <question>``: the
+        Exa mode is left, the news-research mode is enabled, and the question
+        is researched directly. Returns False when there is no question.
+        """
+        question = " ".join(str(question or "").split())
+        if not question:
+            return False
+        state = self.state
+        was_on = bool(state.research_with_news_mode)
+        self._sse_text(
+            "log",
+            "[exa: rate/quota limit reached; falling back to "
+            f"/research_with_the_news {question!r}]",
+        )
+        state.exa_mode = False
+        state.research_with_news_mode = True
+        self._leave_code_meditate_mode()
+        self._sse("meta", state.snapshot())
+        if not was_on:
+            self._reset_research_with_the_news_context()
+        self._run_research_with_the_news(question, initial=True)
+        return True
+
     def _run_exa_search(self, keyword: str) -> None:
         self._sse_text(
             "log", f"[exa: searching the web for {keyword!r} with web_search_exa]"
@@ -150,6 +179,9 @@ class HandlerExaMixin:
                 ),
             )
         except ExaMCPError as exc:
+            if is_exa_limit_error(exc):
+                self._fallback_to_research_with_news(keyword)
+                return
             self._sse_text("error", f"\n/exa: {exc}\n")
             return
 
@@ -239,6 +271,9 @@ class HandlerExaMixin:
                 ),
             )
         except ExaMCPError as exc:
+            if is_exa_limit_error(exc):
+                self._fallback_to_research_with_news(resolved)
+                return
             message = f"Exa search failed: {exc}"
             self._sse_text("output", f"\n{message}\n")
             state.latest_answer = message
@@ -358,6 +393,26 @@ class HandlerExaMixin:
                     "log", f"[exa: extracted {len(images)} image(s)]"
                 )
                 state.latest_answer = answer
+        if is_youtube_video_question(question):
+            videos = exa_result_videos(cards)
+            if videos:
+                self._sse(
+                    "videos",
+                    {
+                        "items": videos,
+                        "keyword": resolved,
+                        "heading": "YouTube videos",
+                        "note": (
+                            f"{len(videos)} result"
+                            f"{'' if len(videos) == 1 else 's'}"
+                        ),
+                        "has_more": False,
+                    },
+                )
+                self._sse_text(
+                    "log",
+                    f"[exa: extracted {len(videos)} YouTube video(s)]",
+                )
         state.record_turn(question, resolved, answer)
 
     def _run_exa_ask(self, question: str) -> None:
@@ -399,6 +454,7 @@ class HandlerExaMixin:
             target=report_progress, daemon=True
         )
         progress_thread.start()
+        limit_fallback = ""
         try:
             cards = exa_answer_search(
                 resolved,
@@ -415,16 +471,24 @@ class HandlerExaMixin:
                 ),
             )
         except ExaMCPError as exc:
-            message = f"Exa search failed: {exc}"
-            self._sse_text("output", f"\n{message}\n")
-            state.latest_answer = message
-            state.latest_sources = []
-            state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
-            return
+            if is_exa_limit_error(exc):
+                limit_fallback = resolved
+            else:
+                limit_fallback = ""
+                message = f"Exa search failed: {exc}"
+                self._sse_text("output", f"\n{message}\n")
+                state.latest_answer = message
+                state.latest_sources = []
+                state.latest_benchmark = None
+                state.record_turn(question, resolved, message)
+                return
         finally:
             stop_progress.set()
             progress_thread.join(timeout=0.2)
+
+        if limit_fallback:
+            self._fallback_to_research_with_news(limit_fallback)
+            return
 
         if not cards:
             message = (

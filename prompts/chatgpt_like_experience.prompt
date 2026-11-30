@@ -2,7 +2,19 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
-task.render_image (completed) {
+task.tool.youtube_video.enhance (completed) {
+  if the question is about videos, assuming it is youtube videos
+}
+
+task.daily_limit_fallback (completed) {
+  if exa's limit is hit, fall back to /research_with_the_news <question>
+}
+
+task.tool.youtube_video (completed) {
+  if the question is about youtube videos, extract the videos from the search result, display its thumbnail, when clicking on the thumbnail, it should then open the video in the existing video loader modal
+}
+
+task.tool.render_image (completed) {
   if the question is about images, extract the images from the search result
 }
 

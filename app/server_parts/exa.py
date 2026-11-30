@@ -60,6 +60,25 @@ _EXA_NON_RETRYABLE_MARKERS = (
     "exa_api_key",
 )
 
+# A limit error is different from a bad key or a forbidden request. When the
+# anonymous daily allowance is exhausted, the chat should keep working by
+# falling back to /research_with_the_news instead of showing an Exa error.
+EXA_LIMIT_MARKERS = (
+    "rate limit",
+    "rate-limit",
+    "too many requests",
+    "quota",
+    "429",
+    "daily limit",
+    "daily usage",
+    "usage limit",
+    "limit reached",
+    "limit exceeded",
+    "exceeded your",
+    "out of credits",
+    "free tier",
+)
+
 EXA_SETUP_HELP = (
     "Exa MCP is unavailable. The hosted server is "
     f"{EXA_MCP_DEFAULT_URL} and works anonymously with rate limits. "
@@ -272,6 +291,83 @@ def exa_result_images(cards: list[dict], limit: int = 6) -> list[dict]:
     return images
 
 
+YOUTUBE_DOMAINS = ("youtube.com", "www.youtube.com", "youtu.be")
+YOUTUBE_QUESTION_PATTERN = re.compile(r"\byoutube\b", re.IGNORECASE)
+YOUTUBE_VIDEO_NOUN_PATTERN = re.compile(
+    r"\b(?:videos?|clips?|shorts?|footage)\b", re.IGNORECASE
+)
+VIDEO_REQUEST_PATTERN = re.compile(
+    r"\b(?:show|find|give|see|watch|list|recommend|search|"
+    r"looking\s+for|best|top|good)\b",
+    re.IGNORECASE,
+)
+VIDEO_TECHNICAL_PATTERN = re.compile(
+    r"\b(?:videos?)\s+(?:codecs?|encoders?|decoders?|encoding|"
+    r"decoding|compression|processing|editing|formats?|resolution|"
+    r"quality|players?|streaming|conferencing|generation|synthesis|"
+    r"recognition|analytics?|surveillance)\b",
+    re.IGNORECASE,
+)
+YOUTUBE_VIDEO_ID_PATTERN = re.compile(
+    r"(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|"
+    r"shorts/|embed/|live/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+    re.IGNORECASE,
+)
+
+def is_youtube_video_question(text: str) -> bool:
+    """Whether a question asks to see videos.
+
+    Any request for videos is treated as a YouTube request, even when the
+    question does not spell out "YouTube". Technical video topics such as
+    codecs, encoding, or video processing are excluded unless YouTube is
+    named explicitly.
+    """
+    value = " ".join(str(text or "").split())
+    if not YOUTUBE_VIDEO_NOUN_PATTERN.search(value):
+        return False
+    if YOUTUBE_QUESTION_PATTERN.search(value):
+        return True
+    if VIDEO_TECHNICAL_PATTERN.search(value):
+        return False
+    return bool(VIDEO_REQUEST_PATTERN.search(value))
+
+def _youtube_video_id(value: object) -> str:
+    match = YOUTUBE_VIDEO_ID_PATTERN.search(str(value or ""))
+    return match.group(1) if match else ""
+
+def exa_result_videos(cards: list[dict], limit: int = 6) -> list[dict]:
+    """Extract YouTube video cards from Exa search results."""
+    videos: list[dict] = []
+    seen: set[str] = set()
+    for card in cards or []:
+        if len(videos) >= limit:
+            break
+        link = str(card.get("link") or "")
+        video_id = _youtube_video_id(link)
+        if not video_id:
+            details = str(card.get("details") or card.get("summary") or "")
+            video_id = _youtube_video_id(details)
+        if not video_id or video_id in seen:
+            continue
+        seen.add(video_id)
+        title = " ".join(str(card.get("title") or "").split())
+        thumbnail = str(card.get("image") or "").strip()
+        videos.append(
+            {
+                "id": video_id,
+                "title": title or f"YouTube video {video_id}",
+                "duration": 0,
+                "channel": "",
+                "thumbnail": thumbnail,
+                "upload_date": "",
+                "published": "",
+                "published_text": "",
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+            }
+        )
+    return videos
+
+
 def _exa_mcp_config() -> dict:
     """Resolve the Exa MCP transport and optional credentials."""
     path = Path(
@@ -381,6 +477,12 @@ def _exa_error_is_global(exc: Exception) -> bool:
     """Whether an Exa error applies to every tool, so retries cannot help."""
     message = str(exc).lower()
     return any(marker in message for marker in _EXA_NON_RETRYABLE_MARKERS)
+
+
+def is_exa_limit_error(exc: Exception) -> bool:
+    """Whether an Exa failure is a rate/quota/daily-limit error."""
+    message = str(exc).lower()
+    return any(marker in message for marker in EXA_LIMIT_MARKERS)
 
 
 def _exa_call_tool(name: str, arguments: dict) -> dict:
@@ -692,11 +794,13 @@ def exa_answer_search(
     """
     last_error: ExaMCPError | None = None
     image_question = is_image_question(question)
-    include_domains: list[str] | None = (
-        list(AMAZON_DOMAINS)
-        if is_amazon_product_question(question)
-        else None
-    )
+    youtube_question = is_youtube_video_question(question)
+    if is_amazon_product_question(question):
+        include_domains: list[str] | None = list(AMAZON_DOMAINS)
+    elif youtube_question:
+        include_domains = list(YOUTUBE_DOMAINS)
+    else:
+        include_domains = None
     # Image questions need result metadata that lite searches sometimes omit,
     # so use the full search type and ask for a few more pages to gather a
     # useful set of pictures.
