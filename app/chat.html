@@ -357,6 +357,78 @@
     border-radius: 6px;
     background: #fff;
   }
+  .image-carousel { margin: 12px 0 16px; }
+  .image-carousel[hidden] { display: none; }
+  .image-carousel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 7px;
+    color: var(--dim);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+  }
+  .image-carousel-head .grow { flex: 1; }
+  .image-carousel-nav {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    background: #101a26;
+    color: var(--accent-2);
+    border: 1px solid #2d4d68;
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .image-carousel-nav:hover:not(:disabled) { background: #1a2c3d; border-color: #3d6b8f; }
+  .image-carousel-nav:disabled { opacity: .35; cursor: default; }
+  .image-carousel-track {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 5px;
+    scrollbar-width: thin;
+  }
+  .image-carousel-card {
+    flex: 0 0 220px;
+    scroll-snap-align: start;
+    background: #0f1721;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .image-carousel-image-link { display: block; background: #0a0e13; }
+  .image-carousel-card img {
+    display: block;
+    width: 100%;
+    height: 140px;
+    object-fit: cover;
+    background: #0a0e13;
+  }
+  .image-carousel-caption {
+    padding: 6px 8px 2px;
+    color: var(--text);
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .image-carousel-card .image-carousel-source {
+    display: block;
+    padding: 0 8px 8px;
+    color: var(--accent-2);
+    font-size: 10.5px;
+    text-decoration: none;
+  }
+  .image-carousel-card .image-carousel-source:hover { text-decoration: underline; }
+  @media (max-width: 700px) {
+    .image-carousel-card { flex-basis: 170px; }
+    .image-carousel-card img { height: 110px; }
+  }
   .markdown table {
     width: auto;
     min-width: 45%;
@@ -5699,7 +5771,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online uses /exa web search; Local answers from the local corpus">
+             title="Online uses Google AI Mode first, then Exa; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -9191,6 +9263,8 @@ function makeEntry(kind, options = {}) {
     systemDesignError: "",
     helpCommands: [],
     helpKeyboard: [],
+    galleryImages: [],
+    galleryEl: document.createElement("div"),
     dictionaryHistoryItems: [],
     videos: [],
     videosKeyword: "",
@@ -9302,6 +9376,10 @@ function makeEntry(kind, options = {}) {
   if (entry.clickable) markdownEl.dataset.clickable = "true";
   entry.markdownEl = markdownEl;
   entry.bodyEl.appendChild(markdownEl);
+
+  entry.galleryEl.className = "image-carousel";
+  entry.galleryEl.hidden = true;
+  entry.bodyEl.appendChild(entry.galleryEl);
 
   const wordCountEl = document.createElement("div");
   wordCountEl.className = "answer-word-count";
@@ -9471,6 +9549,7 @@ function renderEntry(entry) {
   }
 
   renderAnswerWordCount(entry);
+  renderGallery(entry);
   renderResearchSources(entry);
 
   entry.choicesEl.textContent = "";
@@ -13399,6 +13478,17 @@ function normalizeVideoItems(rawItems) {
     .filter((item) => item.id && item.url);
 }
 
+function normalizeGalleryItems(rawItems) {
+  return (Array.isArray(rawItems) ? rawItems : [])
+    .map((item) => ({
+      url: String(item?.url || "").trim(),
+      title: String(item?.title || "Image").trim(),
+      source: String(item?.source || "").trim(),
+    }))
+    .filter((item) => /^https?:\/\//i.test(item.url))
+    .slice(0, 12);
+}
+
 function normalizeMathtutorSession(raw) {
   if (!raw || typeof raw !== "object" || !raw.id) return null;
   const documents = (Array.isArray(raw.documents) ? raw.documents : [])
@@ -16085,6 +16175,103 @@ function makeVideoCard(item, playlistEntry) {
   if (!item.noThumbnail) card.appendChild(thumb);
   card.appendChild(meta);
   return card;
+}
+
+function renderGallery(entry) {
+  const container = entry.galleryEl;
+  if (!container) return;
+  container.textContent = "";
+  const items = Array.isArray(entry.galleryImages) ? entry.galleryImages : [];
+  if (!items.length) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+
+  const head = document.createElement("div");
+  head.className = "image-carousel-head";
+  const label = document.createElement("span");
+  label.textContent = "Images";
+  head.appendChild(label);
+  const spacer = document.createElement("span");
+  spacer.className = "grow";
+  head.appendChild(spacer);
+
+  const track = document.createElement("div");
+  track.className = "image-carousel-track";
+  track.setAttribute("role", "list");
+
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = "image-carousel-card";
+    card.setAttribute("role", "listitem");
+
+    const imageLink = document.createElement("a");
+    imageLink.className = "image-carousel-image-link";
+    imageLink.href = item.url;
+    imageLink.target = "_blank";
+    imageLink.rel = "noopener noreferrer";
+    imageLink.title = `Open image in a new tab: ${item.title}`;
+    imageLink.addEventListener("click", (event) => event.stopPropagation());
+
+    const image = document.createElement("img");
+    image.src = item.url;
+    image.alt = item.title || "Image";
+    image.loading = "lazy";
+    image.referrerPolicy = "no-referrer";
+    image.addEventListener("error", () => card.remove(), { once: true });
+    imageLink.appendChild(image);
+    card.appendChild(imageLink);
+
+    const caption = document.createElement("div");
+    caption.className = "image-carousel-caption";
+    caption.textContent = item.title || "Image";
+    caption.title = item.title || "Image";
+    card.appendChild(caption);
+
+    if (item.source) {
+      const sourceLink = document.createElement("a");
+      sourceLink.className = "image-carousel-source";
+      sourceLink.href = item.source;
+      sourceLink.target = "_blank";
+      sourceLink.rel = "noopener noreferrer";
+      sourceLink.textContent = "Source ↗";
+      sourceLink.title = item.source;
+      sourceLink.addEventListener("click", (event) => event.stopPropagation());
+      card.appendChild(sourceLink);
+    }
+    track.appendChild(card);
+  }
+
+  if (items.length > 1) {
+    const prev = document.createElement("button");
+    prev.type = "button";
+    prev.className = "image-carousel-nav";
+    prev.textContent = "‹";
+    prev.title = "Scroll images left";
+    prev.setAttribute("aria-label", "Scroll images left");
+    prev.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      track.scrollBy({ left: -240, behavior: "smooth" });
+    });
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "image-carousel-nav";
+    next.textContent = "›";
+    next.title = "Scroll images right";
+    next.setAttribute("aria-label", "Scroll images right");
+    next.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      track.scrollBy({ left: 240, behavior: "smooth" });
+    });
+    head.appendChild(prev);
+    head.appendChild(next);
+  }
+
+  container.appendChild(head);
+  container.appendChild(track);
 }
 
 function renderVideoResults(entry) {
@@ -24128,7 +24315,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "exa web search"
+    ? "Online: Google AI Mode"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24137,7 +24324,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions use fresh Exa MCP web-search results as context"
+    ? "Questions use Google AI Mode first, then fall back to fresh Exa web-search results"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24190,7 +24377,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `exa web search · ${modelLabel} · /help`
+    ? `online · Google AI Mode → Exa fallback · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24207,7 +24394,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: /exa web search is on"
+      ? "Online mode: Google AI Mode first, Exa fallback"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -24957,6 +25144,10 @@ function submitText(text, fromChoice = false) {
       entry.dictionaryHistoryItems = Array.isArray(data?.items)
         ? data.items
         : [];
+      scheduleRender(entry);
+    },
+    gallery: (data) => {
+      entry.galleryImages = normalizeGalleryItems(data?.items);
       scheduleRender(entry);
     },
     videos: (data) => {
@@ -27082,7 +27273,7 @@ function renderWelcome(state) {
   const model = displayModelName(state?.models?.chat);
   const historyCount = state?.history_count ?? 0;
   const scopeLine = state?.exa_mode
-    ? `online · Exa web search · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
+    ? `online · Google AI Mode → Exa fallback · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
     : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
   pre.innerHTML =
     `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +

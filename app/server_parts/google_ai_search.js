@@ -51,6 +51,12 @@ const userAgent =
 const captureScreenshotEnabled = process.env.GOOGLE_AI_SCREENSHOT === "1";
 const forceNewThread = String(process.argv[4] || "auto") === "new";
 const AI_THREAD_TTL_MS = 30 * 60 * 1000;
+const wantsImages =
+  /\b(?:images?|photos?|pictures?)\b/i.test(question) ||
+  (
+    /^\s*(?:tell me about|what is|what are|who is|who was|describe|where is|show me)\b/i.test(question) &&
+    !/\b(?:code|function|algorithm|python|javascript|rust|golang|php|sql|error|stock|price|news|translate|math|equation)\b/i.test(question)
+  );
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const steps = [];
@@ -370,7 +376,7 @@ async function main() {
     const blockedUrls = [
       "*.woff", "*.woff2", "*.ttf", "*.otf", "*.mp4", "*.webm",
     ];
-    if (!captureScreenshotEnabled) {
+    if (!captureScreenshotEnabled && !wantsImages) {
       blockedUrls.push(
         "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.svg"
       );
@@ -461,6 +467,12 @@ async function main() {
     const baselineSourceKeys = new Set(
       baselineSources.map((item) => `${item.url}|${item.title}`)
     );
+    const baselineCarousel = wantsImages
+      ? await extractCarouselImages({ scroll: false })
+      : [];
+    const baselineCarouselUrls = new Set(
+      baselineCarousel.map((item) => item.url)
+    );
     const submitted = await submitFollowup(question);
     let followupWait = null;
     if (submitted) {
@@ -489,6 +501,18 @@ async function main() {
         (item) => !baselineSourceKeys.has(`${item.url}|${item.title}`)
       );
       step(`Found ${newSources.length} new source link(s) for the follow-up.`);
+
+      let carouselImages = [];
+      if (wantsImages) {
+        step("Capturing carousel images for the follow-up answer.");
+        const allCarousel = await extractCarouselImages();
+        carouselImages = allCarousel.filter(
+          (item) => !baselineCarouselUrls.has(item.url)
+        );
+        step(
+          `Captured ${carouselImages.length} new carousel image(s) for the follow-up.`
+        );
+      }
 
       let screenshot = "";
       if (captureScreenshotEnabled) {
@@ -522,6 +546,7 @@ async function main() {
         answer_complete: Boolean(followupWait.complete),
         code_blocks: codeBlocks,
         sources: newSources,
+        carousel_images: carouselImages,
       });
       return;
     }
@@ -702,6 +727,64 @@ async function main() {
         if (blocks.length >= 20) break;
       }
       return { answer, blocks };
+    })()`);
+  }
+
+  async function extractCarouselImages({ scroll = true } = {}) {
+    if (scroll) {
+      await evaluate(
+        "window.scrollTo(0, document.body.scrollHeight); " +
+        "document.querySelectorAll('main,[role=main],div').forEach((el) => {" +
+        "if (el.scrollHeight > el.clientHeight + 50) el.scrollTop = el.scrollHeight;" +
+        "});"
+      );
+      await sleep(800);
+    }
+    return await evaluate(`(() => {
+      const root = document.querySelector('main') || document.body;
+      const output = [];
+      const seen = new Set();
+      const add = (url, title, source) => {
+        const value = String(url || '').trim();
+        if (!value || !(
+          value.startsWith('http://') || value.startsWith('https://')
+        )) return;
+        if (seen.has(value)) return;
+        seen.add(value);
+        output.push({
+          url: value,
+          title: String(title || 'Image').trim().slice(0, 200),
+          source: String(source || '').trim(),
+        });
+      };
+      for (const img of root.querySelectorAll('img')) {
+        const rect = img.getBoundingClientRect();
+        if (rect.width < 80 || rect.height < 50) continue;
+        const srcset = String(img.getAttribute('srcset') || '').trim();
+        const srcsetUrl = srcset ? srcset.split(',')[0].trim().split(' ')[0] : '';
+        const url = img.currentSrc || img.src ||
+          img.getAttribute('data-src') || srcsetUrl;
+        const source = img.closest('a') ? img.closest('a').href : '';
+        add(url, img.alt || img.title || '', source);
+      }
+      for (const element of root.querySelectorAll('*')) {
+        const background = getComputedStyle(element).backgroundImage || '';
+        if (!background.includes('url(')) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.width < 80 || rect.height < 50) continue;
+        const start = background.indexOf('url(') + 4;
+        let end = background.indexOf(')', start);
+        if (end < 0) continue;
+        let url = background.slice(start, end).trim();
+        url = url.replace(/^["']/, '').replace(/["']$/, '');
+        add(
+          url,
+          element.getAttribute('aria-label') ||
+            element.getAttribute('title') || '',
+          element.closest('a') ? element.closest('a').href : ''
+        );
+      }
+      return output.slice(0, 12);
     })()`);
   }
 
@@ -1186,6 +1269,13 @@ async function main() {
   const sources = await extractSourceLinks();
   step(`Found ${Array.isArray(sources) ? sources.length : 0} source link(s).`);
 
+  let carouselImages = [];
+  if (wantsImages) {
+    step("Capturing image carousel images from the AI Mode page.");
+    carouselImages = await extractCarouselImages();
+    step(`Captured ${carouselImages.length} carousel image(s).`);
+  }
+
   let screenshot = "";
   if (captureScreenshotEnabled) {
     step("Capturing a screenshot of the AI Mode answer.");
@@ -1209,6 +1299,7 @@ async function main() {
     answer_complete: Boolean(answerWait.complete),
     code_blocks: Array.isArray(codeBlocks) ? codeBlocks : [],
     sources: Array.isArray(sources) ? sources : [],
+    carousel_images: carouselImages,
   });
 }
 

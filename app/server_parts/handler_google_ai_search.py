@@ -46,5 +46,12 @@ class HandlerGoogleAISearchMixin:
             )
             return
         self._sse_text("delta", answer + "\n")
+        images = result.get("images")
+        if isinstance(images, list) and images:
+            self._sse("gallery", {"items": images})
+            self._sse_text(
+                "log",
+                f"[google_ai_search: {len(images)} carousel image(s)]",
+            )
         self.state.latest_answer = answer
         self.state.latest_sources = []

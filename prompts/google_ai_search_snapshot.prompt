@@ -1,3 +1,19 @@
+task.cleanup_screenshots (completed) {
+  do we clean up the screenshots that capture the answer in google ai search?
+  if not, please make sure to clean them up after the answer is completely displayed in the chat
+}
+
+task.capture_image_carousel (completed) {
+  Typing a natural-language question directly into Google AI Mode automatically returns an overview paired with image carousel.
+  Please capture the carousel and render the carousel nicely.
+}
+
+task.display_images (completed) {
+  question: "tell me about china basin, with 2 images"
+  expect: we will have the answer together with images displayed nicely in the chat
+  actual: no images are displayed
+}
+
 task.google_ai_mode_chat_session (completed) {
   I would like to ask follow up questions based on the current google ai mode session, will that be possible? If possible, please do so!
 }

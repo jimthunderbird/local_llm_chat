@@ -15,10 +15,33 @@ reported to the chat so the user can see what happened.
 from __future__ import annotations
 
 from .core import *
+from .exa import ExaMCPError, exa_advanced_search, exa_result_images
 
 GOOGLE_AI_DIR = chat.CHAT_DIR / "google_ai_search"
 GOOGLE_AI_SCRIPT = Path(__file__).with_name("google_ai_search.js")
 OCR_SCRIPT = Path(__file__).with_name("ocr_image.swift")
+_SCREENSHOT_CLEANUP_LOCK = threading.Lock()
+
+
+def _keep_screenshots() -> bool:
+    return os.environ.get(
+        "GOOGLE_AI_KEEP_SCREENSHOTS", "0"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _cleanup_screenshots() -> int:
+    """Delete captured AI Mode screenshots after the answer is extracted."""
+    if _keep_screenshots():
+        return 0
+    removed = 0
+    with _SCREENSHOT_CLEANUP_LOCK:
+        for path in GOOGLE_AI_DIR.glob("*.png"):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 URL_PATTERN = re.compile(
     r"https?://[^\s<>\"'\]}]+", re.IGNORECASE
@@ -531,7 +554,7 @@ def clean_ai_mode_answer(raw: str, question: str = "") -> str:
     return formatted.strip()
 
 
-CACHE_VERSION = 8
+CACHE_VERSION = 11
 
 
 def _normalize_code_language(value: object) -> str:
@@ -590,6 +613,140 @@ def _insert_code_blocks(answer: str, code_blocks: object) -> tuple[str, int]:
     answer = re.sub(r"\[\[GOOGLE_AI_CODE_BLOCK_\d+\]\]", "", answer)
     answer = re.sub(r"\n{3,}", "\n\n", answer)
     return answer.strip(), inserted
+
+
+IMAGE_REQUEST_COUNT_RE = re.compile(
+    r"\b(\d+)\s+(?:images?|photos?|pictures?)\b", re.IGNORECASE
+)
+IMAGE_NOUN_RE = re.compile(
+    r"\b(?:images?|photos?|pictures?)\b", re.IGNORECASE
+)
+IMAGE_ACTION_RE = re.compile(
+    r"\b(?:with|show|include|display|give|find|add|need|want)\b",
+    re.IGNORECASE,
+)
+INFO_QUESTION_RE = re.compile(
+    r"^\s*(?:tell me about|what is|what are|who is|who was|describe|where is|show me)\b",
+    re.IGNORECASE,
+)
+NON_IMAGE_QUESTION_RE = re.compile(
+    r"\b(?:code|function|algorithm|python|javascript|rust|golang|php|sql|"
+    r"error|stock|price|news|translate|math|equation)\b",
+    re.IGNORECASE,
+)
+
+
+def _requested_image_count(question: str) -> int:
+    match = IMAGE_REQUEST_COUNT_RE.search(question)
+    if match:
+        try:
+            return max(1, min(int(match.group(1)), 6))
+        except ValueError:
+            return 3
+    if IMAGE_NOUN_RE.search(question) and IMAGE_ACTION_RE.search(question):
+        return 3
+    if (
+        INFO_QUESTION_RE.search(question)
+        and not NON_IMAGE_QUESTION_RE.search(question)
+    ):
+        return 6
+    return 0
+
+
+def _image_query(question: str) -> str:
+    query = re.sub(
+        r"(?i)\b(?:with|including)\s+\d+\s+(?:images?|photos?|pictures?)\b",
+        "",
+        question,
+    )
+    query = re.sub(
+        r"(?i)\b(?:with|including)\s+(?:images?|photos?|pictures?)\b",
+        "",
+        query,
+    )
+    query = re.sub(
+        r"(?i)\b(?:show|give|include|display|add)\s+(?:me\s+)?"
+        r"(?:\d+\s+)?(?:images?|photos?|pictures?)\b(?:\s+of)?",
+        "",
+        query,
+    )
+    query = IMAGE_REQUEST_COUNT_RE.sub("", query)
+    query = re.sub(r"(?i)\s+with\s*$", "", query)
+    query = re.sub(r"\s+", " ", query).strip(" ,.;:")
+    return query or question
+
+
+def _lookup_images(query: str, count: int) -> tuple[list[dict], str]:
+    try:
+        cards = exa_advanced_search(
+            query,
+            num_results=max(6, count * 2),
+            search_type="auto",
+        )
+        return exa_result_images(cards, limit=count), ""
+    except Exception as exc:
+        # Image lookup is supplementary; never break the answer for it.
+        return [], str(exc)
+
+
+def _normalize_images(images: object, limit: int) -> list[dict]:
+    if not isinstance(images, list):
+        return []
+    output: list[dict] = []
+    seen: set[str] = set()
+    for item in images:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url or not re.match(r"^https?://", url, re.IGNORECASE):
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        output.append(
+            {
+                "url": url,
+                "title": " ".join(str(item.get("title") or "Image").split()),
+                "source": str(item.get("source") or "").strip(),
+            }
+        )
+        if len(output) >= limit:
+            break
+    return output
+
+
+def _format_images_markdown(images: object) -> str:
+    if not isinstance(images, list):
+        return ""
+    blocks: list[str] = []
+    for item in images:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url or not re.match(r"^https?://", url, re.IGNORECASE):
+            continue
+        title = " ".join(str(item.get("title") or "Image").split())
+        title = title.replace("[", "(").replace("]", ")")
+        image_url = (
+            url.replace(" ", "%20")
+            .replace("(", "%28")
+            .replace(")", "%29")
+            .replace("[", "%5B")
+            .replace("]", "%5D")
+        )
+        block = f"![{title}]({image_url})"
+        source = str(item.get("source") or "").strip()
+        if source:
+            source_url = (
+                source.replace(" ", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29")
+            )
+            block += f"\n\n[Source: {title}]({source_url})"
+        blocks.append(block)
+    if not blocks:
+        return ""
+    return "### Images\n\n" + "\n\n".join(blocks)
 
 
 def _format_sources_markdown(sources: object) -> str:
@@ -776,6 +933,7 @@ def google_ai_search(
             "blocked": False,
             "cached": True,
             "complete": True,
+            "images": [],
             "steps": steps,
         }
 
@@ -790,6 +948,13 @@ def google_ai_search(
         log=log,
         mode="new" if force_new else "auto",
     )
+    removed_screenshots = _cleanup_screenshots()
+    if removed_screenshots:
+        add_step(
+            f"Cleaned up {removed_screenshots} AI Mode screenshot(s) after "
+            "capturing the answer."
+        )
+        result["screenshot"] = ""
 
     if not result.get("ok"):
         reason = str(result.get("error") or "Headless Chrome failed")
@@ -848,6 +1013,37 @@ def google_ai_search(
         add_step(
             f"Inserted {inserted_code_blocks} fenced code block(s)."
         )
+    requested_images = _requested_image_count(question)
+    images: list[dict] = []
+    if requested_images:
+        add_step(
+            f"Question asked for {requested_images} image(s); preparing carousel."
+        )
+        images = _normalize_images(
+            result.get("carousel_images"), requested_images
+        )
+        if images:
+            add_step(
+                f"Captured {len(images)} carousel image(s) from Google AI Mode."
+            )
+        else:
+            add_step(
+                "Google AI Mode exposed no carousel images; looking up images."
+            )
+            fallback_images, image_error = _lookup_images(
+                _image_query(question), requested_images
+            )
+            images = _normalize_images(fallback_images, requested_images)
+            if images:
+                add_step(
+                    f"Prepared {len(images)} image(s) for the carousel."
+                )
+            else:
+                add_step(
+                    "No images were found"
+                    + (f": {image_error}" if image_error else ".")
+                )
+
     sources_markdown = _format_sources_markdown(result.get("sources"))
     if sources_markdown:
         answer = answer.rstrip() + "\n\n" + sources_markdown
@@ -879,6 +1075,7 @@ def google_ai_search(
         "cached": False,
         "complete": answer_complete,
         "followup": bool(result.get("followup")),
+        "images": images,
         "screenshot": str(result.get("screenshot") or ""),
         "ai_mode_available": True,
         "blocked": False,

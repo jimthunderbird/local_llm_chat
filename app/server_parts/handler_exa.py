@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .core import *
+from .google_ai_search import google_ai_search
 from .exa import (
     EXA_ANSWER_MODEL,
     EXA_SEARCH_RESULTS,
@@ -42,7 +43,7 @@ class HandlerExaMixin:
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nExa mode is off; local chat is back.\n",
+                "\nOnline mode is off; local chat is back.\n",
             )
             return
 
@@ -90,12 +91,11 @@ class HandlerExaMixin:
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nExa mode is on. Questions are answered from fresh web "
-                "results through the Exa MCP server; /exa search <keyword> "
-                "lists raw results and /exa ask <question> answers with "
-                "web_search_advanced_exa. Exa works anonymously with rate "
-                "limits; set EXA_API_KEY or .chat/exa_mcp.json for more. Use "
-                "/exa off to return to normal chat.\n",
+                "\nOnline mode is on. Ordinary questions use Google AI Mode "
+                "first, then fall back to Exa web search when Google does "
+                "not return a complete answer. /exa search <keyword> and "
+                "/exa ask <question> still use Exa directly. Use /exa off to "
+                "return to local chat.\n",
             )
             return
 
@@ -127,7 +127,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[exa: mode on; web search through https://mcp.exa.ai/mcp]",
+            "[online: Google AI Mode first; Exa fallback enabled]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -235,6 +235,58 @@ class HandlerExaMixin:
                 "output", f"\n/exa: no web results matched {keyword!r}.\n"
             )
 
+    def _try_google_ai_mode_answer(
+        self, question: str, resolved: str
+    ) -> bool:
+        """Answer from Google AI Mode first; return False to use Exa."""
+        state = self.state
+        self._sse_text(
+            "log",
+            "[online: trying Google AI Mode before the Exa fallback]",
+        )
+        try:
+            result = google_ai_search(
+                resolved,
+                log=lambda text: self._sse_text("log", text),
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            self._sse_text(
+                "log",
+                "[online: Google AI Mode failed: "
+                f"{exc}; falling back to Exa]",
+            )
+            return False
+
+        answer = str(result.get("answer") or "").strip()
+        complete = result.get("complete") is not False
+        if not answer or not complete:
+            reason = str(
+                result.get("reason")
+                or "Google AI Mode returned no complete answer"
+            )
+            self._sse_text(
+                "log",
+                "[online: Google AI Mode did not return a complete answer "
+                f"({reason}); falling back to Exa]",
+            )
+            return False
+
+        self._sse_answer_source(
+            source="google_ai_mode",
+            label="Google AI Mode",
+            model="",
+            detail="Answer produced from the Google AI Mode session",
+        )
+        self._sse_text("delta", answer + "\n")
+        images = result.get("images")
+        if isinstance(images, list) and images:
+            self._sse("gallery", {"items": images})
+        state.latest_answer = answer
+        state.latest_sources = []
+        state.latest_benchmark = None
+        state.record_turn(question, resolved, answer)
+        return True
+
     def _run_exa_question(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -256,6 +308,9 @@ class HandlerExaMixin:
                     f"{resolution.question}]",
                 )
                 resolved = resolution.question
+
+        if self._try_google_ai_mode_answer(question, resolved):
+            return
 
         self._sse_text(
             "log",
@@ -311,6 +366,12 @@ class HandlerExaMixin:
                     f"[exa: {card.get('title', '')} — {card.get('link', '')}]",
                 )
         prompt = exa_answer_prompt(resolved, cards)
+        self._sse_answer_source(
+            source="exa",
+            label="Exa web search",
+            model=EXA_ANSWER_MODEL,
+            detail="Exa fallback answer from fresh web results",
+        )
         metrics: dict = {}
         try:
             answer = chat.stream_answer(

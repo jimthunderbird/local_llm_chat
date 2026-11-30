@@ -2,6 +2,12 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.refactor.default_answer_generation_swith_to_google_ai_search (completed) {
+  refactor:
+  - instead of using exa to get the answer, by default, we should use /google_ai_search <question> to get the answer
+  - only when google ai search did not return the answer we then fall back to /exa
+}
+
 task.learn_the_answer (completed) {
   - when chat mode is Online, in the right hand side of each answer, present a learn button, when click, learn this answer as a piece of knowledge, the knowledge will be stored in {directory_of_this_prompt}/../.chat/articles_cache/ with naming pattern like exa_knowledge_<a unique md5 hash of this knowledge>.<offset>.trunk
   - when the chat mode is "Local", it should also search the exa_knowledge_* trunks 
