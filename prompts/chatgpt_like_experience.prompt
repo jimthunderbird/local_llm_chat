@@ -2,6 +2,14 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.adjust_answer_engine_rebalance (completed) {
+  for each question, make the following:
+  20% change parallel_ai will be used to answer
+  20% chance exa will be used to answer
+  30% chance google ai search will be used to answer
+  30% chance keenable will be used to answer
+}
+
 task.answer.incorrect_question_rewrite (completed) {
   question 1: who is the founder of rust programming language? (this works)
   question 2: when did he born? (the answer seems to think that "he" means "rust")

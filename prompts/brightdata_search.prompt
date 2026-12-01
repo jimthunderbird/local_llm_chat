@@ -1,4 +1,10 @@
 task (completed) {
+  brightdata search result is too long, can we do the following:
+  return top 3 matching urls and its excepts, then use {main_question_llm} to do a summary
+}
+
+task (completed) {
   learn from ./brightdata_image_search.prompt
-  create command /brightdata_search <keyword> using the BrightData MCP with the api token
+  create command /brightdata_search <keyword> using the BrightData MCP with the api tokena
+  requirement: we should not return list of matching urls, we need to return the corresponding Google AI Overview
 }

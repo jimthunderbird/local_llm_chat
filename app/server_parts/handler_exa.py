@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from .core import *
 from .conversation import (
     CONTEXT_ONLY_ANSWER_PROMPT,
@@ -48,10 +50,15 @@ ONLINE_SOURCE_LABELS = {
     "parallel_ai": "Parallel AI",
     "keenable": "Keenable",
 }
-# prompts/chatgpt_like_experience.prompt: every ordinary Online question is
-# answered by Google AI Mode first; if it cannot answer, the fallback order is
-# Keenable, then Parallel AI, then Exa.
-ONLINE_SOURCE_WEIGHTS = (("google_ai_mode", 1.0),)
+# prompts/chatgpt_like_experience.prompt: each ordinary Online question picks
+# a primary engine using these weights.  If that engine cannot answer, the
+# source-specific fallback order below is used.
+ONLINE_SOURCE_WEIGHTS = (
+    ("parallel_ai", 0.20),
+    ("exa", 0.20),
+    ("google_ai_mode", 0.30),
+    ("keenable", 0.30),
+)
 ONLINE_FALLBACK_ORDER = {
     "google_ai_mode": ("keenable", "parallel_ai", "exa"),
     "exa": ("google_ai_mode", "parallel_ai", "keenable"),
@@ -130,9 +137,10 @@ class HandlerExaMixin:
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nOnline mode is on. Each ordinary question uses "
-                "Google AI Mode first, then falls back to Keenable, "
-                "Parallel AI, and Exa. "
+                "\nOnline mode is on. Each ordinary question picks "
+                "Parallel AI 20%, Exa 20%, Google AI Mode 30%, or "
+                "Keenable 30% first, then falls back through the other "
+                "engines. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
             )
@@ -166,8 +174,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Google AI Mode primary; fallback order: "
-            "Keenable, Parallel AI, Exa]",
+            "[online: primary weights 20% Parallel AI / 20% Exa / "
+            "30% Google AI Mode / 30% Keenable]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -300,7 +308,7 @@ class HandlerExaMixin:
         memory: str,
         attempts: list[dict],
     ) -> bool:
-        """Answer from Google AI Mode first; return False to use Exa.
+        """Try Google AI Mode when selected; return False to use fallback.
 
         The app-owned fence decides whether the stored browser thread may be
         continued.  When it fails, Google receives the canonical conversation
@@ -424,8 +432,14 @@ class HandlerExaMixin:
         return True
 
     def _pick_online_source(self) -> str:
-        """Return the primary Online source: Google AI Mode."""
-        return ONLINE_SOURCE_WEIGHTS[0][0]
+        """Pick the primary Online source using the configured weights."""
+        roll = random.random()
+        cumulative = 0.0
+        for source, weight in ONLINE_SOURCE_WEIGHTS:
+            cumulative += weight
+            if roll < cumulative:
+                return source
+        return ONLINE_SOURCE_WEIGHTS[-1][0]
 
     def _try_online_source(
         self,
@@ -596,10 +610,15 @@ class HandlerExaMixin:
 
         primary = self._pick_online_source()
         sources = (primary,) + ONLINE_FALLBACK_ORDER[primary]
+        fallback_labels = ", ".join(
+            ONLINE_SOURCE_LABELS[item]
+            for item in ONLINE_FALLBACK_ORDER[primary]
+        )
         self._sse_text(
             "log",
-            "[online: Google AI Mode is the primary source; fallback order: "
-            "Keenable, Parallel AI, Exa]",
+            "[online: weighted selection chose "
+            f"{ONLINE_SOURCE_LABELS[primary]} first; fallback order: "
+            f"{fallback_labels}]",
         )
         errors: list[str] = []
         attempts: list[dict] = []

@@ -5857,7 +5857,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online answers with Google AI Mode first, then Keenable, Parallel AI, and Exa; Local answers from the local corpus">
+             title="Online primary weights: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%, with the other engines as fallback; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -24513,7 +24513,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: Google AI Mode → Keenable → Parallel AI → Exa"
+    ? "Online: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24522,7 +24522,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions start with Google AI Mode, then fall back to Keenable, Parallel AI, and Exa"
+    ? "Questions pick Parallel AI 20%, Exa 20%, Google AI Mode 30%, or Keenable 30% first, then fall back through the other engines"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24575,7 +24575,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · Google AI Mode → Keenable → Parallel AI → Exa · ${modelLabel} · /help`
+    ? `online · Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30% · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24592,7 +24592,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: Google AI Mode first, then Keenable, Parallel AI, and Exa"
+      ? "Online mode: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -27476,7 +27476,7 @@ function renderWelcome(state) {
   const model = displayModelName(state?.models?.chat);
   const historyCount = state?.history_count ?? 0;
   const scopeLine = state?.exa_mode
-    ? `online · Google AI Mode → Keenable → Parallel AI → Exa · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
+    ? `online · Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
     : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
   pre.innerHTML =
     `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +
