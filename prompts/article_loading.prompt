@@ -1,3 +1,13 @@
+task.add_relearn (completed) {
+  if an article is learned, next to the "Chat" button, it should have a "Relearn" button, when clicked {
+    remove the related article's trunks and relearn the article again
+  }
+}
+
+task.load_full_medium_article (completed) {
+  when loading article at "https://medium.com/the-ai-brief/please-do-not-invest-in-local-ai-c93893a66b9b", the article is cut-off, please try to load the full article
+}
+
 task.simplified_version_and_original_version (completed) {
   in the article loader, next to the article title, add a button "Simplified", once clicked {
     - use the local llm ornith:35b to rewrite the article using the 2500 most common words in English

@@ -200,6 +200,29 @@ def learn_news_article(payload: dict) -> dict:
     NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     with NEWS_CACHE_LOCK:
         # Re-learning replaces the old generated trunks instead of appending.
+        # Remove both the trunk files and their SQLite BM25 rows, otherwise a
+        # re-learn with fewer paragraphs leaves stale searchable chunks.
+        old_chunks: list[chat.Chunk] = []
+        for old in NEWS_CACHE_DIR.glob(f"{news_id}.*.trunk"):
+            try:
+                index = int(old.name[len(news_id) + 1 :].split(".")[0])
+            except (ValueError, IndexError):
+                index = 0
+            old_chunks.append(
+                chat.Chunk(
+                    video_id=news_id, index=index, trunk_path=old
+                )
+            )
+        if old_chunks:
+            try:
+                chat.delete_chunks_in_sqlite(
+                    [chat.chunk_key(chunk) for chunk in old_chunks],
+                    corpus_key="global",
+                )
+            except Exception:
+                # The files are still replaced below; a later index rebuild
+                # can prune any row left behind.
+                pass
         for old in NEWS_CACHE_DIR.glob(f"{news_id}.*.trunk"):
             try:
                 old.unlink()

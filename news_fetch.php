@@ -533,9 +533,10 @@ const ARTICLE_CACHE_FAILURE_TTL = 3600; // one hour for articles we could not lo
 // failed mirror lookup on the next news request instead of hiding the story
 // for a full hour.
 const ARTICLE_READER_FAILURE_TTL = 120;
-const ARTICLE_EXTRACTOR_VERSION = 12;  // bump when article extraction logic changes
+const ARTICLE_EXTRACTOR_VERSION = 13;  // bump when article extraction logic changes
 const ARTICLE_MIN_BODY_CHARS = 1200;   // a container this large is a real body, not metadata
 const ARTICLE_PARTIAL_BODY_CHARS = 1200; // shorter fallback bodies may be previews
+const ARTICLE_PARTIAL_ELLIPSIS_CHARS = 3000; // truncated previews often end with an ellipsis
 // A preview body is better than an empty modal, but it should not be treated
 // as the complete article forever. Retry it on a detail request after a short
 // interval (a publisher paywall can disappear or a syndicated copy can appear).
@@ -2545,10 +2546,25 @@ function articleParagraphsLength(array $paragraphs): int
  */
 function articleFallbackIsPreview(array $paragraphs): bool
 {
-    if (articleParagraphsLength($paragraphs) < ARTICLE_PARTIAL_BODY_CHARS) {
+    $length = articleParagraphsLength($paragraphs);
+    if ($length < ARTICLE_PARTIAL_BODY_CHARS) {
         return true;
     }
-    return feedBodyIsPreview($paragraphs);
+    if (feedBodyIsPreview($paragraphs)) {
+        return true;
+    }
+    // Medium and other paywalled publishers sometimes serve the opening
+    // paragraphs followed by a Unicode/ASCII ellipsis. The body can exceed the
+    // short-preview threshold, so a trailing ellipsis is a separate signal.
+    $last = trim((string)($paragraphs[count($paragraphs) - 1] ?? ''));
+    if (
+        $last !== ''
+        && $length < ARTICLE_PARTIAL_ELLIPSIS_CHARS
+        && preg_match('/(?:…|\.\.\.)\s*$/u', $last)
+    ) {
+        return true;
+    }
+    return false;
 }
 
 /**

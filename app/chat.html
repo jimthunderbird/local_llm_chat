@@ -3737,6 +3737,12 @@
   }
   .video-action-btn:disabled { opacity: .65; cursor: wait; }
   .video-action-btn.is-chat { border-color: #3d6b8f; }
+  .video-action-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   .video-action-progress {
     height: 6px;
     background: #0a121a;
@@ -6017,7 +6023,10 @@
         <div id="news-action" class="video-action" hidden>
           <div id="news-action-title" class="video-action-title">This story</div>
           <div id="news-action-note" class="video-action-note"></div>
-          <button id="news-action-btn" class="video-action-btn" type="button" hidden></button>
+          <div class="video-action-buttons">
+            <button id="news-action-btn" class="video-action-btn" type="button" hidden></button>
+            <button id="news-relearn-btn" class="video-action-btn" type="button" hidden>Relearn</button>
+          </div>
         </div>
         <div id="news-chat" class="video-chat" hidden>
           <div class="video-chat-head">
@@ -6567,6 +6576,7 @@ const newsTranslationBodyEl = $("#news-translation-body");
 const newsActionEl = $("#news-action");
 const newsActionNoteEl = $("#news-action-note");
 const newsActionBtnEl = $("#news-action-btn");
+const newsRelearnBtnEl = $("#news-relearn-btn");
 const newsChatEl = $("#news-chat");
 const newsChatMessagesEl = $("#news-chat-messages");
 const newsChatInputEl = $("#news-chat-input");
@@ -15250,6 +15260,7 @@ async function loadPdfBookStatus(reader) {
 function renderPdfBookAction(item) {
   if (!newsActionEl || !item || newsItem !== item) return;
   newsActionEl.hidden = false;
+  setNewsRelearnButton(item, false);
   const actionTitle = $("#news-action-title");
   if (actionTitle) actionTitle.textContent = "This book";
   newsActionBtnEl.hidden = false;
@@ -20931,12 +20942,15 @@ function resetNewsBodyScroll(item) {
  * rate-limited. When the modal opens without body text, fetch the article
  * once on demand and fill the same item in place.
  */
-function ensureNewsArticle(item) {
-  if (!item || !item.complete || item.articleLoading) return;
+function ensureNewsArticle(item, options = {}) {
+  const force = Boolean(options.force);
+  if (!item || !item.complete || item.articleLoading) {
+    return Promise.resolve(false);
+  }
   const articleApi = String(item.articleApi || "").trim();
   // Documentation sources load their complete article lazily when the modal
   // is opened; item_end must not prefetch ten full destination articles.
-  if (articleApi && newsItem !== item) return;
+  if (articleApi && newsItem !== item) return Promise.resolve(false);
   const needsFullArticle = Boolean(articleApi) && !item.fullArticleLoaded;
   // A feed story can arrive with a single preview/standfirst paragraph. That
   // is not the full article, so the modal must still request the article body
@@ -20944,11 +20958,11 @@ function ensureNewsArticle(item) {
   // on every reopen, even when the story really is one paragraph long.
   const hasBody = (Array.isArray(item.blocks) && item.blocks.length > 0)
     || (Array.isArray(item.paragraphs) && item.paragraphs.length > 1);
-  if (item.articleFetched || (!needsFullArticle && hasBody)) {
-    return;
+  if (!force && (item.articleFetched || (!needsFullArticle && hasBody))) {
+    return Promise.resolve(true);
   }
   const link = String(item.link || "").trim();
-  if (!/^https?:\/\//i.test(link)) return;
+  if (!/^https?:\/\//i.test(link)) return Promise.resolve(false);
   item.articleLoading = true;
   item.articleError = "";
   let retryArticle = false;
@@ -20991,7 +21005,7 @@ function ensureNewsArticle(item) {
   } else {
     requestUrl = `/api/news_article?url=${encodeURIComponent(link)}&title=${encodeURIComponent(item.title || "")}`;
   }
-  fetch(requestUrl)
+  return fetch(requestUrl)
     .then((response) => response.json().then((data) => {
       if (!response.ok) {
         if (data?.iframe_url) item.iframeUrl = String(data.iframe_url);
@@ -21046,6 +21060,7 @@ function ensureNewsArticle(item) {
       if (!blocks.length && !item.summary && paragraphs.length) {
         item.summary = paragraphs[0].slice(0, 400);
       }
+      return true;
     })
     .catch((error) => {
       item.articleError = error?.message || String(error);
@@ -21061,6 +21076,7 @@ function ensureNewsArticle(item) {
         item.articleRetryCount = (item.articleRetryCount || 0) + 1;
         retryArticle = true;
       }
+      return false;
     })
     .finally(() => {
       item.articleLoading = false;
@@ -23070,6 +23086,25 @@ function resetNewsAction() {
     newsActionBtnEl.className = "video-action-btn";
     newsActionBtnEl.onclick = null;
   }
+  if (newsRelearnBtnEl) {
+    newsRelearnBtnEl.hidden = true;
+    newsRelearnBtnEl.disabled = false;
+    newsRelearnBtnEl.textContent = "Relearn";
+    newsRelearnBtnEl.onclick = null;
+  }
+}
+
+function setNewsRelearnButton(item, visible, { disabled = false, label = "Relearn" } = {}) {
+  if (!newsRelearnBtnEl) return;
+  newsRelearnBtnEl.hidden = !visible;
+  newsRelearnBtnEl.disabled = disabled;
+  newsRelearnBtnEl.textContent = label;
+  newsRelearnBtnEl.title = visible
+    ? "Remove this article's learned trunks and learn it again"
+    : "";
+  newsRelearnBtnEl.onclick = visible && !disabled
+    ? () => learnNewsItem(item, { relearn: true })
+    : null;
 }
 
 function renderNewsAction(item) {
@@ -23095,6 +23130,7 @@ function renderNewsAction(item) {
   newsActionBtnEl.disabled = false;
   newsActionBtnEl.className = "video-action-btn";
   newsActionBtnEl.onclick = null;
+  setNewsRelearnButton(item, false);
   const noun = item.learnNoun || (item.docs ? "article" : "story");
   // Documentation items (Reddit posts and Wikivoyage articles) replace their
   // search extract with the full body when the modal opens. Do not offer
@@ -23105,18 +23141,28 @@ function renderNewsAction(item) {
     || (Array.isArray(item.paragraphs) && item.paragraphs.length > 0);
 
   if (item.learning) {
-    newsActionNoteEl.textContent = `Learning this ${noun}…`;
+    newsActionNoteEl.textContent = item.learned
+      ? `Relearning this ${noun}…`
+      : `Learning this ${noun}…`;
     newsActionBtnEl.textContent = "Learning…";
     newsActionBtnEl.disabled = true;
+    if (item.learned) {
+      setNewsRelearnButton(item, true, {
+        disabled: true,
+        label: "Relearning…",
+      });
+    }
     return;
   }
   if (item.learned) {
-    newsActionNoteEl.textContent =
-      `This ${noun} is learned. Chat here, without leaving this window.`;
+    newsActionNoteEl.textContent = item.learnError
+      ? `Relearn failed: ${item.learnError}. The previous learned copy is still available.`
+      : `This ${noun} is learned. Chat here, without leaving this window.`;
     newsActionBtnEl.textContent = "Chat";
     newsActionBtnEl.classList.add("is-chat");
     newsActionBtnEl.title = `Chat about this ${noun} in this window`;
     newsActionBtnEl.onclick = () => openNewsChat();
+    setNewsRelearnButton(item, true);
     return;
   }
   if (item.learnError) {
@@ -23163,7 +23209,7 @@ function renderNewsAction(item) {
   newsActionBtnEl.onclick = () => learnNewsItem(item);
 }
 
-async function learnNewsItem(item) {
+async function learnNewsItem(item, { relearn = false } = {}) {
   // A /news result may not have a content-addressed news id yet. The server
   // can generate one from the title/link/body, so do not block Learn just
   // because item.newsId is empty. The response supplies the generated id,
@@ -23173,6 +23219,18 @@ async function learnNewsItem(item) {
   item.learnError = "";
   renderNewsAction(item);
   try {
+    if (relearn) {
+      // Relearn must not silently reuse a previously truncated body. Force a
+      // fresh article fetch, but keep the old body when the refresh fails.
+      const refreshed = await ensureNewsArticle(item, { force: true });
+      const hasBody = (Array.isArray(item.blocks) && item.blocks.length > 0)
+        || (Array.isArray(item.paragraphs) && item.paragraphs.length > 0);
+      if (!refreshed && !hasBody) {
+        throw new Error(
+          item.articleError || "Could not reload the full article"
+        );
+      }
+    }
     const response = await fetch("/api/news_learn", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
