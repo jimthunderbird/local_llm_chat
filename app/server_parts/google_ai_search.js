@@ -300,11 +300,30 @@ async function connect(port) {
     ws.addEventListener("open", resolve, { once: true });
     ws.addEventListener("error", reject, { once: true });
   });
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, timeoutMs = 20000) =>
     new Promise((resolve, reject) => {
       const id = ++nextId;
-      pending.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params }));
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP timeout after ${timeoutMs}ms: ${method}`));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(error);
+      }
     });
   return { ws, send };
 }
@@ -608,7 +627,7 @@ async function main() {
 
   async function navigateAndWait(url, timeoutMs = 4000) {
     const before = await evaluate("location.href");
-    const navigation = await send("Page.navigate", { url });
+    const navigation = await send("Page.navigate", { url }, 8000);
     const targetLoader = String(navigation?.loaderId || "");
     const started = Date.now();
     while (Date.now() - started < timeoutMs) {
@@ -1527,4 +1546,4 @@ main().catch((error) => {
 
 watchdogId = setTimeout(() => {
   finish({ ok: false, error: "Headless Chrome timed out" });
-}, 150000);
+}, 70000);

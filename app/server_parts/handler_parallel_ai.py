@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .core import *
+from .conversation import build_context_envelope, format_envelope_memory
 from .parallel_ai import (
     PARALLEL_AI_ANSWER_MODEL,
     PARALLEL_AI_SEARCH_RESULTS,
@@ -61,6 +62,15 @@ class HandlerParallelAIMixin:
                 )
                 resolved = resolution.question
 
+        envelope = build_context_envelope(
+            state,
+            question,
+            resolved,
+            turn_id=state.turn_seq + 1,
+            previous_turn_id=state.turn_seq,
+            revision=state.conversation_revision,
+        )
+        memory = format_envelope_memory(envelope)
         stop_progress = threading.Event()
 
         def report_progress() -> None:
@@ -81,6 +91,7 @@ class HandlerParallelAIMixin:
                 resolved,
                 num_results=PARALLEL_AI_SEARCH_RESULTS,
                 on_progress=lambda text: self._sse_text("log", text),
+                context=memory,
             )
         except ParallelAIMCPError as exc:
             message = f"Parallel AI search failed: {exc}"
@@ -88,7 +99,7 @@ class HandlerParallelAIMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="parallel_ai")
             return
         finally:
             stop_progress.set()
@@ -103,7 +114,7 @@ class HandlerParallelAIMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="parallel_ai")
             return
 
         for card in cards:
@@ -113,7 +124,7 @@ class HandlerParallelAIMixin:
                 f"{card.get('link', '')}]",
             )
 
-        prompt = parallel_ai_answer_prompt(resolved, cards)
+        prompt = parallel_ai_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
             source="parallel_ai",
             label="Parallel AI web search",
@@ -135,7 +146,7 @@ class HandlerParallelAIMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="parallel_ai")
             return
 
         state.latest_answer = answer
@@ -144,4 +155,4 @@ class HandlerParallelAIMixin:
         metrics["trunks"] = len(cards)
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
-        state.record_turn(question, resolved, answer)
+        state.record_turn(question, resolved, answer, engine="parallel_ai")

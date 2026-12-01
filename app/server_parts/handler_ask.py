@@ -349,6 +349,7 @@ class HandlerAskMixin:
                 str(temporary_image),
                 question=google_question,
                 log=lambda text: self._sse_text("log", text),
+                session_id=state.session_id,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             self._sse_text(
@@ -387,6 +388,13 @@ class HandlerAskMixin:
                 original_question,
                 google_question or original_question,
                 answer,
+                engine="google_ai_image_search",
+                attempts=[
+                    {
+                        "engine": "google_ai_image_search",
+                        "outcome": "answered",
+                    }
+                ],
             )
             return
 
@@ -480,7 +488,12 @@ class HandlerAskMixin:
 
         state.latest_answer = answer or None
         state.latest_sources = []
-        state.record_turn(original_question, resolved_question, answer)
+        state.record_turn(
+            original_question,
+            resolved_question,
+            answer,
+            engine="local_vision",
+        )
 
     def _stream_image_answer(
         self, model: str, prompt: str, image: str
@@ -1626,7 +1639,12 @@ class HandlerAskMixin:
                     f"{title} - {heading}" if heading else title
                 )
         self._sse("annotations", {"items": annotations})
-        state.record_turn(question, retrieval_question, response)
+        state.record_turn(
+            question,
+            retrieval_question,
+            response,
+            engine="local",
+        )
         if state.benchmark_mode:
             self._sse_text("log", chat.format_benchmark_line(stats))
 

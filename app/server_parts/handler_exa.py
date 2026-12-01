@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import random
-
 from .core import *
+from .conversation import (
+    build_context_envelope,
+    format_envelope_memory,
+    format_envelope_query_context,
+)
 from .google_ai_search import google_ai_search
 from .exa import (
     EXA_ANSWER_MODEL,
@@ -43,17 +46,12 @@ ONLINE_SOURCE_LABELS = {
     "parallel_ai": "Parallel AI",
     "keenable": "Keenable",
 }
-# prompts/chatgpt_like_experience.prompt: ordinary Online questions are
-# answered by Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, and
-# Keenable 20%.
-ONLINE_SOURCE_WEIGHTS = (
-    ("parallel_ai", 0.10),
-    ("exa", 0.10),
-    ("google_ai_mode", 0.60),
-    ("keenable", 0.20),
-)
+# prompts/chatgpt_like_experience.prompt: every ordinary Online question is
+# answered by Google AI Mode first; if it cannot answer, the fallback order is
+# Keenable, then Parallel AI, then Exa.
+ONLINE_SOURCE_WEIGHTS = (("google_ai_mode", 1.0),)
 ONLINE_FALLBACK_ORDER = {
-    "google_ai_mode": ("exa", "parallel_ai", "keenable"),
+    "google_ai_mode": ("keenable", "parallel_ai", "exa"),
     "exa": ("google_ai_mode", "parallel_ai", "keenable"),
     "parallel_ai": ("google_ai_mode", "exa", "keenable"),
     "keenable": ("google_ai_mode", "parallel_ai", "exa"),
@@ -131,8 +129,8 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question uses "
-                "Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, "
-                "and Keenable 20%, with the other three as fallback. "
+                "Google AI Mode first, then falls back to Keenable, "
+                "Parallel AI, and Exa. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
             )
@@ -166,8 +164,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: Parallel AI 10% / Exa 10% / Google AI Mode 60% / "
-            "Keenable 20%]",
+            "[online: Google AI Mode primary; fallback order: "
+            "Keenable, Parallel AI, Exa]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -275,21 +273,79 @@ class HandlerExaMixin:
                 "output", f"\n/exa: no web results matched {keyword!r}.\n"
             )
 
-    def _try_google_ai_mode_answer(
-        self, question: str, resolved: str
-    ) -> bool:
-        """Answer from Google AI Mode first; return False to use Exa."""
-        state = self.state
+    def _google_cooldown_remaining(self) -> float:
+        return max(
+            0.0,
+            float(self.state.engine_cooldowns.get("google_ai_mode") or 0)
+            - time.time(),
+        )
+
+    def _cool_down_google(self, reason: str, seconds: int) -> None:
+        self.state.engine_cooldowns["google_ai_mode"] = (
+            time.time() + max(1, int(seconds))
+        )
         self._sse_text(
             "log",
-            "[online: trying Google AI Mode]",
+            "[online: pausing Google AI Mode for "
+            f"{max(1, int(seconds)) // 60 or 1} minute(s) after {reason}]",
+        )
+
+    def _try_google_ai_mode_answer(
+        self,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
+    ) -> bool:
+        """Answer from Google AI Mode first; return False to use Exa.
+
+        The app-owned fence decides whether the stored browser thread may be
+        continued.  When it fails, Google receives the canonical conversation
+        memory and starts a fresh thread instead of silently reusing a page
+        from another session or an abandoned engine.
+        """
+        state = self.state
+        cooldown = self._google_cooldown_remaining()
+        if cooldown > 0:
+            reason = (
+                "recent Google AI Mode failure; "
+                f"{int(cooldown)}s cooldown remaining"
+            )
+            attempts.append(
+                {
+                    "engine": "google_ai_mode",
+                    "outcome": "cooldown",
+                    "reason": reason,
+                }
+            )
+            self._sse_text("log", f"[online: skipping Google AI Mode ({reason})]")
+            return False
+        allow_native = state.can_continue_native("google_ai_mode")
+        query_context = format_envelope_query_context(envelope)
+        self._sse_text(
+            "log",
+            "[online: trying Google AI Mode"
+            + ("" if allow_native else "; native thread fence changed")
+            + "]",
         )
         try:
             result = google_ai_search(
                 resolved,
                 log=lambda text: self._sse_text("log", text),
+                session_id=state.session_id,
+                allow_native=allow_native,
+                context=query_context,
             )
         except (ValueError, RuntimeError, OSError) as exc:
+            attempts.append(
+                {
+                    "engine": "google_ai_mode",
+                    "outcome": "failed",
+                    "reason": str(exc),
+                }
+            )
+            self._cool_down_google("an exception", 60)
             self._sse_text(
                 "log",
                 "[online: Google AI Mode failed: "
@@ -304,6 +360,30 @@ class HandlerExaMixin:
                 result.get("reason")
                 or "Google AI Mode returned no complete answer"
             )
+            attempts.append(
+                {
+                    "engine": "google_ai_mode",
+                    "outcome": "no_complete_answer",
+                    "reason": reason,
+                }
+            )
+            lowered = reason.casefold()
+            if any(
+                marker in lowered
+                for marker in (
+                    "robot",
+                    "unusual",
+                    "unavailable",
+                    "timed out",
+                    "timeout",
+                    "uncaught",
+                    "cdp",
+                    "not available",
+                )
+            ):
+                self._cool_down_google("a provider failure", 300)
+            else:
+                self._cool_down_google("an incomplete answer", 60)
             self._sse_text(
                 "log",
                 "[online: Google AI Mode did not return a complete answer "
@@ -321,35 +401,68 @@ class HandlerExaMixin:
         images = result.get("images")
         if isinstance(images, list) and images:
             self._sse("gallery", {"items": images})
+        state.engine_cooldowns.pop("google_ai_mode", None)
         state.latest_answer = answer
         state.latest_sources = []
         state.latest_benchmark = None
-        state.record_turn(question, resolved, answer)
+        attempts.append(
+            {
+                "engine": "google_ai_mode",
+                "outcome": "answered",
+                "native_thread": bool(result.get("followup")),
+            }
+        )
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="google_ai_mode",
+            attempts=attempts,
+        )
         return True
 
     def _pick_online_source(self) -> str:
-        """Pick the primary Online source using the 10/10/60/20 weights."""
-        roll = random.random()
-        cumulative = 0.0
-        for source, weight in ONLINE_SOURCE_WEIGHTS:
-            cumulative += weight
-            if roll < cumulative:
-                return source
-        return ONLINE_SOURCE_WEIGHTS[-1][0]
+        """Return the primary Online source: Google AI Mode."""
+        return ONLINE_SOURCE_WEIGHTS[0][0]
 
     def _try_online_source(
-        self, source: str, question: str, resolved: str
+        self,
+        source: str,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
     ) -> tuple[bool, str]:
         """Try one Online source; return (answered, error_message)."""
         if source == "google_ai_mode":
-            if self._try_google_ai_mode_answer(question, resolved):
+            if self._try_google_ai_mode_answer(
+                question, resolved, envelope, memory, attempts
+            ):
                 return True, ""
             return False, "Google AI Mode did not return a complete answer."
         if source == "exa":
-            return self._try_exa_answer(question, resolved)
+            return self._try_exa_answer(
+                question, resolved, envelope, memory, attempts
+            )
         if source == "keenable":
-            return self._try_keenable_answer(question, resolved)
-        return self._try_parallel_ai_answer(question, resolved)
+            return self._try_keenable_answer(
+                question, resolved, envelope, memory, attempts
+            )
+        return self._try_parallel_ai_answer(
+            question, resolved, envelope, memory, attempts
+        )
+
+    def _context_envelope(self, question: str, resolved: str) -> dict:
+        state = self.state
+        return build_context_envelope(
+            state,
+            question,
+            resolved,
+            turn_id=state.turn_seq + 1,
+            previous_turn_id=state.turn_seq,
+            revision=state.conversation_revision,
+        )
 
     def _run_exa_question(self, question: str) -> None:
         state = self.state
@@ -373,16 +486,28 @@ class HandlerExaMixin:
                 )
                 resolved = resolution.question
 
+        envelope = self._context_envelope(question, resolved)
+        memory = format_envelope_memory(envelope)
+        self._sse_text(
+            "log",
+            "[online: canonical context turn "
+            f"{envelope['turn_id']} revision {envelope['revision']}; "
+            f"previous engine {envelope['previous_engine'] or 'none'}]",
+        )
+
         primary = self._pick_online_source()
         sources = (primary,) + ONLINE_FALLBACK_ORDER[primary]
         self._sse_text(
             "log",
-            "[online: 10/10/60/20 weighting selected "
-            f"{ONLINE_SOURCE_LABELS[primary]} first]",
+            "[online: Google AI Mode is the primary source; fallback order: "
+            "Keenable, Parallel AI, Exa]",
         )
         errors: list[str] = []
+        attempts: list[dict] = []
         for index, source in enumerate(sources):
-            ok, error = self._try_online_source(source, question, resolved)
+            ok, error = self._try_online_source(
+                source, question, resolved, envelope, memory, attempts
+            )
             if ok:
                 return
             if error:
@@ -407,10 +532,24 @@ class HandlerExaMixin:
         state.latest_answer = message
         state.latest_sources = []
         state.latest_benchmark = None
-        state.record_turn(question, resolved, message)
+        attempts.append(
+            {"engine": "none", "outcome": "failed", "reason": message}
+        )
+        state.record_turn(
+            question,
+            resolved,
+            message,
+            engine="none",
+            attempts=attempts,
+        )
 
     def _try_parallel_ai_answer(
-        self, question: str, resolved: str
+        self,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
     ) -> tuple[bool, str]:
         """Try Parallel AI; return (answered, error_message)."""
         state = self.state
@@ -420,8 +559,16 @@ class HandlerExaMixin:
                 resolved,
                 num_results=PARALLEL_AI_SEARCH_RESULTS,
                 on_progress=lambda text: self._sse_text("log", text),
+                context=memory,
             )
         except ParallelAIMCPError as exc:
+            attempts.append(
+                {
+                    "engine": "parallel_ai",
+                    "outcome": "search_failed",
+                    "reason": str(exc),
+                }
+            )
             self._sse_text(
                 "log",
                 f"[online: Parallel AI failed: {exc}; trying the other "
@@ -430,6 +577,13 @@ class HandlerExaMixin:
             return False, f"Parallel AI search failed: {exc}"
 
         if not cards:
+            attempts.append(
+                {
+                    "engine": "parallel_ai",
+                    "outcome": "no_results",
+                    "reason": "no web results",
+                }
+            )
             self._sse_text(
                 "log",
                 "[online: Parallel AI returned no web results; trying the "
@@ -444,7 +598,7 @@ class HandlerExaMixin:
                 f"{card.get('link', '')}]",
             )
 
-        prompt = parallel_ai_answer_prompt(resolved, cards)
+        prompt = parallel_ai_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
             source="parallel_ai",
             label="Parallel AI web search",
@@ -461,6 +615,13 @@ class HandlerExaMixin:
                 think=False,
             )
         except Exception as exc:
+            attempts.append(
+                {
+                    "engine": "parallel_ai",
+                    "outcome": "answer_failed",
+                    "reason": str(exc),
+                }
+            )
             self._sse_text(
                 "log",
                 f"[online: Parallel AI answer generation failed: {exc}; "
@@ -474,11 +635,25 @@ class HandlerExaMixin:
         metrics["trunks"] = len(cards)
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
-        state.record_turn(question, resolved, answer)
+        attempts.append(
+            {"engine": "parallel_ai", "outcome": "answered"}
+        )
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="parallel_ai",
+            attempts=attempts,
+        )
         return True, ""
 
     def _try_keenable_answer(
-        self, question: str, resolved: str
+        self,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
     ) -> tuple[bool, str]:
         """Try Keenable; return (answered, error_message)."""
         state = self.state
@@ -490,6 +665,13 @@ class HandlerExaMixin:
                 on_progress=lambda text: self._sse_text("log", text),
             )
         except KeenableMCPError as exc:
+            attempts.append(
+                {
+                    "engine": "keenable",
+                    "outcome": "search_failed",
+                    "reason": str(exc),
+                }
+            )
             self._sse_text(
                 "log",
                 f"[online: Keenable failed: {exc}; trying the other "
@@ -498,6 +680,13 @@ class HandlerExaMixin:
             return False, f"Keenable search failed: {exc}"
 
         if not cards:
+            attempts.append(
+                {
+                    "engine": "keenable",
+                    "outcome": "no_results",
+                    "reason": "no web results",
+                }
+            )
             self._sse_text(
                 "log",
                 "[online: Keenable returned no web results; trying the "
@@ -512,7 +701,7 @@ class HandlerExaMixin:
                 f"{card.get('link', '')}]",
             )
 
-        prompt = keenable_answer_prompt(resolved, cards)
+        prompt = keenable_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
             source="keenable",
             label="Keenable web search",
@@ -529,6 +718,13 @@ class HandlerExaMixin:
                 think=False,
             )
         except Exception as exc:
+            attempts.append(
+                {
+                    "engine": "keenable",
+                    "outcome": "answer_failed",
+                    "reason": str(exc),
+                }
+            )
             self._sse_text(
                 "log",
                 f"[online: Keenable answer generation failed: {exc}; "
@@ -542,35 +738,70 @@ class HandlerExaMixin:
         metrics["trunks"] = len(cards)
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
-        state.record_turn(question, resolved, answer)
+        attempts.append({"engine": "keenable", "outcome": "answered"})
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="keenable",
+            attempts=attempts,
+        )
         return True, ""
 
     def _try_exa_answer(
-        self, question: str, resolved: str
+        self,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
     ) -> tuple[bool, str]:
         """Try Exa; return (answered, error_message)."""
         self._sse_text(
             "log",
             f"[exa: searching the web for {resolved!r} with the fast Exa path]",
         )
+        objective = (
+            "Find the most authoritative and current pages that "
+            f"answer this question: {resolved}"
+        )
+        if memory:
+            objective += f"\n\nConversation context: {memory}"
         try:
             cards = exa_answer_search(
                 resolved,
                 num_results=EXA_SEARCH_RESULTS,
-                objective=(
-                    "Find the most authoritative and current pages that "
-                    f"answer this question: {resolved}"
-                ),
+                objective=objective,
             )
         except ExaMCPError as exc:
+            attempts.append(
+                {
+                    "engine": "exa",
+                    "outcome": "search_failed",
+                    "reason": str(exc),
+                }
+            )
             if is_exa_limit_error(exc):
                 self._fallback_to_research_with_news(resolved)
                 return True, ""
             return False, f"Exa search failed: {exc}"
 
         if not cards:
+            attempts.append(
+                {
+                    "engine": "exa",
+                    "outcome": "no_results",
+                    "reason": "no web results",
+                }
+            )
             return False, "Exa returned no web results for this question."
-        self._stream_exa_answer(question, resolved, cards)
+        self._stream_exa_answer(
+            question,
+            resolved,
+            cards,
+            memory=memory,
+            attempts=attempts,
+        )
         return True, ""
 
     def _stream_exa_answer(
@@ -579,6 +810,8 @@ class HandlerExaMixin:
         resolved: str,
         cards: list[dict],
         log_sources: bool = True,
+        memory: str = "",
+        attempts: list[dict] | None = None,
     ) -> None:
         state = self.state
         if log_sources:
@@ -587,7 +820,7 @@ class HandlerExaMixin:
                     "log",
                     f"[exa: {card.get('title', '')} — {card.get('link', '')}]",
                 )
-        prompt = exa_answer_prompt(resolved, cards)
+        prompt = exa_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
             source="exa",
             label="Exa web search",
@@ -609,7 +842,21 @@ class HandlerExaMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            if attempts is not None:
+                attempts.append(
+                    {
+                        "engine": "exa",
+                        "outcome": "answer_failed",
+                        "reason": str(exc),
+                    }
+                )
+            state.record_turn(
+                question,
+                resolved,
+                message,
+                engine="exa",
+                attempts=attempts,
+            )
             return
 
         state.latest_answer = answer
@@ -696,7 +943,15 @@ class HandlerExaMixin:
                     "log",
                     f"[exa: extracted {len(videos)} YouTube video(s)]",
                 )
-        state.record_turn(question, resolved, answer)
+        if attempts is not None:
+            attempts.append({"engine": "exa", "outcome": "answered"})
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="exa",
+            attempts=attempts,
+        )
 
     def _run_exa_ask(self, question: str) -> None:
         state = self.state
@@ -718,6 +973,9 @@ class HandlerExaMixin:
                 )
                 resolved = resolution.question
 
+        envelope = self._context_envelope(question, resolved)
+        memory = format_envelope_memory(envelope)
+        attempts: list[dict] = []
         self._sse_text(
             "log",
             f"[exa: asking {resolved!r} with the fast Exa answer path]",
@@ -739,13 +997,16 @@ class HandlerExaMixin:
         progress_thread.start()
         limit_fallback = ""
         try:
+            objective = (
+                "Find the most authoritative and current pages that "
+                f"answer this question: {resolved}"
+            )
+            if memory:
+                objective += f"\n\nConversation context: {memory}"
             cards = exa_answer_search(
                 resolved,
                 num_results=EXA_SEARCH_RESULTS,
-                objective=(
-                    "Find the most authoritative and current pages that "
-                    f"answer this question: {resolved}"
-                ),
+                objective=objective,
                 on_progress=lambda text: self._sse_text("log", text),
                 on_source=lambda card: self._sse_text(
                     "log",
@@ -763,7 +1024,20 @@ class HandlerExaMixin:
                 state.latest_answer = message
                 state.latest_sources = []
                 state.latest_benchmark = None
-                state.record_turn(question, resolved, message)
+                attempts.append(
+                    {
+                        "engine": "exa",
+                        "outcome": "search_failed",
+                        "reason": str(exc),
+                    }
+                )
+                state.record_turn(
+                    question,
+                    resolved,
+                    message,
+                    engine="exa",
+                    attempts=attempts,
+                )
                 return
         finally:
             stop_progress.set()
@@ -782,9 +1056,27 @@ class HandlerExaMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            attempts.append(
+                {
+                    "engine": "exa",
+                    "outcome": "no_results",
+                    "reason": "no web results",
+                }
+            )
+            state.record_turn(
+                question,
+                resolved,
+                message,
+                engine="exa",
+                attempts=attempts,
+            )
             return
 
         self._stream_exa_answer(
-            question, resolved, cards, log_sources=False
+            question,
+            resolved,
+            cards,
+            log_sources=False,
+            memory=memory,
+            attempts=attempts,
         )

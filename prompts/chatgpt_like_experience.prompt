@@ -2,12 +2,34 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.speed_up_follow_up_question_answer (completed) {
+  question: who is jensen huang
+  follow-up question: is he friend with elon musk
+  the follow-up question's answer takes a *long* time! please find a way to speed it up!
+}
+
+task.action.multi_answer_engine_context (completed) {
+  reference task.research_multi_answer_engine_context:
+  - choose Option D — Hybrid: canonical envelope + fenced native threads and make the code changes
+}
+
+task.research_multi_answer_engine_context (completed) {
+  research only, save the result to {directory_of_this_prompt}/../research/multi_answer_engine_context.html {
+    - since we are using multiple chat engine to get the answer, maintaining session context in same chat engine will be impossible, what would be the best way to maintain cross chat engines session
+  }
+}
+
+task.session_id_in_url (completed) {
+  - if the url does not contain anything, simply present a welcome screen and a button "Start A Chat Ssession" {
+    - when clicked {
+      create a new session, redirect to /session/<session_id>
+    }
+  }
+}
+
 task.adjust_answer_engine_rebalance (completed) {
   for each question, make the following:
-  10% change parallel_ai will be used to answer
-  10% chance exa will be used to answer
-  60% chance google ai search will be used to answer
-  20% chance keenable will be used to answer
+  100% chance google ai search will be used to answer, then fall back to keenable, then fall back to parallel, then fall back to exa
 }
 
 task.google_ai_image_analyzer (completed) {

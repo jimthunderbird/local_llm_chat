@@ -35,6 +35,7 @@ class HandlerGoogleAIImageSearchMixin:
             result = google_ai_image_search(
                 image_path,
                 log=lambda text: self._sse_text("log", text),
+                session_id=state.session_id,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             self._sse_text("error", f"\n/google_ai_image_search: {exc}\n")
@@ -81,4 +82,5 @@ class HandlerGoogleAIImageSearchMixin:
             f"/google_ai_image_search {image_path}",
             f"/google_ai_image_search {image_path}",
             answer,
+            engine="google_ai_image_search",
         )

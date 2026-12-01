@@ -55,6 +55,10 @@ bullet points. Do not restate the question. If the question asks for an
 explanation, give the key points and the most important details rather than an
 exhaustive survey.
 
+<conversation_context>
+{memory}
+</conversation_context>
+
 <search_results>
 {context}
 </search_results>
@@ -324,6 +328,7 @@ def parallel_ai_web_search(
     question: str,
     num_results: int = PARALLEL_AI_SEARCH_RESULTS,
     on_progress: Callable[[str], None] | None = None,
+    context: str = "",
 ) -> list[dict]:
     """Search the web through Parallel AI's keyless ``web_search`` tool."""
     question = " ".join(str(question or "").split())
@@ -346,6 +351,11 @@ def parallel_ai_web_search(
                 "objective": (
                     "Find the most authoritative and current pages that "
                     f"answer this question: {question}"
+                    + (
+                        f"\n\nConversation context: {context}"
+                        if str(context or "").strip()
+                        else ""
+                    )
                 ),
                 "search_queries": queries,
             },
@@ -371,7 +381,9 @@ def parallel_ai_web_search(
     return cards
 
 
-def parallel_ai_answer_prompt(question: str, cards: list[dict]) -> str:
+def parallel_ai_answer_prompt(
+    question: str, cards: list[dict], memory: str = ""
+) -> str:
     """Build a grounded answer prompt from Parallel AI search cards."""
     blocks: list[str] = []
     used = 0
@@ -390,4 +402,5 @@ def parallel_ai_answer_prompt(question: str, cards: list[dict]) -> str:
     return PARALLEL_AI_ANSWER_PROMPT.format(
         context="\n\n".join(blocks) or "(no search results)",
         question=question,
+        memory=str(memory or "").strip() or "(none)",
     )

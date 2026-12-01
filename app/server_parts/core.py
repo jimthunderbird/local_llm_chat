@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 import wave
 import zipfile
 import time
@@ -142,7 +143,7 @@ WEB_COMMANDS = {
     "/zillow": "show nearby for-sale and rental listings from Zillow's official MCP server: /zillow <latitude,longitude> [radius_miles]",
     "/moonbit": "ask about the MoonBit programming language using the official docs; /moonbit off returns to normal chat",
     "/code_meditate": "answer questions from the indexed app source tree (app/chat.html, app/chat_server.py, app/server_parts/*.py, chat.py); /code_meditate off returns to normal chat",
-    "/exa": "enable Online mode (Parallel AI 10% / Exa 10% / Google AI Mode 60% / Keenable 20%) or run direct Exa searches: /exa; /exa search <keyword>; /exa ask <question>; /exa off",
+    "/exa": "enable Online mode (Google AI Mode first, then Keenable, Parallel AI, and Exa) or run direct Exa searches: /exa; /exa search <keyword>; /exa ask <question>; /exa off",
     "/parallel_ai": "answer a question from fresh web results with the keyless Parallel AI MCP search: /parallel_ai ask <question>",
     "/caesar_mcp_search": "answer a question from fresh Caesar MCP web-search results, falling back to Parallel AI/Exa when Caesar is unreachable: /caesar_mcp_search <question>",
     "/keenable": "answer a question from fresh Keenable MCP web-search results: /keenable ask <question>",

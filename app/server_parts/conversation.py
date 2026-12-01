@@ -361,6 +361,83 @@ def clean_standalone_question(response: str) -> str | None:
         return None
     return text
 
+_FAST_SUBJECT_PATTERNS = (
+    re.compile(r"(?i)^(?:who|what)\s+(?:is|are|was|were)\s+(.+?)\s*\?*$"),
+    re.compile(r"(?i)^(?:tell me about|describe|explain)\s+(.+?)\s*\?*$"),
+    re.compile(r"(?i)^(?:who|what)\s+does\s+(.+?)\s+do\b.*$"),
+)
+_FAST_PERSONAL_PRONOUN_RE = re.compile(
+    r"\b(he|him|his|she|her|hers|they|them|their|theirs)\b",
+    re.IGNORECASE,
+)
+_FAST_POSSESSIVE_PRONOUNS = frozenset(
+    {"his", "hers", "their", "theirs"}
+)
+
+def _previous_subject(turns: list[dict]) -> str:
+    for turn in reversed(turns or []):
+        if not isinstance(turn, dict):
+            continue
+        text = " ".join(
+            str(turn.get("resolved_question") or turn.get("question") or "").split()
+        )
+        if not text:
+            continue
+        for pattern in _FAST_SUBJECT_PATTERNS:
+            match = pattern.match(text)
+            if not match:
+                continue
+            subject = match.group(1).strip(" .,:;!?\"'")
+            subject = " ".join(subject.split())
+            if 1 < len(subject) <= 80:
+                return subject
+        entities = extract_entities(text)
+        if entities:
+            return entities[-1]
+    return ""
+
+def _display_subject(subject: str) -> str:
+    subject = " ".join(str(subject or "").split())
+    if subject.islower():
+        return subject.title()
+    return subject
+
+def fast_pronoun_rewrite(
+    question: str, turns: list[dict]
+) -> str | None:
+    """Resolve a personal pronoun without calling the conversation model.
+
+    Follow-ups such as "is he friends with Elon Musk?" after "who is Jensen
+    Huang?" only need the subject of the previous question.  Replacing the
+    pronoun deterministically avoids one or two small-model round trips on the
+    most common follow-up shape.  Complex references still go through the
+    existing model-based rewrite.
+    """
+    text = str(question or "").strip()
+    if not text or not has_personal_pronoun(text):
+        return None
+    subject = _previous_subject(turns)
+    if not subject:
+        return None
+    display = _display_subject(subject)
+
+    def replace(match: re.Match) -> str:
+        pronoun = match.group(0)
+        if pronoun.casefold() in _FAST_POSSESSIVE_PRONOUNS:
+            return display + "'s"
+        return display
+
+    rewritten = _FAST_PERSONAL_PRONOUN_RE.sub(replace, text)
+    rewritten = " ".join(rewritten.split())
+    if not rewritten:
+        return None
+    # Keep the sentence-looking output tidy even when the user typed a
+    # lowercase question or started with a pronoun.
+    if rewritten[0].islower():
+        rewritten = rewritten[0].upper() + rewritten[1:]
+    return rewritten
+
+
 def rewrite_follow_up(
     question: str,
     turns: list[dict],
@@ -369,6 +446,12 @@ def rewrite_follow_up(
     """Resolve references in a follow-up or detect a completely new topic."""
     if not turns and not summary.strip():
         return None
+    fast = fast_pronoun_rewrite(question, turns)
+    if fast and (
+        normalize_question_for_comparison(fast)
+        != normalize_question_for_comparison(question)
+    ):
+        return ConversationResolution(fast, is_follow_up=True)
     prompt = CONVERSATION_REWRITE_PROMPT.format(
         conversation=format_conversation(turns, summary),
         question=question,
@@ -444,6 +527,272 @@ def rewrite_follow_up(
     return ConversationResolution(
         question, is_follow_up=related, is_unrelated=not related
     )
+
+
+# ---- cross-engine canonical context ---------------------------------
+
+CONTEXT_ENVELOPE_RECENT_TURNS = 3
+CONTEXT_ENVELOPE_ANSWER_CHARS = 600
+CONTEXT_ENVELOPE_SUMMARY_CHARS = 1400
+
+_ENTITY_STOPWORDS = frozenset(
+    "a an the this that these those i me my we us you your he him his she "
+    "her it its they them their who whom whose what which when where why "
+    "how is are was were be been being do does did can could should would "
+    "will may might must shall please tell give show list find get write "
+    "explain compare describe summarize summarize provide create make "
+    "today yesterday tomorrow".split()
+)
+_ENTITY_RE = re.compile(r"\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\b")
+_CONSTRAINT_PATTERNS = (
+    re.compile(r"\b(?:in|within|under|about|around|at most|at least)\s+\d+\s+words?\b", re.I),
+    re.compile(r"\b(?:cite|include|with|give)\s+(?:the\s+)?(?:sources?|references?|citations?|links?)\b", re.I),
+    re.compile(r"\b(?:as|in)\s+(?:a\s+)?(?:table|bullet\s+points?|numbered\s+list|list|json|markdown|plain\s+text)\b", re.I),
+    re.compile(r"\b(?:in|use)\s+(?:simplified\s+)?chinese\b", re.I),
+    re.compile(r"\b(?:step[- ]by[- ]step|paragraph by paragraph)\b", re.I),
+)
+
+def extract_entities(text: str) -> list[str]:
+    """Extract a small, deterministic set of proper-noun candidates.
+
+    This is deliberately conservative and cheap.  It is an entity hint for
+    cross-engine context, not a full NER system; the running summary and the
+    resolved question remain the primary sources of meaning.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    for match in _ENTITY_RE.finditer(str(text or "")):
+        name = " ".join(match.group(0).split())
+        words = name.split()
+        if not words or all(word.casefold() in _ENTITY_STOPWORDS for word in words):
+            continue
+        if len(name) < 2:
+            continue
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    return names
+
+def merge_entity_list(existing: list[dict], new_names: list[str]) -> list[dict]:
+    """Merge extracted names into the structured entity ledger."""
+    merged: dict[str, dict] = {}
+    for item in existing or []:
+        if not isinstance(item, dict):
+            continue
+        name = " ".join(str(item.get("name") or "").split())
+        if not name:
+            continue
+        key = name.casefold()
+        merged[key] = {
+            "name": name,
+            "type": str(item.get("type") or ""),
+            "aliases": [
+                str(alias) for alias in (item.get("aliases") or [])
+                if str(alias).strip()
+            ],
+        }
+    for name in new_names or []:
+        clean = " ".join(str(name or "").split())
+        if not clean:
+            continue
+        key = clean.casefold()
+        if key not in merged:
+            merged[key] = {"name": clean, "type": "", "aliases": []}
+    return list(merged.values())[-12:]
+
+def extract_constraints(text: str) -> list[str]:
+    """Extract explicit answer-format/length constraints from a question."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for pattern in _CONSTRAINT_PATTERNS:
+        for match in pattern.finditer(str(text or "")):
+            value = " ".join(match.group(0).split())
+            key = value.casefold()
+            if value and key not in seen:
+                seen.add(key)
+                found.append(value)
+    return found
+
+def merge_constraint_list(existing: list[str], new_values: list[str]) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for value in list(existing or []) + list(new_values or []):
+        clean = " ".join(str(value or "").split())
+        key = clean.casefold()
+        if clean and key not in seen:
+            seen.add(key)
+            merged.append(clean)
+    return merged[-8:]
+
+def _envelope_turn(turn: dict) -> dict:
+    if not isinstance(turn, dict):
+        return {}
+    answer = " ".join(str(turn.get("answer") or "").split())
+    if len(answer) > CONTEXT_ENVELOPE_ANSWER_CHARS:
+        answer = answer[:CONTEXT_ENVELOPE_ANSWER_CHARS].rstrip() + "..."
+    return {
+        "turn_id": int(turn.get("turn_id") or 0),
+        "question": str(turn.get("question") or ""),
+        "resolved_question": str(turn.get("resolved_question") or ""),
+        "answer": answer,
+        "engine": str(turn.get("engine") or ""),
+    }
+
+def build_context_envelope(
+    state,
+    question: str,
+    resolved_question: str,
+    *,
+    turn_id: int | None = None,
+    previous_turn_id: int | None = None,
+    revision: int | None = None,
+) -> dict:
+    """Build the immutable, provider-neutral context for one turn.
+
+    Every answer engine gets a projection of this envelope.  The app's
+    canonical conversation remains authoritative; provider-native thread
+    metadata is advisory and must pass ChatState.can_continue_native().
+    """
+    previous = (
+        int(previous_turn_id)
+        if previous_turn_id is not None
+        else int(getattr(state, "turn_seq", 0) or 0)
+    )
+    current = int(turn_id) if turn_id is not None else previous + 1
+    return {
+        "schema_version": 1,
+        "session_id": str(getattr(state, "session_id", "") or ""),
+        "turn_id": current,
+        "previous_turn_id": previous,
+        "revision": int(
+            revision
+            if revision is not None
+            else getattr(state, "conversation_revision", 0) or 0
+        ),
+        "user_question": " ".join(str(question or "").split()),
+        "resolved_question": " ".join(str(resolved_question or "").split()),
+        "topic": str(getattr(state, "topic", "") or ""),
+        "summary": " ".join(
+            str(getattr(state, "conversation_summary", "") or "").splitlines()
+        )[:CONTEXT_ENVELOPE_SUMMARY_CHARS],
+        "entities": [
+            dict(item)
+            for item in (getattr(state, "entities", []) or [])
+            if isinstance(item, dict)
+        ][-8:],
+        "constraints": [
+            str(item)
+            for item in (getattr(state, "constraints", []) or [])
+            if str(item).strip()
+        ][-8:],
+        "recent_turns": [
+            _envelope_turn(turn)
+            for turn in (getattr(state, "conversation", []) or [])[
+                -CONTEXT_ENVELOPE_RECENT_TURNS:
+            ]
+            if isinstance(turn, dict)
+        ],
+        "previous_engine": str(getattr(state, "last_engine", "") or ""),
+        "route": dict(getattr(state, "route", {}) or {}),
+        "engine_threads": {
+            str(engine): dict(meta)
+            for engine, meta in (getattr(state, "engine_threads", {}) or {}).items()
+            if isinstance(meta, dict)
+        },
+    }
+
+def format_envelope_memory(envelope: dict, max_chars: int = 2200) -> str:
+    """Render the portable part of an envelope for an answer prompt."""
+    lines: list[str] = []
+    summary = "\n".join(
+        " ".join(line.split())
+        for line in str(envelope.get("summary") or "").splitlines()
+        if line.strip()
+    )
+    if summary:
+        lines.append("Earlier conversation summary:")
+        lines.append(summary)
+    topic = " ".join(str(envelope.get("topic") or "").split())
+    if topic:
+        lines.append(f"Current topic: {topic}")
+    entities = [
+        str(item.get("name") or "")
+        for item in (envelope.get("entities") or [])
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    ]
+    if entities:
+        lines.append("Entities: " + ", ".join(entities))
+    constraints = [
+        str(item) for item in (envelope.get("constraints") or []) if str(item).strip()
+    ]
+    if constraints:
+        lines.append("User constraints: " + "; ".join(constraints))
+    recent = [
+        turn for turn in (envelope.get("recent_turns") or []) if isinstance(turn, dict)
+    ]
+    if recent:
+        lines.append("Recent turns:")
+        for turn in recent:
+            asked = str(
+                turn.get("resolved_question") or turn.get("question") or ""
+            ).strip()
+            answer = str(turn.get("answer") or "").strip()
+            if asked:
+                lines.append(f"User: {asked}")
+            if answer:
+                lines.append(f"Assistant: {answer}")
+    text = "\n".join(lines).strip()
+    if len(text) > max_chars:
+        text = text[:max_chars].rsplit(" ", 1)[0].rstrip() + "..."
+    return text
+
+def format_envelope_query_context(envelope: dict, max_chars: int = 500) -> str:
+    """Render a very short context hint for a browser/search query.
+
+    Browser automation is sensitive to long query strings.  The resolved
+    question already carries most follow-up references, so this projection
+    intentionally omits prior answers and keeps only topic, entities, explicit
+    constraints, and the previous user question.
+    """
+    lines: list[str] = []
+    topic = " ".join(str(envelope.get("topic") or "").split())
+    if topic:
+        lines.append(f"Topic: {topic}")
+    entities = [
+        str(item.get("name") or "")
+        for item in (envelope.get("entities") or [])
+        if isinstance(item, dict) and str(item.get("name") or "").strip()
+    ]
+    if entities:
+        lines.append("Entities: " + ", ".join(entities[:6]))
+    constraints = [
+        str(item) for item in (envelope.get("constraints") or []) if str(item).strip()
+    ]
+    if constraints:
+        lines.append("User constraints: " + "; ".join(constraints[:4]))
+    recent = [
+        turn for turn in (envelope.get("recent_turns") or []) if isinstance(turn, dict)
+    ]
+    if recent:
+        previous = recent[-1]
+        previous_question = " ".join(
+            str(
+                previous.get("resolved_question")
+                or previous.get("question")
+                or ""
+            ).split()
+        )
+        current = " ".join(
+            str(envelope.get("resolved_question") or "").split()
+        )
+        if previous_question and previous_question.casefold() != current.casefold():
+            lines.append(f"Previous question: {previous_question}")
+    text = "\n".join(lines).strip()
+    if len(text) > max_chars:
+        text = text[:max_chars].rsplit(" ", 1)[0].rstrip() + "..."
+    return text
 
 
 # Cross-component imports are placed after the definitions so a

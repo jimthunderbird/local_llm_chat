@@ -54,6 +54,10 @@ bullet points. Do not restate the question. If the question asks for an
 explanation, give the key points and the most important details rather than an
 exhaustive survey.
 
+<conversation_context>
+{memory}
+</conversation_context>
+
 <search_results>
 {context}
 </search_results>
@@ -386,7 +390,9 @@ def keenable_fetch_page_content(
     return {"content": text}
 
 
-def keenable_answer_prompt(question: str, cards: list[dict]) -> str:
+def keenable_answer_prompt(
+    question: str, cards: list[dict], memory: str = ""
+) -> str:
     """Build a grounded answer prompt from Keenable search cards."""
     blocks: list[str] = []
     used = 0
@@ -405,4 +411,5 @@ def keenable_answer_prompt(question: str, cards: list[dict]) -> str:
     return KEENABLE_ANSWER_PROMPT.format(
         context="\n\n".join(blocks) or "(no search results)",
         question=question,
+        memory=str(memory or "").strip() or "(none)",
     )

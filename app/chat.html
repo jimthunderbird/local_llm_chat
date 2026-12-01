@@ -5713,6 +5713,92 @@
   opacity: 0.8;
 }
 
+  /* Landing screen shown at "/" before a chat session exists. */
+  #start-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background:
+      radial-gradient(900px 500px at 50% -10%, #163044 0%, transparent 65%),
+      var(--bg);
+    overflow-y: auto;
+  }
+  #start-screen[hidden] { display: none; }
+  .start-card {
+    width: min(560px, 100%);
+    padding: 32px 30px 28px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: linear-gradient(180deg, #101923, #0c1219);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, .45);
+    text-align: center;
+  }
+  .start-brand {
+    color: var(--accent);
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: .03em;
+  }
+  .start-subtitle {
+    margin-top: 8px;
+    color: var(--dim);
+    font-size: 13px;
+  }
+  #start-session-btn {
+    margin-top: 26px;
+    padding: 10px 22px;
+    border: 1px solid #2f6f46;
+    border-radius: 7px;
+    background: #153824;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #start-session-btn:hover:not(:disabled) {
+    background: #1b4a2e;
+    border-color: var(--accent);
+    color: #fff;
+  }
+  #start-session-btn:disabled { opacity: .6; cursor: default; }
+  #start-recent {
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+    text-align: left;
+  }
+  #start-recent[hidden] { display: none; }
+  .start-recent-title {
+    color: var(--dim);
+    font-size: 11px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  .start-recent-link {
+    display: block;
+    width: 100%;
+    margin: 4px 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .start-recent-link:hover { border-color: var(--accent-2); color: #fff; }
+
 </style>
 </head>
 <body>
@@ -5771,7 +5857,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online uses Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, and Keenable 20%; Local answers from the local corpus">
+             title="Online answers with Google AI Mode first, then Keenable, Parallel AI, and Exa; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -5788,6 +5874,18 @@
       <button id="image-btn" type="button" title="Attach an image (you can also drag or paste one here)">Image</button>
       <button id="send-btn" type="button" title="Send question (Ctrl/⌘+Enter)">Send</button>
       <span id="prompt-hint">Esc normal · Tab complete · ⏎ newline · ⌘/Ctrl+⏎ send · drag image</span>
+    </div>
+  </div>
+</div>
+
+<div id="start-screen" hidden>
+  <div class="start-card">
+    <div class="start-brand">Personal Chatbot</div>
+    <div class="start-subtitle">Lexical BM25 RAG over your learned transcripts and articles.</div>
+    <button id="start-session-btn" type="button">Start A Chat Ssession</button>
+    <div id="start-recent" hidden>
+      <div class="start-recent-title">Resume a saved chat</div>
+      <div id="start-recent-list"></div>
     </div>
   </div>
 </div>
@@ -6366,6 +6464,10 @@ const statusAccumulatedContext = $("#status-accumulated-context");
 const researchModeSelect = $("#research-mode-select");
 const tabListEl = $("#tab-list");
 const tabNewBtn = $("#tab-new");
+const startScreenEl = $("#start-screen");
+const startSessionBtn = $("#start-session-btn");
+const startRecentEl = $("#start-recent");
+const startRecentListEl = $("#start-recent-list");
 const statusResearch = $("#status-research");
 const statusPanelEl = $("#status-panel");
 const statusBtnEl = $("#status-btn");
@@ -6626,6 +6728,8 @@ let history = [];
  *  in a background tab keeps updating without disturbing the visible tab.
  * ------------------------------------------------------------------ */
 const TAB_STORAGE_KEY = "personal_chatbot_sessions_v1";
+const NEW_SESSION_STORAGE_KEY = "personal_chatbot_new_session_v1";
+const SESSION_PATH_RE = /^\/session\/([A-Za-z0-9_-]{1,64})\/?$/;
 let tabs = [];
 let activeTabId = null;
 let tabSequence = 0;
@@ -6662,6 +6766,81 @@ function saveTabRegistry() {
       JSON.stringify(tabs.map((tab) => ({ id: tab.id, title: tab.title })))
     );
   } catch { /* storage can be unavailable */ }
+}
+
+function sessionIdFromLocation() {
+  const match = String(window.location.pathname || "").match(SESSION_PATH_RE);
+  return match ? match[1] : null;
+}
+
+function syncUrlForTab(id, { push = false } = {}) {
+  const target = id ? `/session/${encodeURIComponent(id)}` : "/";
+  if (window.location.pathname === target) return;
+  try {
+    if (push) {
+      window.history.pushState({ sessionId: id || null }, "", target);
+    } else {
+      window.history.replaceState({ sessionId: id || null }, "", target);
+    }
+  } catch { /* history can be unavailable */ }
+}
+
+function renderStartRecentSessions() {
+  if (!startRecentEl || !startRecentListEl) return;
+  const saved = loadTabRegistry();
+  startRecentListEl.textContent = "";
+  if (!saved.length) {
+    startRecentEl.hidden = true;
+    return;
+  }
+  for (const item of saved) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "start-recent-link";
+    button.textContent = item.title || item.id;
+    button.title = `${item.title || item.id} — ${item.id}`;
+    button.addEventListener("click", () => {
+      window.location.assign(`/session/${encodeURIComponent(item.id)}`);
+    });
+    startRecentListEl.appendChild(button);
+  }
+  startRecentEl.hidden = false;
+}
+
+function showStartScreen() {
+  if (!startScreenEl) return;
+  renderStartRecentSessions();
+  startScreenEl.hidden = false;
+}
+
+function hideStartScreen() {
+  if (startScreenEl) startScreenEl.hidden = true;
+}
+
+async function startNewSession() {
+  if (!startSessionBtn) return;
+  const label = startSessionBtn.textContent;
+  startSessionBtn.disabled = true;
+  startSessionBtn.textContent = "Starting…";
+  try {
+    const response = await fetch("/api/session_new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const id = String(data.session_id || "");
+    if (!id) throw new Error("The server did not return a session id");
+    try {
+      window.sessionStorage.setItem(NEW_SESSION_STORAGE_KEY, id);
+    } catch { /* storage can be unavailable */ }
+    window.location.assign(`/session/${encodeURIComponent(id)}`);
+  } catch (error) {
+    startSessionBtn.disabled = false;
+    startSessionBtn.textContent = label;
+    toast(`Could not start a chat: ${error.message}`);
+  }
 }
 
 function makeTab(id = newSessionId(), title = null) {
@@ -6733,12 +6912,19 @@ function restoreTabNodes(tab) {
 }
 
 function switchTab(id) {
-  if (!id || id === activeTabId) return;
+  if (!id) return;
+  const tab = tabs.find((item) => item.id === id);
+  if (!tab) return;
+  hideStartScreen();
+  syncUrlForTab(id);
+  if (id === activeTabId) {
+    inputEl.focus({ preventScroll: true });
+    return;
+  }
   stashTabNodes();
   activeTabId = id;
   renderTabs();
-  const tab = currentTab();
-  if (!tab) return;
+  saveTabRegistry();
   if (restoreTabNodes(tab)) {
     if (tab.state) applyState(tab.state);
     scrollToBottom();
@@ -6765,8 +6951,10 @@ function closeTab(id) {
   }).catch(() => { /* the tab is gone locally either way */ });
   if (!tabs.length) {
     activeTabId = null;
+    outputEl.textContent = "";
     saveTabRegistry();
-    createTab({ initial: true });
+    syncUrlForTab(null);
+    showStartScreen();
     return;
   }
   if (wasActive) {
@@ -6786,6 +6974,8 @@ function createTab({ initial = true } = {}) {
   tabs.push(tab);
   activeTabId = tab.id;
   outputEl.textContent = "";
+  hideStartScreen();
+  syncUrlForTab(tab.id, { push: true });
   saveTabRegistry();
   renderTabs();
   hydrateTab(tab, { initial });
@@ -6853,6 +7043,14 @@ async function hydrateTab(tab, { initial = false } = {}) {
 if (tabNewBtn) {
   tabNewBtn.addEventListener("click", () => createTab({ initial: true }));
 }
+
+if (startSessionBtn) {
+  startSessionBtn.addEventListener("click", startNewSession);
+}
+
+window.addEventListener("popstate", () => {
+  applyLocationSession();
+});
 
 let historyIndex = 0;
 let historyDraft = "";
@@ -24315,7 +24513,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: Parallel AI / Exa / Google AI Mode / Keenable"
+    ? "Online: Google AI Mode → Keenable → Parallel AI → Exa"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24324,7 +24522,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions use Parallel AI 10% of the time, Exa 10%, Google AI Mode 60%, and Keenable 20%, with the other three as fallback"
+    ? "Questions start with Google AI Mode, then fall back to Keenable, Parallel AI, and Exa"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24377,7 +24575,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · Parallel AI 10% / Exa 10% / Google AI Mode 60% / Keenable 20% · ${modelLabel} · /help`
+    ? `online · Google AI Mode → Keenable → Parallel AI → Exa · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24394,7 +24592,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: Parallel AI 10% / Exa 10% / Google AI Mode 60% / Keenable 20%"
+      ? "Online mode: Google AI Mode first, then Keenable, Parallel AI, and Exa"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -24802,6 +25000,10 @@ function addUserEcho(text, image = null, scroll = true) {
 }
 
 function submitText(text, fromChoice = false) {
+  if (startScreenEl && !startScreenEl.hidden && !fromChoice) {
+    toast("Start a chat session first.");
+    return;
+  }
   const trimmed = String(text || "").trim();
   const image = fromChoice ? null : pendingImage;
   const question = trimmed || (image ? "Describe this image in detail." : "");
@@ -26408,6 +26610,7 @@ inputEl.addEventListener("blur", () => {
   // Do not let clicking the page accidentally leave the console unfocused,
   // but do not steal focus while the user is selecting text in the output.
   window.setTimeout(() => {
+    if (startScreenEl && !startScreenEl.hidden) return;
     if (
       !popupEl.hidden ||
       !helpPanel.hidden ||
@@ -27273,7 +27476,7 @@ function renderWelcome(state) {
   const model = displayModelName(state?.models?.chat);
   const historyCount = state?.history_count ?? 0;
   const scopeLine = state?.exa_mode
-    ? `online · Parallel AI 10% / Exa 10% / Google AI Mode 60% / Keenable 20% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
+    ? `online · Google AI Mode → Keenable → Parallel AI → Exa · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
     : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
   pre.innerHTML =
     `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +
@@ -27297,22 +27500,85 @@ function escapeText(text) {
     .replace(/'/g, "&#39;");
 }
 
+function focusComposer() {
+  try {
+    inputEl.focus({ preventScroll: true });
+  } catch {
+    inputEl.focus();
+  }
+}
+
+function ensureTabForSession(id, { front = false } = {}) {
+  let tab = tabs.find((item) => item.id === id);
+  if (!tab) {
+    tab = makeTab(id);
+    if (front) tabs.unshift(tab);
+    else tabs.push(tab);
+  }
+  return tab;
+}
+
+async function applyLocationSession() {
+  const id = sessionIdFromLocation();
+  if (!id) {
+    if (activeTabId) stashTabNodes();
+    activeTabId = null;
+    renderTabs();
+    showStartScreen();
+    inputEl.blur();
+    return;
+  }
+  hideStartScreen();
+  const tab = ensureTabForSession(id);
+  if (activeTabId !== id) {
+    if (activeTabId) stashTabNodes();
+    activeTabId = id;
+    renderTabs();
+    saveTabRegistry();
+    if (restoreTabNodes(tab)) {
+      if (tab.state) applyState(tab.state);
+      scrollToBottom();
+    } else {
+      await hydrateTab(tab);
+    }
+  }
+  focusComposer();
+}
+
 async function init() {
   setMode("insert", { moveCaret: false });
-  inputEl.focus({ preventScroll: true });
+  const locationSessionId = sessionIdFromLocation();
   const savedTabs = loadTabRegistry();
-  tabs = savedTabs.length
-    ? savedTabs.map((item) => makeTab(item.id, item.title))
-    : [makeTab()];
-  activeTabId = tabs[0].id;
+  tabs = savedTabs.map((item) => makeTab(item.id, item.title));
+  if (!locationSessionId) {
+    // The root URL is a landing screen. A chat is opened only after the
+    // "Start A Chat Ssession" button creates one and redirects to
+    // /session/<session_id>.
+    activeTabId = null;
+    renderTabs();
+    showStartScreen();
+    inputEl.blur();
+    return;
+  }
+  hideStartScreen();
+  const tab = ensureTabForSession(locationSessionId);
+  activeTabId = tab.id;
   renderTabs();
   saveTabRegistry();
-  await hydrateTab(currentTab(), { initial: savedTabs.length === 0 });
+  let fresh = false;
+  try {
+    fresh =
+      window.sessionStorage.getItem(NEW_SESSION_STORAGE_KEY) ===
+      locationSessionId;
+    if (fresh) window.sessionStorage.removeItem(NEW_SESSION_STORAGE_KEY);
+  } catch { /* storage can be unavailable */ }
+  await hydrateTab(tab, { initial: fresh });
   inputEl.value = "";
   vim.lastValue = "";
   historyIndex = history.length;
   syncInputDisplay();
   scrollToBottom();
+  focusComposer();
 }
 
 init();

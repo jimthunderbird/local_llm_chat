@@ -23,11 +23,14 @@ Usage:
                                   [--max-context-tokens N] [--progressive]
 
 Endpoints:
-    GET  /                       app/chat.html
+    GET  /                       app/chat.html (landing screen when there is
+                                  no session in the URL)
+    GET  /session/<session_id>   app/chat.html for that browser-tab session
     GET  /api/state              current chat state + command list + history;
                                   ?session_id=<tab id> scopes it to one browser
                                   tab's independent session
     GET  /api/sessions           saved browser-tab sessions on disk
+    POST /api/session_new        create a new chat session and return its id
     POST /api/session_close      {session_id} close a tab and delete its
                                   .chat/session/<id> context
     GET  /api/english_words      ?range=<10k|20k|30k|50k|100k|range> the

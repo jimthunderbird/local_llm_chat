@@ -150,6 +150,11 @@ class HandlerCoreMixin:
         if path in {"/", "/index.html", "/chat.html", "/app/chat.html"}:
             self._serve_chat_html()
             return
+        # A chat session lives at /session/<session_id>. The front end reads
+        # the id from the path so a reload or a shared link reopens that tab.
+        if re.fullmatch(r"/session/[A-Za-z0-9_-]{1,64}/?", path):
+            self._serve_chat_html()
+            return
         if path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
@@ -1651,6 +1656,38 @@ class HandlerCoreMixin:
             self._handle_ask(
                 question, image=image, session_id=session_id or None
             )
+            return
+        if parsed.path == "/api/session_new":
+            # The landing screen's "Start A Chat Ssession" button asks the
+            # server to create a session, then redirects to its /session/<id>
+            # URL. A caller may propose an id; otherwise one is generated.
+            payload = self._read_json()
+            if payload is None:
+                return
+            from .sessions import get_chat_session, valid_session_id
+
+            requested = str(payload.get("session_id") or "").strip()
+            if requested and not valid_session_id(requested):
+                self._send_error_json("Invalid chat session id", 400)
+                return
+            session_id = requested or uuid.uuid4().hex
+            try:
+                session = get_chat_session(
+                    session_id,
+                    max_context_tokens=getattr(
+                        self, "session_max_context_tokens",
+                        chat.MAX_CONTEXT_TOKENS,
+                    ),
+                    progressive=bool(
+                        getattr(self, "session_progressive", False)
+                    ),
+                )
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            with session.lock:
+                session.default_to_online_mode()
+            self._send_json({"session_id": session_id})
             return
         if parsed.path == "/api/session_close":
             payload = self._read_json()

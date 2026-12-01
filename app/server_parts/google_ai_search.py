@@ -18,9 +18,28 @@ from .core import *
 from .exa import ExaMCPError, exa_advanced_search, exa_result_images
 
 GOOGLE_AI_DIR = chat.CHAT_DIR / "google_ai_search"
+GOOGLE_AI_SESSION_ROOT = GOOGLE_AI_DIR / "sessions"
 GOOGLE_AI_SCRIPT = Path(__file__).with_name("google_ai_search.js")
 OCR_SCRIPT = Path(__file__).with_name("ocr_image.swift")
+_SESSION_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SCREENSHOT_CLEANUP_LOCK = threading.Lock()
+
+
+def _session_key(session_id: str) -> str:
+    """Return a safe directory key for one browser-tab session."""
+    value = str(session_id or "").strip()
+    return value if _SESSION_KEY_RE.fullmatch(value) else "default"
+
+
+def _google_ai_root(session_id: str = "") -> Path:
+    """Per-session Chrome profile/state/screenshot directory.
+
+    The old implementation kept one global Chrome thread for the whole
+    process.  A per-session directory gives each chat tab its own browser
+    thread, lock, and state file so two sessions can never continue each
+    other's AI Mode conversation.
+    """
+    return GOOGLE_AI_SESSION_ROOT / _session_key(session_id)
 
 
 def _keep_screenshots() -> bool:
@@ -29,13 +48,14 @@ def _keep_screenshots() -> bool:
     ).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _cleanup_screenshots() -> int:
+def _cleanup_screenshots(root: Path | None = None) -> int:
     """Delete captured AI Mode screenshots after the answer is extracted."""
     if _keep_screenshots():
         return 0
     removed = 0
     with _SCREENSHOT_CLEANUP_LOCK:
-        for path in GOOGLE_AI_DIR.glob("*.png"):
+        target = root or GOOGLE_AI_DIR
+        for path in target.glob("*.png"):
             try:
                 path.unlink()
                 removed += 1
@@ -163,7 +183,10 @@ def _run_node(
         except OSError:
             pass
 
-    watchdog = threading.Timer(160.0, stop_process)
+    # A stuck Chrome/CDP command must not block the whole Online fallback
+    # chain.  The Node script has its own 70s watchdog and per-command CDP
+    # timeout; this is the outer safety net.
+    watchdog = threading.Timer(75.0, stop_process)
     watchdog.daemon = True
     watchdog.start()
     try:
@@ -849,37 +872,22 @@ def _save_cached_answer(question: str, answer: str) -> None:
 AI_THREAD_TTL_SECONDS = 30 * 60
 
 
-def _chrome_state_path() -> Path:
-    return GOOGLE_AI_DIR / "chrome-state.json"
+def _chrome_state_path(session_id: str = "") -> Path:
+    return _google_ai_root(session_id) / "chrome-state.json"
 
 
-def _active_ai_thread() -> bool:
+def _read_chrome_state(session_id: str = "") -> dict | None:
     try:
-        data = json.loads(_chrome_state_path().read_text(encoding="utf-8"))
+        data = json.loads(
+            _chrome_state_path(session_id).read_text(encoding="utf-8")
+        )
     except (OSError, json.JSONDecodeError):
-        return False
-    thread = data.get("ai_thread") if isinstance(data, dict) else None
-    if not isinstance(thread, dict) or not thread.get("active"):
-        return False
-    try:
-        last_activity = float(thread.get("last_activity") or 0)
-    except (TypeError, ValueError):
-        return False
-    return time.time() - last_activity < AI_THREAD_TTL_SECONDS
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def _reset_ai_thread() -> None:
-    path = _chrome_state_path()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-    data["ai_thread"] = {
-        "active": False,
-        "last_activity": time.time(),
-    }
+def _write_chrome_state(session_id: str, data: dict) -> None:
+    path = _chrome_state_path(session_id)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -890,15 +898,83 @@ def _reset_ai_thread() -> None:
         pass
 
 
+def _active_ai_thread(session_id: str = "") -> bool:
+    data = _read_chrome_state(session_id)
+    thread = data.get("ai_thread") if isinstance(data, dict) else None
+    if not isinstance(thread, dict) or not thread.get("active"):
+        return False
+    try:
+        last_activity = float(thread.get("last_activity") or 0)
+    except (TypeError, ValueError):
+        return False
+    return time.time() - last_activity < AI_THREAD_TTL_SECONDS
+
+
+def _reset_ai_thread(session_id: str = "") -> None:
+    data = _read_chrome_state(session_id) or {}
+    data["ai_thread"] = {
+        "active": False,
+        "last_activity": time.time(),
+    }
+    _write_chrome_state(session_id, data)
+
+
+def invalidate_google_ai_thread(session_id: str = "") -> None:
+    """Mark this session's browser thread unusable without deleting Chrome.
+
+    Called when the canonical conversation is reset or changes topic.  The
+    detached Chrome process and profile stay warm for a future thread, but the
+    page is no longer treated as the current conversation.
+    """
+    if not _chrome_state_path(session_id).is_file():
+        return
+    _reset_ai_thread(session_id)
+
+
+def close_google_ai_session(session_id: str = "") -> None:
+    """Stop this session's Chrome and remove its provider-side state."""
+    key = _session_key(session_id)
+    if key == "default":
+        return
+    path = _chrome_state_path(session_id)
+    data = _read_chrome_state(session_id) or {}
+    try:
+        pid = int(data.get("pid") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    if pid > 0:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        shutil.rmtree(_google_ai_root(session_id), ignore_errors=True)
+    except OSError:
+        pass
+
+
 def google_ai_search(
-    question: str, log: Callable[[str], None] | None = None
+    question: str,
+    log: Callable[[str], None] | None = None,
+    *,
+    session_id: str = "",
+    allow_native: bool = True,
+    context: str = "",
 ) -> dict:
-    """Run the /google_ai_search workflow and return the full AI Mode answer."""
+    """Run the /google_ai_search workflow and return the full AI Mode answer.
+
+    ``allow_native`` is the app-owned fence.  When it is false, the caller has
+    decided that the stored browser thread no longer belongs to the current
+    session/turn/revision, so a fresh thread starts even if Chrome still has an
+    old AI Mode page open.  ``context`` is a compact conversation projection
+    used only when starting a fresh thread.
+    """
     question = " ".join(str(question or "").split())
     if not question:
         raise ValueError("Missing question")
     log = log or (lambda _text: None)
     steps: list[str] = []
+    context = str(context or "").strip()
 
     def add_step(message: str) -> None:
         steps.append(message)
@@ -914,7 +990,7 @@ def google_ai_search(
         reset_only = True
 
     if reset_only:
-        _reset_ai_thread()
+        _reset_ai_thread(session_id)
         add_step("Reset the current Google AI Mode thread.")
         return {
             "answer": (
@@ -929,12 +1005,25 @@ def google_ai_search(
             "steps": steps,
         }
 
+    native_available = bool(
+        allow_native and not force_new and _active_ai_thread(session_id)
+    )
     if force_new:
         add_step("Starting a new Google AI Mode thread as requested.")
-    elif _active_ai_thread():
+    elif native_available:
         add_step("An active AI Mode thread exists; continuing it for this question.")
+    elif not allow_native:
+        add_step(
+            "The canonical session fence changed; starting a new Google AI "
+            "Mode thread instead of continuing the previous one."
+        )
 
-    cached = None if force_new or _active_ai_thread() else _load_cached_answer(question)
+    # A context-dependent answer must not hit a question-only cache entry.
+    cached = (
+        None
+        if force_new or native_available or context
+        else _load_cached_answer(question)
+    )
     if cached is not None:
         add_step("Found a cached AI Mode answer for this question.")
         add_step("Returning the cached answer without starting Chrome.")
@@ -950,17 +1039,30 @@ def google_ai_search(
         }
 
     digest = hashlib.md5(question.encode("utf-8")).hexdigest()[:16]
-    screenshot_path = GOOGLE_AI_DIR / f"{digest}.png"
+    storage_root = _google_ai_root(session_id)
+    screenshot_path = storage_root / f"{digest}.png"
     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+
+    prompt_question = question
+    if context and not native_available:
+        prompt_question = (
+            "Continue this conversation. Use the context below only to "
+            "understand the current question; do not restate it.\n\n"
+            f"{context}\n\nCurrent question: {question}"
+        )
+        add_step(
+            "Included the canonical conversation context in the new AI Mode "
+            "thread."
+        )
 
     add_step("Launching headless Chrome for Google AI Mode.")
     result = _run_node(
-        question,
+        prompt_question,
         screenshot_path,
         log=log,
-        mode="new" if force_new else "auto",
+        mode="new" if force_new or not native_available else "auto",
     )
-    removed_screenshots = _cleanup_screenshots()
+    removed_screenshots = _cleanup_screenshots(storage_root)
     if removed_screenshots:
         add_step(
             f"Cleaned up {removed_screenshots} AI Mode screenshot(s) after "
@@ -971,6 +1073,7 @@ def google_ai_search(
     if not result.get("ok"):
         reason = str(result.get("error") or "Headless Chrome failed")
         add_step(f"Stopped without an answer: {reason}.")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -984,6 +1087,7 @@ def google_ai_search(
             or "Google returned a robot/unusual-traffic page."
         )
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -997,6 +1101,7 @@ def google_ai_search(
             or "Google AI Mode is not currently available."
         )
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1006,10 +1111,11 @@ def google_ai_search(
 
     raw_answer = str(result.get("answer_text") or "")
     add_step(f"Received {len(raw_answer)} characters of raw AI Mode page text.")
-    answer = clean_ai_mode_answer(raw_answer, question)
+    answer = clean_ai_mode_answer(raw_answer, prompt_question)
     if not answer:
         reason = "AI Mode did not return any answer text."
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1073,6 +1179,10 @@ def google_ai_search(
         add_step(
             "Skipped caching the thread-dependent follow-up answer."
         )
+    elif context:
+        add_step(
+            "Skipped caching because this answer used conversation context."
+        )
     elif cache_enabled:
         _save_cached_answer(question, answer)
         add_step("Cached the answer for future identical questions.")
@@ -1087,6 +1197,8 @@ def google_ai_search(
         "cached": False,
         "complete": answer_complete,
         "followup": bool(result.get("followup")),
+        "native_thread": native_available,
+        "session_id": session_id,
         "images": images,
         "screenshot": str(result.get("screenshot") or ""),
         "ai_mode_available": True,
@@ -1098,6 +1210,8 @@ def google_ai_image_search(
     image_path: str,
     question: str = "",
     log: Callable[[str], None] | None = None,
+    *,
+    session_id: str = "",
 ) -> dict:
     """Upload one local image to Google AI Mode and return its answer."""
     path = Path(str(image_path or "")).expanduser()
@@ -1124,7 +1238,8 @@ def google_ai_image_search(
     except OSError as exc:
         raise ValueError(f"Could not read the image: {exc}") from exc
     digest = hashlib.md5(key.encode("utf-8")).hexdigest()[:16]
-    screenshot_path = GOOGLE_AI_DIR / f"image-{digest}.png"
+    storage_root = _google_ai_root(session_id)
+    screenshot_path = storage_root / f"image-{digest}.png"
     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
 
     add_step("Launching headless Chrome for Google AI Mode image search.")
@@ -1136,7 +1251,7 @@ def google_ai_image_search(
         image_path=str(path),
         log_prefix="google_ai_image_search",
     )
-    removed_screenshots = _cleanup_screenshots()
+    removed_screenshots = _cleanup_screenshots(storage_root)
     if removed_screenshots:
         add_step(
             f"Cleaned up {removed_screenshots} AI Mode screenshot(s) after "
@@ -1147,6 +1262,7 @@ def google_ai_image_search(
     if not result.get("ok"):
         reason = str(result.get("error") or "Headless Chrome failed")
         add_step(f"Stopped without an answer: {reason}.")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1161,6 +1277,7 @@ def google_ai_image_search(
             or "Google returned a robot/unusual-traffic page."
         )
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1175,6 +1292,7 @@ def google_ai_image_search(
             or "Google AI Mode is not currently available."
         )
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1185,10 +1303,11 @@ def google_ai_image_search(
 
     raw_answer = str(result.get("answer_text") or "")
     add_step(f"Received {len(raw_answer)} characters of raw AI Mode page text.")
-    answer = clean_ai_mode_answer(raw_answer, question)
+    answer = clean_ai_mode_answer(raw_answer, prompt_question)
     if not answer:
         reason = "AI Mode did not return any answer text for the image."
         add_step(f"Stopped without an answer: {reason}")
+        _reset_ai_thread(session_id)
         return {
             "answer": "",
             "reason": reason,
@@ -1214,6 +1333,9 @@ def google_ai_image_search(
         "images": [],
         "screenshot": str(result.get("screenshot") or ""),
         "complete": result.get("answer_complete") is not False,
+        "followup": False,
+        "native_thread": False,
+        "session_id": session_id,
         "steps": steps,
         "image_path": str(path),
     }

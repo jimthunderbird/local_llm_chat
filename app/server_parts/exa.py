@@ -102,6 +102,10 @@ exhaustive survey. If the question asks about products on Amazon, name the
 specific products that appear in the Amazon result titles instead of only
 describing the category.
 
+<conversation_context>
+{memory}
+</conversation_context>
+
 <search_results>
 {context}
 </search_results>
@@ -841,7 +845,9 @@ def exa_answer_search(
     return cards
 
 
-def exa_answer_prompt(question: str, cards: list[dict]) -> str:
+def exa_answer_prompt(
+    question: str, cards: list[dict], memory: str = ""
+) -> str:
     """Build a grounded answer prompt from Exa search result cards."""
     blocks: list[str] = []
     used = 0
@@ -860,4 +866,5 @@ def exa_answer_prompt(question: str, cards: list[dict]) -> str:
     return EXA_ANSWER_PROMPT.format(
         context="\n\n".join(blocks) or "(no search results)",
         question=question,
+        memory=str(memory or "").strip() or "(none)",
     )

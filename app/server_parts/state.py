@@ -47,6 +47,12 @@ def load_shared_global_corpus() -> list[chat.Chunk]:
     return _GLOBAL_CORPUS
 
 
+# The Google AI Mode browser page is an optional accelerator.  The app only
+# continues it while its own per-session fence still matches; the page itself
+# is never the source of truth for conversation state.
+NATIVE_THREAD_TTL_SECONDS = 30 * 60
+
+
 class ChatState:
     """The server-side equivalent of chat.py's interactive session state."""
 
@@ -147,6 +153,23 @@ class ChatState:
         self.conversation_summary: str = ""
         self.conversation_summary_turns: int = 0
         self.conversation_revision = 0
+        # Canonical cross-engine context.  Every answer engine receives a
+        # projection of this state; provider-native threads only accelerate a
+        # turn when the fence in can_continue_native() still matches.
+        self.turn_seq = 0
+        self.last_engine = ""
+        self.engine_threads: dict[str, dict] = {}
+        # Short-lived, in-memory engine pauses after provider failures.  This
+        # avoids paying the same blocked-provider timeout on every follow-up.
+        self.engine_cooldowns: dict[str, float] = {}
+        self.topic = ""
+        self.entities: list[dict] = []
+        self.constraints: list[str] = []
+        self.route = {
+            "primary": "google_ai_mode",
+            "fallback": ["keenable", "parallel_ai", "exa"],
+            "sticky": True,
+        }
         # English Corner: corpus band highlighted in article readers. Shared
         # through .chat/english_corner_settings.json so a server restart keeps
         # the learner's chosen difficulty band. When the setting has never
@@ -276,6 +299,68 @@ class ChatState:
             if data.get("transcript")
             else None
         )
+        # Canonical cross-engine fields.  Older context.json files do not have
+        # them, so every read is defensive and can be reconstructed.
+        try:
+            turn_seq = int(data.get("turn_seq") or 0)
+        except (TypeError, ValueError):
+            turn_seq = 0
+        for index, turn in enumerate(self.conversation, 1):
+            if not isinstance(turn, dict):
+                continue
+            try:
+                turn_id = int(turn.get("turn_id") or 0)
+            except (TypeError, ValueError):
+                turn_id = 0
+            if turn_id <= 0:
+                turn["turn_id"] = index
+                turn_id = index
+            turn_seq = max(turn_seq, turn_id)
+        self.turn_seq = turn_seq
+        self.last_engine = str(data.get("last_engine") or "")
+        if not self.last_engine and self.conversation:
+            last = self.conversation[-1]
+            if isinstance(last, dict):
+                self.last_engine = str(last.get("engine") or "")
+        self.topic = str(data.get("topic") or "")
+        entities = data.get("entities")
+        self.entities = (
+            [item for item in entities if isinstance(item, dict)]
+            if isinstance(entities, list)
+            else []
+        )
+        constraints = data.get("constraints")
+        self.constraints = (
+            [str(item) for item in constraints if str(item).strip()]
+            if isinstance(constraints, list)
+            else []
+        )
+        self.engine_threads = {}
+        threads = data.get("engine_threads")
+        if isinstance(threads, dict):
+            for engine, meta in threads.items():
+                if not isinstance(meta, dict):
+                    continue
+                if str(meta.get("session_id") or "") != self.session_id:
+                    continue
+                # A process restart invalidates browser/provider handles even
+                # when the detached Chrome process survived.  Keep the record
+                # for diagnostics but force a fresh native thread.
+                record = dict(meta)
+                record["expires_at"] = 0
+                self.engine_threads[str(engine)] = record
+        route = data.get("route")
+        if isinstance(route, dict):
+            self.route = {
+                "primary": str(route.get("primary") or "google_ai_mode"),
+                "fallback": [
+                    str(item)
+                    for item in (route.get("fallback") or [])
+                    if str(item).strip()
+                ]
+                or ["keenable", "parallel_ai", "exa"],
+                "sticky": bool(route.get("sticky", True)),
+            }
         self.conversation_revision += 1
 
     def save_session(self) -> None:
@@ -291,6 +376,13 @@ class ChatState:
                 "conversation": self.conversation,
                 "conversation_summary": self.conversation_summary,
                 "conversation_summary_turns": self.conversation_summary_turns,
+                "turn_seq": self.turn_seq,
+                "last_engine": self.last_engine,
+                "engine_threads": self.engine_threads,
+                "topic": self.topic,
+                "entities": self.entities,
+                "constraints": self.constraints,
+                "route": self.route,
                 "latest_answer": self.latest_answer,
                 "exa_mode": self.exa_mode,
                 "depth": self.depth,
@@ -311,6 +403,14 @@ class ChatState:
         directory = self.session_dir
         if directory is None:
             return
+        session_id = self.session_id
+        if session_id:
+            try:
+                from .google_ai_search import close_google_ai_session
+
+                close_google_ai_session(session_id)
+            except Exception:
+                pass
         try:
             shutil.rmtree(directory, ignore_errors=True)
         except OSError:
@@ -346,7 +446,68 @@ class ChatState:
         self.conversation.clear()
         self.conversation_summary = ""
         self.conversation_summary_turns = 0
+        self.turn_seq = 0
+        self.last_engine = ""
+        self.engine_threads.clear()
+        self.topic = ""
+        self.entities = []
+        self.constraints = []
         self.conversation_revision += 1
+        # The user cleared or changed the topic.  Invalidate the provider's
+        # browser thread so it cannot be continued with stale context.
+        if self.session_id:
+            try:
+                from .google_ai_search import invalidate_google_ai_thread
+
+                invalidate_google_ai_thread(self.session_id)
+            except Exception:
+                pass
+
+    def can_continue_native(self, engine: str = "google_ai_mode") -> bool:
+        """Whether a provider-native thread is safe to continue this turn.
+
+        Native threads are only accelerators.  A thread may be reused only
+        when the previous committed turn was answered by the same engine, the
+        thread belongs to this session, and its turn/revision fence matches the
+        canonical conversation.  Anything else starts a fresh provider thread.
+        """
+        engine = str(engine or "")
+        if not engine or self.last_engine != engine:
+            return False
+        meta = self.engine_threads.get(engine)
+        if not isinstance(meta, dict):
+            return False
+        if str(meta.get("session_id") or "") != self.session_id:
+            return False
+        try:
+            last_turn_id = int(meta.get("last_turn_id") or 0)
+            revision = int(meta.get("revision") or 0)
+            expires_at = float(meta.get("expires_at") or 0)
+        except (TypeError, ValueError):
+            return False
+        return (
+            last_turn_id == self.turn_seq
+            and revision == self.conversation_revision
+            and expires_at > time.time()
+        )
+
+    def _remember_engine_turn(self, engine: str) -> None:
+        """Advance the native-thread fence after one committed turn."""
+        engine = str(engine or "")
+        if engine == "google_ai_mode":
+            now = time.time()
+            self.engine_threads["google_ai_mode"] = {
+                "engine": engine,
+                "session_id": self.session_id,
+                "last_turn_id": self.turn_seq,
+                "revision": self.conversation_revision,
+                "last_activity": now,
+                "expires_at": now + NATIVE_THREAD_TTL_SECONDS,
+            }
+        elif engine:
+            # A different engine answered the latest turn, so the Google
+            # browser thread is no longer the current conversation path.
+            self.engine_threads.pop("google_ai_mode", None)
 
     def clear_context(self) -> None:
         """Drop every conversational/answer context and start fresh.
@@ -513,18 +674,40 @@ class ChatState:
         return True
 
     def record_turn(
-        self, question: str, resolved_question: str, answer: str
+        self,
+        question: str,
+        resolved_question: str,
+        answer: str,
+        *,
+        engine: str = "local",
+        attempts: list[dict] | None = None,
     ) -> None:
+        self.turn_seq += 1
+        self.last_engine = str(engine or "local")
+        self.topic = " ".join(
+            str(resolved_question or question or "").split()
+        )[:200]
+        candidate_text = f"{question}\n{resolved_question}"
+        self.entities = merge_entity_list(
+            self.entities, extract_entities(candidate_text)
+        )
+        self.constraints = merge_constraint_list(
+            self.constraints, extract_constraints(question)
+        )
         self.conversation.append(
             {
+                "turn_id": self.turn_seq,
                 "question": question,
                 "resolved_question": resolved_question,
                 "answer": answer,
+                "engine": self.last_engine,
+                "attempts": list(attempts or []),
             }
         )
         if len(self.conversation) > CONVERSATION_COMPACT_AFTER_TURNS:
             self.compact_conversation()
         self.conversation_revision += 1
+        self._remember_engine_turn(self.last_engine)
 
     # ---- state -------------------------------------------------------
     def replace_chunks(
@@ -584,8 +767,7 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
-                "Online: Parallel AI / Exa / Google AI Mode / Keenable "
-                "(10/10/60/20)"
+                "Online: Google AI Mode -> Keenable -> Parallel AI -> Exa"
                 if self.exa_mode
                 else (
                 "code meditation (app/chat.html, app/chat_server.py, "
@@ -655,6 +837,10 @@ class ChatState:
             "conversation_recent_tokens": recent_tokens,
             "conversation_context_tokens": summary_tokens + recent_tokens,
             "conversation_summary_turns": self.conversation_summary_turns,
+            "conversation_turn_seq": self.turn_seq,
+            "last_engine": self.last_engine,
+            "native_thread_ready": self.can_continue_native("google_ai_mode"),
+            "route": dict(self.route),
             "conversation_compact_after_turns": CONVERSATION_COMPACT_AFTER_TURNS,
             "commands": [
                 {"name": name, "description": description}
@@ -731,7 +917,7 @@ from .command_config import COMMAND_ARGUMENTS
 from .code_meditate import CODE_MEDITATE_MODEL
 from .exa import EXA_ANSWER_MODEL
 from .config import CONVERSATION_COMPACT_AFTER_TURNS, CONVERSATION_MAX_TURNS, CONVERSATION_MODEL, CONVERSATION_RECENT_TURNS_AFTER_COMPACT, CONVERSATION_SUMMARY_NUM_PREDICT
-from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, fallback_conversation_summary, format_conversation, question_needs_context, rewrite_follow_up
+from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, extract_constraints, extract_entities, fallback_conversation_summary, format_conversation, merge_constraint_list, merge_entity_list, question_needs_context, rewrite_follow_up
 from .core import WEB_COMMANDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, _load_english_corner_settings
 from .news_research import NEWS_SOURCES

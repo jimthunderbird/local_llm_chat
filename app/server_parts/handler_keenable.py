@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .core import *
+from .conversation import build_context_envelope, format_envelope_memory
 from .keenable import (
     KEENABLE_ANSWER_MODEL,
     KEENABLE_SEARCH_RESULTS,
@@ -61,6 +62,15 @@ class HandlerKeenableMixin:
                 )
                 resolved = resolution.question
 
+        envelope = build_context_envelope(
+            state,
+            question,
+            resolved,
+            turn_id=state.turn_seq + 1,
+            previous_turn_id=state.turn_seq,
+            revision=state.conversation_revision,
+        )
+        memory = format_envelope_memory(envelope)
         stop_progress = threading.Event()
 
         def report_progress() -> None:
@@ -88,7 +98,7 @@ class HandlerKeenableMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="keenable")
             return
         finally:
             stop_progress.set()
@@ -103,7 +113,7 @@ class HandlerKeenableMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="keenable")
             return
 
         for card in cards:
@@ -113,7 +123,7 @@ class HandlerKeenableMixin:
                 f"{card.get('link', '')}]",
             )
 
-        prompt = keenable_answer_prompt(resolved, cards)
+        prompt = keenable_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
             source="keenable",
             label="Keenable web search",
@@ -135,7 +145,7 @@ class HandlerKeenableMixin:
             state.latest_answer = message
             state.latest_sources = []
             state.latest_benchmark = None
-            state.record_turn(question, resolved, message)
+            state.record_turn(question, resolved, message, engine="keenable")
             return
 
         state.latest_answer = answer
@@ -144,4 +154,4 @@ class HandlerKeenableMixin:
         metrics["trunks"] = len(cards)
         metrics["candidates"] = len(cards)
         state.latest_benchmark = metrics
-        state.record_turn(question, resolved, answer)
+        state.record_turn(question, resolved, answer, engine="keenable")

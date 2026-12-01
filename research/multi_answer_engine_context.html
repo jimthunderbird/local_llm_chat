@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cross-Engine Session Context — Research and Recommended Design</title>
+<style>
+  :root {
+    --bg: #fbfcfe;
+    --text: #1f2328;
+    --muted: #5b6673;
+    --line: #d8dee6;
+    --panel: #f3f6fa;
+    --accent: #0b5cad;
+    --good: #1a7f37;
+    --warn: #9a6700;
+    --bad: #b42318;
+    --code: #f0f3f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 24px 80px; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 1.35rem; margin: 42px 0 12px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  h3 { font-size: 1.08rem; margin: 26px 0 8px; }
+  h4 { font-size: 0.98rem; margin: 18px 0 6px; }
+  p, li { color: var(--text); }
+  .subtitle { color: var(--muted); font-size: 1.02rem; margin: 0 0 20px; }
+  .meta { color: var(--muted); font-size: 0.86rem; margin-bottom: 28px; }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: #eef5fc;
+    padding: 14px 18px;
+    margin: 20px 0;
+    border-radius: 0 8px 8px 0;
+  }
+  .callout.recommendation { border-left-color: var(--good); background: #edf8ef; }
+  .callout.risk { border-left-color: var(--bad); background: #fdf0ef; }
+  .callout p:first-child { margin-top: 0; }
+  .callout p:last-child { margin-bottom: 0; }
+  code {
+    background: var(--code);
+    padding: 0.12rem 0.3rem;
+    border-radius: 4px;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 0.88em;
+  }
+  pre {
+    background: #10161d;
+    color: #e6edf3;
+    padding: 16px 18px;
+    border-radius: 9px;
+    overflow-x: auto;
+    font-size: 0.82rem;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; color: inherit; padding: 0; font-size: inherit; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0 22px;
+    font-size: 0.9rem;
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 8px 10px;
+    vertical-align: top;
+    text-align: left;
+  }
+  th { background: var(--panel); font-weight: 600; }
+  tr:nth-child(even) td { background: #fafbfd; }
+  .tag {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    margin-right: 6px;
+  }
+  .tag.good { color: var(--good); border-color: #a7d7b3; background: #edf8ef; }
+  .tag.bad { color: var(--bad); border-color: #f0b5b0; background: #fdf0ef; }
+  .tag.warn { color: var(--warn); border-color: #e4c77a; background: #fff8e6; }
+  ul, ol { padding-left: 1.35rem; }
+  li { margin: 0.28rem 0; }
+  .small { color: var(--muted); font-size: 0.86rem; }
+  .diagram {
+    background: #10161d;
+    color: #d7e2ec;
+    border-radius: 9px;
+    padding: 18px;
+    overflow-x: auto;
+    font-family: "SFMono-Regular", Consolas, Menlo, monospace;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    white-space: pre;
+  }
+  a { color: var(--accent); }
+  .toc { columns: 2; column-gap: 32px; }
+  .toc a { display: block; margin: 0.18rem 0; text-decoration: none; }
+  .toc a:hover { text-decoration: underline; }
+  @media (max-width: 700px) {
+    .toc { columns: 1; }
+    main { padding: 22px 15px 60px; }
+    h1 { font-size: 1.55rem; }
+    table { font-size: 0.82rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Cross-Engine Session Context</h1>
+<p class="subtitle">Research and recommended design for keeping one coherent chat across Google AI Mode, Keenable, Parallel AI, Exa, and the local model.</p>
+<p class="meta">Research task: <code>prompts/chatgpt_like_experience.prompt</code> → <code>task.research_multi_answer_engine_context</code><br>
+Scope: research only. This document does not change runtime behavior.</p>
+
+<div class="callout recommendation">
+<p><strong>Bottom line.</strong> Do not try to make the chat engines share a session. Make the application the single source of truth for conversation state, and treat every engine as a stateless projection of that state. Use a provider-neutral <em>context envelope</em> containing the resolved standalone question, a compact running summary, recent turns, entities, constraints, and a monotonic revision. Use a provider-native thread (such as the Google AI Mode browser thread) only as an <em>optional accelerator</em>, fenced to the current session, engine, turn, and revision. A fallback to another engine is an explicit handoff, not an invisible substitution.</p>
+</div>
+
+<h2 id="toc">Contents</h2>
+<div class="toc">
+  <a href="#answer">1. Direct answer</a>
+  <a href="#current">2. What the current architecture does</a>
+  <a href="#problem">3. Why engine-local context cannot work</a>
+  <a href="#options">4. Options evaluated</a>
+  <a href="#design">5. Recommended design</a>
+  <a href="#data-model">6. Canonical state model</a>
+  <a href="#projections">7. Per-engine projections</a>
+  <a href="#routing">8. Routing, stickiness, and handoff</a>
+  <a href="#concurrency">9. Concurrency, versions, and failures</a>
+  <a href="#implementation">10. Implementation plan for this repository</a>
+  <a href="#testing">11. Test plan and metrics</a>
+  <a href="#risks">12. Risks and open questions</a>
+  <a href="#references">13. References</a>
+</div>
+
+<h2 id="answer">1. Direct answer</h2>
+<p>The best cross-engine strategy is a <strong>caller-managed, provider-neutral canonical transcript</strong> plus a <strong>versioned context envelope</strong> built for each turn. The application already has most of this machinery: <code>ChatState.conversation</code>, <code>conversation_summary</code>, <code>resolve_question()</code>, <code>record_turn()</code>, and <code>context.json</code> persistence. The missing pieces are:</p>
+<ol>
+  <li>a single context-envelope builder used by <em>every</em> answer engine;</li>
+  <li>engine-specific projections that say what to send to each engine;</li>
+  <li>per-session, version-fenced engine-thread metadata instead of one global Google AI Mode thread;</li>
+  <li>an explicit handoff record when Google AI Mode falls back to Keenable, Parallel AI, or Exa;</li>
+  <li>a rule that only a committed answer advances the canonical revision.</li>
+</ol>
+
+<h2 id="current">2. What the current architecture does</h2>
+
+<h3>2.1 Session state is already per browser tab and app-owned</h3>
+<p>Each browser tab maps to one server-side <code>ChatState</code> in <code>app/server_parts/sessions.py</code>. The state contains:</p>
+<ul>
+  <li><code>conversation</code>: recent turns with <code>question</code>, <code>resolved_question</code>, and <code>answer</code>;</li>
+  <li><code>conversation_summary</code> and <code>conversation_summary_turns</code>: compacted older context;</li>
+  <li><code>conversation_revision</code>: a cache/context invalidation counter;</li>
+  <li><code>latest_answer</code>, <code>latest_sources</code>, and benchmark metadata;</li>
+  <li>a persisted copy in <code>.chat/session/&lt;session_id&gt;/context.json</code>.</li>
+</ul>
+<p>On a follow-up, <code>ChatState.resolve_question()</code> (in <code>app/server_parts/state.py</code>) calls <code>rewrite_follow_up()</code> from <code>app/server_parts/conversation.py</code>. The rewrite prompt converts references such as “he”, “it”, or “the opening hours” into a standalone question, or returns an unrelated verdict that resets the conversation. The result is stored in the turn as <code>resolved_question</code>.</p>
+
+<h3>2.2 Online mode is a fallback chain, not one engine</h3>
+<p><code>app/server_parts/handler_exa.py</code> defines Online mode as Google AI Mode first, then Keenable, Parallel AI, and Exa. The flow is:</p>
+
+<div class="diagram">User question
+   │
+   ▼
+ChatState.resolve_question(question)
+   │  resolved = standalone question (or same question)
+   ▼
+primary = "google_ai_mode"
+sources = primary + ONLINE_FALLBACK_ORDER[primary]
+   │
+   ├─ try Google AI Mode ──answered?──► record turn, done
+   │        │ no
+   ├─ try Keenable ─────────answered?──► record turn, done
+   │        │ no
+   ├─ try Parallel AI ──────answered?──► record turn, done
+   │        │ no
+   └─ try Exa ──────────────answered?──► record turn, done
+            │ no
+            └─ record failure message as the turn</div>
+
+<p>Every attempt receives the same <code>resolved</code> question. Exa, Parallel AI, and Keenable each perform a fresh search and then call the local model with a prompt built only from the search result cards and the question. They do not receive the conversation turns.</p>
+
+<h3>2.3 Local answers also use the resolved question, plus a summary only</h3>
+<p>Local retrieval rewrites the question first, then retrieves trunks. The answer prompt receives <code>conversation_answer_prefix(state.conversation_summary)</code>, not the full transcript. The recent turns remain in memory for follow-up resolution and are compacted into the summary when the conversation grows.</p>
+
+<h3>2.4 Each engine has a different kind of “session”</h3>
+<table>
+<thead>
+<tr><th>Engine</th><th>What its “session” actually is</th><th>Conversation memory?</th><th>Portable to another engine?</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>Google AI Mode</td>
+  <td>A persistent headless-Chrome page/thread plus <code>.chat/google_ai_search/chrome-state.json</code>. The state records one global <code>ai_thread</code> with a 30-minute TTL.</td>
+  <td>Yes, implicitly, inside Google’s page.</td>
+  <td>No. It is invisible, single-threaded, and not keyed by <code>ChatState.session_id</code>.</td>
+</tr>
+<tr>
+  <td>Keenable</td>
+  <td>An MCP streamable-HTTP transport session used to reuse tool discovery and connections.</td>
+  <td>No. Each call sends a query and returns cards.</td>
+  <td>Not applicable; the MCP session is transport state, not memory.</td>
+</tr>
+<tr>
+  <td>Parallel AI</td>
+  <td>An MCP transport session used to avoid repeated initialization.</td>
+  <td>No. Each call sends search queries / objective and returns cards.</td>
+  <td>Not applicable.</td>
+</tr>
+<tr>
+  <td>Exa</td>
+  <td>A pooled MCP client/session with a TTL, used to avoid re-initializing the connection.</td>
+  <td>No. Each call sends a query and returns cards.</td>
+  <td>Not applicable.</td>
+</tr>
+<tr>
+  <td>Local Ollama</td>
+  <td>No native chat session in this architecture; each answer is a prompt built by the app.</td>
+  <td>Only the summary prefix and the turn list held by <code>ChatState</code>.</td>
+  <td>Yes, because the app rebuilds the prompt every time.</td>
+</tr>
+</tbody>
+</table>
+
+<h3>2.5 Where context currently lives</h3>
+<table>
+<thead>
+<tr><th>Layer</th><th>Holds</th><th>Lifetime</th><th>Authoritative?</th></tr>
+</thead>
+<tbody>
+<tr><td><code>ChatState.conversation</code></td><td>Recent Q / resolved Q / A turns</td><td>Until compaction, clear, or tab close</td><td>Yes, for the app</td></tr>
+<tr><td><code>conversation_summary</code></td><td>Compacted older turns</td><td>Persisted in <code>context.json</code></td><td>Yes, for older context</td></tr>
+<tr><td>Local Ollama prompt</td><td>Summary + current retrieval evidence</td><td>One request</td><td>No; a projection</td></tr>
+<tr><td>Exa / Parallel / Keenable MCP</td><td>Transport session and tool catalog</td><td>Short TTL / process</td><td>No</td></tr>
+<tr><td>Google AI Mode browser state</td><td>One hidden page thread</td><td>30-minute TTL</td><td>No, and it is not per chat session</td></tr>
+</tbody>
+</table>
+
+<div class="callout risk">
+<p><strong>Current inconsistency to fix first.</strong> <code>google_ai_search.py</code> keeps a single <code>ai_thread</code> in <code>chrome-state.json</code>. The <code>ChatState</code> session is per tab, but the Google thread is global. Two browser tabs — or two users of the same server — can continue each other’s Google AI Mode thread. In addition, if Google fails and Keenable answers, the Google thread remains active; the next question can re-enter a Google conversation that never saw the Keenable answer.</p>
+</div>
+
+<h2 id="problem">3. Why engine-local context cannot work</h2>
+<ol>
+  <li><strong>Search engines are not chat providers.</strong> Exa, Parallel AI, and Keenable expose search tools, not a “continue this conversation” endpoint. Their sessions are MCP transports; reusing one does not give the next request the previous question or answer.</li>
+  <li><strong>Google’s native thread is not addressable.</strong> It is a browser page whose state is inferred from page text, not a stable conversation API with a portable identifier. It can expire, lose the page, be reset, or belong to another session.</li>
+  <li><strong>Fallback breaks continuity by design.</strong> If Google answers turn 1 and Keenable answers turn 2, Keenable never saw turn 1. The app currently compensates only by rewriting the question, not by giving Keenable the prior answer or summary.</li>
+  <li><strong>Raw follow-ups are not portable.</strong> “What does he think about AI?” is meaningless to a fresh search engine. The rewrite layer solves this, but only if every engine is forced through it.</li>
+  <li><strong>Provider identifiers are provider-scoped.</strong> A Google thread ID or a provider-managed conversation ID cannot be used by another provider (see the provider-routing references in §13).</li>
+  <li><strong>Global state leaks across sessions.</strong> A singleton provider thread is incompatible with per-tab sessions.</li>
+  <li><strong>Caches can serve stale context.</strong> Follow-up answers must not be cached by question text alone when the answer depends on prior turns. The app already has a conversation revision concept; the cache key must continue to include it for context-sensitive answers.</li>
+  <li><strong>Concurrency can reorder history.</strong> Two requests in the same session, or a retry after a partial stream, need an explicit commit boundary; otherwise a failed/partial attempt can be mistaken for settled history.</li>
+</ol>
+
+<h2 id="options">4. Options evaluated</h2>
+<table>
+<thead>
+<tr><th>Option</th><th>How it works</th><th>Pros</th><th>Cons</th><th>Verdict</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>A. Let each engine own the thread</td>
+  <td>Send only the new turn and rely on each engine’s native conversation.</td>
+  <td>Short prompts; best provider-native reasoning.</td>
+  <td>Impossible for search-only engines; Google thread global and invisible; fallback loses context; no cross-provider portability.</td>
+  <td><span class="tag bad">Reject</span></td>
+</tr>
+<tr>
+  <td>B. Resend the full transcript to every engine</td>
+  <td>Send all prior Q/A plus the new question on every request.</td>
+  <td>Simple and fully portable; easy to reason about.</td>
+  <td>Token cost and latency grow with conversation length; search engines cannot accept a transcript; privacy exposure; provider prompt formats differ.</td>
+  <td><span class="tag warn">Only as fallback</span></td>
+</tr>
+<tr>
+  <td>C. App-owned canonical context + standalone rewrite</td>
+  <td>Keep turns in the app, rewrite the follow-up once, send the resolved question and a compact envelope.</td>
+  <td>Portable; low context cost; already partly implemented; works for search-only engines.</td>
+  <td>Still must decide how much history to include; summary can lose detail.</td>
+  <td><span class="tag good">Core of recommendation</span></td>
+</tr>
+<tr>
+  <td>D. Hybrid: canonical envelope + fenced native threads</td>
+  <td>Use C as the source of truth; allow Google AI Mode to continue its native thread only when it is provably the same session, engine, and prior turn.</td>
+  <td>Keeps native quality when possible; safe fallback when not; no global leakage.</td>
+  <td>More bookkeeping (thread IDs, revisions, invalidation).</td>
+  <td><span class="tag good">Recommended</span></td>
+</tr>
+<tr>
+  <td>E. External memory/gateway service</td>
+  <td>Move conversation state to a gateway or memory service that projects context to providers.</td>
+  <td>Useful at multi-tenant scale; central observability.</td>
+  <td>Adds infrastructure; search engines still need adapters; oversized for this single-user app.</td>
+  <td><span class="tag warn">Future option</span></td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="design">5. Recommended design</h2>
+
+<h3>5.1 Principles</h3>
+<ol>
+  <li><strong>The app owns the canonical transcript.</strong> Provider state is an accelerator, never the record.</li>
+  <li><strong>One rewrite at ingress.</strong> Resolve pronouns and ellipses once per turn, before any engine selection. Keep both the original and resolved question.</li>
+  <li><strong>One envelope per turn.</strong> Every engine adapter receives a projection of the same immutable envelope.</li>
+  <li><strong>Provider IDs are cache hints.</strong> Store them in per-engine metadata, fenced by session, engine, turn, and revision.</li>
+  <li><strong>Fallback is a handoff.</strong> Record which engine answered and why the previous one failed; the next turn knows whether native continuity is available.</li>
+  <li><strong>Commit only terminal answers.</strong> Streamed partial text is provisional and must not advance the canonical conversation.</li>
+  <li><strong>Minimize third-party data.</strong> Send the smallest envelope that preserves meaning; do not send the full transcript unless the engine genuinely needs it.</li>
+  <li><strong>Deterministic context reduction.</strong> Define token budgets and truncation rules before an incident, not during one.</li>
+</ol>
+
+<h3>5.2 Request pipeline</h3>
+<div class="diagram">             ┌──────────────────────────────────────────────┐
+             │ Canonical state (per session, persisted)      │
+             │ turns · summary · entities · constraints      │
+             │ turn_id · revision · route · engine_threads   │
+             └──────────────────────┬───────────────────────┘
+                                    │ build immutable envelope
+                                    ▼
+             ┌──────────────────────────────────────────────┐
+             │ Context Envelope (provider-neutral)           │
+             │ resolved_question + summary + recent turns    │
+             │ + entities + route + revision + budgets       │
+             └──────────────────────┬───────────────────────┘
+                                    │ project per engine
+          ┌─────────────────────────┼─────────────────────────┐
+          ▼                         ▼                         ▼
+  Google AI Mode            Keenable / Parallel / Exa       Local Ollama
+  native thread only if     query + objective + context     summary + evidence
+  session/turn/revision     hint (no native memory)          + resolved question
+  match; else new thread
+          │                         │                         │
+          └─────────────────────────┴─────────────────────────┘
+                                    │ one terminal answer
+                                    ▼
+             ┌──────────────────────────────────────────────┐
+             │ Commit exactly once: append turn, engine,     │
+             │ sources, attempts, new revision, save session │
+             └──────────────────────────────────────────────┘</div>
+
+<h3>5.3 What to send each engine</h3>
+<table>
+<thead>
+<tr><th>Engine</th><th>Question field</th><th>Context field</th><th>Native thread use</th></tr>
+</thead>
+<tbody>
+<tr>
+  <td>Google AI Mode</td>
+  <td><code>resolved_question</code></td>
+  <td>A short preamble only when starting a new thread: “Continuing this chat: …” plus the summary and the last 1–2 turns. Do not prepend it when continuing a verified native thread.</td>
+  <td>Only if <code>thread.session_id</code>, <code>thread.last_turn_id</code>, <code>thread.revision</code>, and <code>thread.engine</code> match. Otherwise start a new thread.</td>
+</tr>
+<tr>
+  <td>Keenable</td>
+  <td><code>resolved_question</code></td>
+  <td>Append a compact context hint to the search objective (not the query) when the question depends on prior turns: topic, entities, prior conclusion.</td>
+  <td>Never treat the MCP session as memory.</td>
+</tr>
+<tr>
+  <td>Parallel AI</td>
+  <td><code>resolved_question</code></td>
+  <td>Append topic/entities and a one-line prior conclusion to the objective; keep the query string clean.</td>
+  <td>Never.</td>
+</tr>
+<tr>
+  <td>Exa</td>
+  <td><code>resolved_question</code></td>
+  <td>Append topic/entities and the prior conclusion to the search objective.</td>
+  <td>Never.</td>
+</tr>
+<tr>
+  <td>Local Ollama</td>
+  <td>Resolved retrieval question</td>
+  <td>Existing <code>&lt;conversation_memory&gt;</code> summary block; optionally add recent turns when the question is context-sensitive.</td>
+  <td>Not applicable.</td>
+</tr>
+</tbody>
+</table>
+
+<h3>5.4 Context budget</h3>
+<p>A practical initial budget for this app (small local answer model, web search cards):</p>
+<table>
+<thead><tr><th>Component</th><th>Budget</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td>Resolved question</td><td>≤ 200 tokens</td><td>Always included verbatim.</td></tr>
+<tr><td>Recent turns</td><td>≤ 800 tokens</td><td>Newest 2–3 turns, truncated answer text; omit raw tool logs.</td></tr>
+<tr><td>Running summary</td><td>≤ 400 tokens</td><td>Keep entity names, constraints, decisions, and open questions.</td></tr>
+<tr><td>Entity / constraint ledger</td><td>≤ 150 tokens</td><td>Structured names, aliases, user preferences, output format constraints.</td></tr>
+<tr><td>Search evidence</td><td>Remainder of engine budget</td><td>Engine-specific; existing card limits stay in force.</td></tr>
+</tbody>
+</table>
+<p>If the budget is exceeded, reduce in this order: older recent turns, then verbatim answer text, then non-essential summary detail. Never drop the resolved question or the user’s explicit constraints.</p>
+
+<h2 id="data-model">6. Canonical state model</h2>
+<p>Extend the existing session payload. The current <code>context.json</code> already stores <code>conversation</code>, <code>conversation_summary</code>, <code>conversation_summary_turns</code>, <code>latest_answer</code>, <code>exa_mode</code>, <code>depth</code>, and <code>transcript</code>. Add a schema version and the following fields:</p>
+
+<pre><code>{
+  "schema_version": 2,
+  "session_id": "b8439a9579314b6dba1f4d35007f6276",
+  "turn_id": 17,
+  "revision": 17,
+  "updated_at": "2026-11-30T22:48:00Z",
+  "topic": "Jensen Huang on open-weight models",
+  "entities": [
+    {"name": "Jensen Huang", "type": "person", "aliases": ["he", "his"]},
+    {"name": "NVIDIA", "type": "organization", "aliases": []}
+  ],
+  "constraints": ["answer in 200 words", "cite sources"],
+  "conversation": [
+    {
+      "turn_id": 16,
+      "question": "who is jensen huang",
+      "resolved_question": "Who is Jensen Huang?",
+      "answer": "Jensen Huang is the CEO of NVIDIA ...",
+      "engine": "google_ai_mode",
+      "sources": [],
+      "committed": true
+    }
+  ],
+  "conversation_summary": "- User asked about Jensen Huang and NVIDIA ...",
+  "conversation_summary_turns": 0,
+  "route": {
+    "primary": "google_ai_mode",
+    "fallback": ["keenable", "parallel_ai", "exa"],
+    "sticky": true
+  },
+  "engine_threads": {
+    "google_ai_mode": {
+      "session_id": "b8439a9579314b6dba1f4d35007f6276",
+      "thread_id": "chrome-thread-...",
+      "last_turn_id": 16,
+      "last_revision": 16,
+      "last_engine": "google_ai_mode",
+      "last_activity": 1764542880,
+      "expires_at": 1764544680
+    }
+  },
+  "attempts": [
+    {
+      "turn_id": 17,
+      "engine": "google_ai_mode",
+      "outcome": "no_complete_answer",
+      "reason": "completion marker missing",
+      "started_at": 1764542880
+    },
+    {
+      "turn_id": 17,
+      "engine": "keenable",
+      "outcome": "answered",
+      "started_at": 1764542892
+    }
+  ]
+}</code></pre>
+
+<h4>Why these fields</h4>
+<ul>
+  <li><code>turn_id</code> and <code>revision</code> give every attempt a fence. They prevent a stale engine thread or a late retry from mutating a newer conversation.</li>
+  <li><code>topic</code>, <code>entities</code>, and <code>constraints</code> are a compact semantic layer that survives summary loss and is cheap to send to search engines.</li>
+  <li><code>engine_threads</code> is provider-specific metadata, separate from the portable transcript. It is never required to reconstruct the chat.</li>
+  <li><code>attempts</code> makes fallback observable and debuggable: which engine failed, why, and which one committed.</li>
+  <li><code>committed</code> distinguishes settled turns from provisional streamed output.</li>
+</ul>
+
+<h2 id="projections">7. Per-engine projections</h2>
+
+<h3>7.1 Envelope builder (application layer)</h3>
+<pre><code>def build_envelope(state, question, resolved_question, turn_id, revision):
+    return {
+        "schema_version": 1,
+        "session_id": state.session_id,
+        "turn_id": turn_id,
+        "revision": revision,
+        "previous_turn_id": turn_id - 1,
+        "user_question": question,
+        "resolved_question": resolved_question,
+        "topic": state.topic,
+        "entities": state.entities[-8:],
+        "constraints": state.constraints[-8:],
+        "summary": state.conversation_summary,
+        "recent_turns": [
+            {
+                "turn_id": turn["turn_id"],
+                "question": turn["question"],
+                "resolved_question": turn.get("resolved_question", ""),
+                "answer": truncate(turn.get("answer", ""), 600),
+                "engine": turn.get("engine", ""),
+            }
+            for turn in state.conversation[-3:]
+        ],
+        "route": state.route,
+        "engine_threads": state.engine_threads,
+    }</code></pre>
+
+<h3>7.2 Google AI Mode projection</h3>
+<pre><code>def project_google(envelope):
+    thread = envelope.engine_threads.get("google_ai_mode")
+    if thread and can_continue_native(thread, envelope, engine="google_ai_mode"):
+        return {"mode": "followup", "thread": thread,
+                "question": envelope.resolved_question}
+    return {"mode": "new", "question": contextualize_for_new_thread(envelope)}
+
+def can_continue_native(thread, envelope, engine):
+    return (
+        thread.get("session_id") == envelope.session_id
+        and thread.get("last_turn_id") == envelope.previous_turn_id
+        and thread.get("last_revision") == envelope.revision - 1
+        and thread.get("last_engine") == engine
+        and thread.get("expires_at", 0) > now()
+    )</code></pre>
+<p><code>contextualize_for_new_thread()</code> should prepend a compact preamble, not the full transcript: the summary, the last one or two turns, the entity ledger, and the resolved question. That gives a fresh thread enough continuity while keeping the prompt small.</p>
+
+<h3>7.3 Search-engine projection</h3>
+<pre><code>def project_search(engine, envelope):
+    objective = (
+        "Find authoritative, current pages that answer this question: "
+        + envelope.resolved_question
+    )
+    if envelope.summary or envelope.entities:
+        objective += (
+            "\n\nConversation context (do not search these words literally): "
+            + compact_context(envelope)
+        )
+    return {
+        "query": envelope.resolved_question,
+        "objective": objective,
+        "context": compact_context(envelope),
+    }</code></pre>
+<p>Keep the <code>query</code> clean so search relevance does not degrade. Put the context in the objective or in the local answer prompt instead.</p>
+
+<h3>7.4 Local answer projection</h3>
+<p>Reuse the existing <code>conversation_answer_prefix(summary)</code> block. When <code>resolve_question()</code> reports <code>is_follow_up=True</code>, optionally include the last one or two turns verbatim in a separate memory block. Keep the rule that conversation memory is only for interpreting references and respecting constraints; factual claims still must come from the current evidence.</p>
+
+<h2 id="routing">8. Routing, stickiness, and handoff</h2>
+
+<h3>8.1 Sticky primary engine per session</h3>
+<p>Use Google AI Mode as the default primary for a session, and pin that route for the session while it is healthy. Sticky routing preserves provider-native quality and prompt-cache locality. A fallback is allowed, but it is recorded as a handoff.</p>
+
+<h3>8.2 Handoff rules</h3>
+<ul>
+  <li>When an engine returns a complete answer, mark it as the turn’s committed engine and update <code>engine_threads[engine]</code> only for that engine.</li>
+  <li>When an engine fails, record the attempt and the reason. Do not mark the failed engine’s thread as current.</li>
+  <li>When the next question arrives after a fallback, the previous turn’s <code>engine</code> is the fallback engine. Google AI Mode must not be continued as if it had answered the previous turn. Start a new Google thread or keep using the fallback engine according to the sticky policy.</li>
+  <li>If the user changes topic (<code>is_unrelated</code>), clear native thread bindings and advance the revision; the next engine gets a fresh envelope.</li>
+</ul>
+
+<h3>8.3 Route state is separate from conversation state</h3>
+<p>Follow the gateway pattern: keep the conversation record, the session record, and the routing decision record distinct. Routing fields include primary engine, fallback chain, engine selected for the current turn, engine that committed the previous turn, reason for the last handoff, and model/prompt version identifiers. This makes drift diagnosable.</p>
+
+<h2 id="concurrency">9. Concurrency, versions, and failures</h2>
+
+<h3>9.1 Turn lifecycle</h3>
+<div class="diagram">new question
+   │
+   ├─ acquire per-session lock (already present as state.lock)
+   ├─ validate revision / assign turn_id
+   ├─ build envelope from the last committed state
+   ├─ write attempt records (provisional)
+   ├─ run engines in fallback order
+   │     ├─ stream text to UI (provisional)
+   │     └─ on terminal complete answer: choose winner
+   ├─ append one committed turn with engine + sources
+   ├─ update engine_threads only for the winner
+   ├─ bump revision / conversation_revision
+   ├─ save_session() atomically (temp file + replace)
+   └─ release lock</div>
+
+<h3>9.2 Commit boundary</h3>
+<p>A streamed partial answer is not history. If the stream disconnects, the answer is incomplete, or the engine reports <code>complete: false</code>, the app must either retry the same turn or fall back, but must not append the partial text as a normal assistant turn. The fallback engine should see the last <em>committed</em> turn, plus an attempt note if the user already saw partial output.</p>
+
+<h3>9.3 Failure matrix</h3>
+<table>
+<thead><tr><th>Failure</th><th>Canonical state action</th><th>Engine action</th><th>Next turn</th></tr></thead>
+<tbody>
+<tr><td>Google returns robot page / incomplete</td><td>Record failed attempt; do not commit</td><td>Fallback to Keenable</td><td>Previous committed engine is Keenable; do not continue Google thread</td></tr>
+<tr><td>Google thread expired</td><td>Keep transcript; invalidate <code>engine_threads.google_ai_mode</code></td><td>Start new thread with compact preamble</td><td>Continue normally</td></tr>
+<tr><td>Server restart</td><td>Reload <code>context.json</code>; mark all native thread IDs stale</td><td>Rebuild from envelope</td><td>No dependency on provider IDs</td></tr>
+<tr><td>Two tabs ask at once</td><td>Different <code>session_id</code>; per-session locks</td><td>Each tab gets its own envelope and its own thread map entry</td><td>No cross-tab leakage</td></tr>
+<tr><td>Same tab double-submits</td><td>One request wins the lock and commits; the other sees the new revision</td><td>Second request either waits or starts from the later revision</td><td>No reordered transcript</td></tr>
+<tr><td>Context cleared with <code>/refresh</code> or a new topic</td><td>Reset conversation and native thread bindings; bump revision</td><td>New thread / fresh search</td><td>No stale entity reuse</td></tr>
+<tr><td>Exa quota limit</td><td>Record handoff</td><td>Fall back to <code>/research_with_the_news</code> as today</td><td>Record the route change</td></tr>
+</tbody>
+</table>
+
+<h3>9.4 Privacy and retention</h3>
+<ul>
+  <li>Send the minimum context: resolved question, entities, summary, and only the turns needed for the current reference. Do not send the whole transcript by default.</li>
+  <li>Keep provider thread IDs in local app storage; never expose them in the UI or logs.</li>
+  <li>Log routing decisions and outcomes with references/digests, not raw prompts and answers.</li>
+  <li>Make native-thread reuse opt-in per engine so a provider that stores server-side history can be disabled independently.</li>
+</ul>
+
+<h2 id="implementation">10. Implementation plan for this repository</h2>
+
+<h3>Phase 0 — Instrument the current flow</h3>
+<ul>
+  <li>Record, per turn: original question, resolved question, engine attempts, selected engine, latency, whether the answer was complete, and whether a native thread was used.</li>
+  <li>Add a debug view (or log line) that shows the current envelope size and the native-thread fence result.</li>
+</ul>
+
+<h3>Phase 1 — Canonical envelope in <code>ChatState</code></h3>
+<table>
+<thead><tr><th>File</th><th>Change</th></tr></thead>
+<tbody>
+<tr><td><code>app/server_parts/state.py</code></td><td>Add <code>turn_seq</code>, <code>topic</code>, <code>entities</code>, <code>constraints</code>, <code>route</code>, <code>engine_threads</code>, and attempt records. Extend <code>load_session()</code>, <code>save_session()</code>, <code>clear_context()</code>, and <code>reset_conversation()</code>. Give each recorded turn a <code>turn_id</code> and <code>engine</code>.</td></tr>
+<tr><td><code>app/server_parts/conversation.py</code></td><td>Add <code>build_context_envelope()</code>, <code>compact_context()</code>, and <code>contextualize_for_new_thread()</code>. Keep the existing rewrite and compaction logic.</td></tr>
+<tr><td><code>app/server_parts/handler_exa.py</code></td><td>Build one envelope per question and pass it to each engine attempt. Record attempts. Commit only the winning answer. Stop passing only <code>resolved</code> to search engines; pass the projection.</td></tr>
+<tr><td><code>app/server_parts/exa.py</code>, <code>parallel_ai.py</code>, <code>keenable.py</code></td><td>Accept an optional context/objective string. Keep the search query clean. Do not invent a conversation API where the MCP tool has none.</td></tr>
+<tr><td><code>app/server_parts/handler_ask.py</code></td><td>Continue using <code>resolve_question()</code> at ingress. Ensure the local path uses the same envelope and records the engine as <code>local</code>.</td></tr>
+</tbody>
+</table>
+
+<h3>Phase 2 — Per-session Google thread fencing</h3>
+<ul>
+  <li>Replace the single global <code>ai_thread</code> in <code>.chat/google_ai_search/chrome-state.json</code> with a keyed map by <code>session_id</code>, or move the state to <code>.chat/session/&lt;id&gt;/engine_threads.json</code>.</li>
+  <li>Pass <code>session_id</code>, <code>turn_id</code>, <code>revision</code>, and the previous committed engine into <code>google_ai_search()</code> and <code>google_ai_search.js</code>.</li>
+  <li>When the fence fails, call the existing “new thread” mode instead of silently continuing the page.</li>
+  <li>On <code>/refresh</code>, tab close, or topic reset, delete that session’s thread entry. A Chrome page may keep running, but it is no longer addressable by the app.</li>
+</ul>
+
+<h3>Phase 3 — Handoff and sticky routing</h3>
+<ul>
+  <li>Persist the previous committed engine per turn.</li>
+  <li>Make Google’s native-continuation check require <code>previous_turn_id</code> and <code>previous_engine == "google_ai_mode"</code>.</li>
+  <li>If the previous turn was answered by Keenable/Parallel/Exa, start a new Google thread or keep the fallback engine, according to the sticky policy.</li>
+  <li>Record fallback reasons and expose them in <code>/status</code> or a debug panel.</li>
+</ul>
+
+<h3>Phase 4 — Context quality</h3>
+<ul>
+  <li>Add an entity/constraint ledger updated after each committed turn (local small model or deterministic extraction).</li>
+  <li>Add deterministic budget enforcement and tests for truncation order.</li>
+  <li>Include the summary and recent turns in search-engine objectives when the question is a follow-up.</li>
+</ul>
+
+<h3>Phase 5 — Migration and compatibility</h3>
+<ul>
+  <li>Keep reading v1 <code>context.json</code> files; write v2 with defaults when fields are missing.</li>
+  <li>Do not make <code>engine_threads</code> required to restore a chat. If it is missing, the app must still answer from the canonical transcript.</li>
+  <li>Add a feature flag for native-thread reuse so it can be disabled without losing context.</li>
+</ul>
+
+<h2 id="testing">11. Test plan and metrics</h2>
+
+<h3>11.1 Behavioral tests</h3>
+<table>
+<thead><tr><th>#</th><th>Scenario</th><th>Expected result</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>“who is Jensen Huang?” then “what is his opinion on open-weight models?”</td><td>Turn 2 is rewritten once; every attempted engine receives the same resolved question and the Jensen Huang context.</td></tr>
+<tr><td>2</td><td>Force Google to return an incomplete answer, let Keenable answer, then ask a follow-up.</td><td>Turn 3 does not continue the stale Google thread; it starts from the Keenable-aware envelope or stays on Keenable.</td></tr>
+<tr><td>3</td><td>Two tabs interleave questions.</td><td>Each tab’s envelope and Google thread are separate; no cross-tab entity leakage.</td></tr>
+<tr><td>4</td><td>Restart the server between turns.</td><td>Conversation restores from <code>context.json</code>; native thread IDs are treated as stale; next answer still has context.</td></tr>
+<tr><td>5</td><td>Wait past the 30-minute Google thread TTL.</td><td>New Google thread with compact preamble; answer remains coherent.</td></tr>
+<tr><td>6</td><td>Ask an unrelated question after a long chat.</td><td>Conversation resets; native thread bindings are dropped; no stale names appear.</td></tr>
+<tr><td>7</td><td>Double-submit in the same tab.</td><td>One turn commits; the second starts from the newer revision; transcript order is deterministic.</td></tr>
+<tr><td>8</td><td>Disconnect during streaming.</td><td>Partial text is not committed; a retry or fallback uses the last committed turn.</td></tr>
+<tr><td>9</td><td>Conversation compaction.</td><td>Summary preserves entities and constraints; search-engine projections still include them.</td></tr>
+<tr><td>10</td><td>Inspect outgoing payloads.</td><td>No full transcript unless explicitly enabled; no provider IDs leaked to the UI or logs.</td></tr>
+</tbody>
+</table>
+
+<h3>11.2 Metrics</h3>
+<ul>
+  <li><strong>Continuity:</strong> human or model-judged correctness of follow-up answers after an engine switch.</li>
+  <li><strong>Context cost:</strong> tokens in each envelope/projection by component and engine.</li>
+  <li><strong>Latency:</strong> p50/p95 time to first token, including envelope construction and rewrite.</li>
+  <li><strong>Native reuse:</strong> Google-thread continuation hit rate and invalidation reasons.</li>
+  <li><strong>Leakage:</strong> cross-session thread accesses (target: zero).</li>
+  <li><strong>Commit integrity:</strong> duplicate commits, missing commits, and provisional-text promotions (target: zero).</li>
+  <li><strong>Fallback handoff:</strong> percentage of fallback turns whose next turn remains coherent.</li>
+</ul>
+
+<h2 id="risks">12. Risks and open questions</h2>
+<ul>
+  <li><strong>Summary loss.</strong> A compact summary can drop the exact noun a follow-up needs. The entity ledger and recent-turn window mitigate this; they do not eliminate it.</li>
+  <li><strong>Search engines and context.</strong> Adding conversation context to a search objective may bias retrieval. Keep the query clean and test relevance before and after.</li>
+  <li><strong>Google DOM fragility.</strong> The native thread is inferred from page text and selectors. A provider change can invalidate the fence; the canonical envelope must remain the fallback.</li>
+  <li><strong>Latency of rewriting.</strong> The local rewrite is an extra model call. The existing lexical shortcut and pronoun-focused path already reduce this; measure it.</li>
+  <li><strong>Privacy.</strong> Sending summaries/entities to third-party search engines is still disclosure. Make the payload minimal and configurable.</li>
+  <li><strong>Engine-specific behavior.</strong> Different engines may interpret the same envelope differently. The envelope provides semantic continuity; it does not guarantee identical tone or reasoning.</li>
+  <li><strong>Open question: how many recent turns?</strong> Start with two or three and tune against token cost and follow-up accuracy.</li>
+  <li><strong>Open question: should the primary engine be sticky or always Google-first?</strong> A sticky fallback preserves continuity after a failure; always Google-first preserves the preferred quality. A reasonable policy is Google-first when healthy, and sticky to the fallback for the remainder of the topic after a failure.</li>
+  <li><strong>Open question: should the app send a full transcript to Google when starting a new thread?</strong> Prefer the compact preamble + summary. Use full-history replay only if evaluation shows the compact envelope is insufficient.</li>
+</ul>
+
+<h2 id="references">13. References</h2>
+<ol>
+  <li>Microsoft Agent Framework, <a href="https://learn.microsoft.com/en-us/agent-framework/concepts/agents/runtime-model-routing">Switch models and inference providers at runtime</a>. Explains caller-managed versus inference-service-managed history and why portable routing needs application-owned history.</li>
+  <li>Yotta Labs, <a href="https://www.yottalabs.ai/post/maintain-session-consistency-across-ai-models">Maintain Session Consistency Across AI Models</a>. Recommends separating session state, conversation/context state, and routing state; sticky routing and explicit fallback handoffs.</li>
+  <li>LLM API Reliability Notes, <a href="https://llmapireliability.com/posts/preserve-conversation-state-across-llm-provider-failover/">Carry a canonical conversation transcript across providers during LLM failover</a>. Canonical transcript, provider projections, monotonic versions, committed versus provisional items, and continuation IDs as route-specific metadata.</li>
+  <li>OpenAI, <a href="https://developers.openai.com/api/docs/guides/conversation-state">Conversation state</a>. Documents manual history replay, Conversations API, and <code>previous_response_id</code>; provider-managed continuation is service-specific.</li>
+  <li>LangGraph, <a href="https://docs.langchain.com/oss/python/langgraph/checkpointers">Checkpointers</a> and <a href="https://docs.langchain.com/oss/python/langgraph/add-memory">Memory</a>. Thread/checkpoint model, durability, trimming, and summarization patterns relevant to the canonical store.</li>
+</ol>
+
+<h3>Repository evidence used</h3>
+<ul>
+  <li><code>app/server_parts/state.py</code>: <code>conversation</code>, <code>conversation_summary</code>, <code>resolve_question()</code>, <code>record_turn()</code>, <code>clear_context()</code>, <code>load_session()</code>/<code>save_session()</code>.</li>
+  <li><code>app/server_parts/conversation.py</code>: follow-up rewrite, pronoun resolution, compaction, and summary formatting.</li>
+  <li><code>app/server_parts/handler_exa.py</code>: Online source order, fallback loop, and per-engine answer paths.</li>
+  <li><code>app/server_parts/google_ai_search.py</code> and <code>google_ai_search.js</code>: <code>AI_THREAD_TTL_SECONDS</code>, <code>_active_ai_thread()</code>, <code>chrome-state.json</code>, and the browser follow-up path.</li>
+  <li><code>app/server_parts/exa.py</code>, <code>parallel_ai.py</code>, and <code>keenable.py</code>: MCP transport session reuse and stateless search/answer prompts.</li>
+  <li><code>app/server_parts/sessions.py</code>: per-tab session lifecycle and on-disk <code>context.json</code>.</li>
+</ul>
+
+<p class="small">Prepared for the Personal Chatbot repository. This is a research document; implementation should follow the phased plan and preserve the existing <code>context.json</code> compatibility.</p>
+
+</main>
+</body>
+</html>
