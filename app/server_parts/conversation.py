@@ -512,6 +512,142 @@ def _display_subject(subject: str) -> str:
         return subject.title()
     return subject
 
+_CONTEXT_PRONOUN_RE = re.compile(
+    r"\b(he|him|his|she|her|hers|it|its|they|them|their|theirs)\b",
+    re.IGNORECASE,
+)
+_CONTEXT_POSSESSIVES = frozenset(
+    {"his", "hers", "its", "their", "theirs"}
+)
+_TOPIC_WHAT_RE = re.compile(
+    r"^(what|how)\s+(is|are|was|were)\s+(.+?)\s*\?*$",
+    re.IGNORECASE,
+)
+_TOPIC_WHAT_ABOUT_RE = re.compile(
+    r"^(what|how)\s+about\s+(.+?)\s*\?*$",
+    re.IGNORECASE,
+)
+_TOPIC_QUESTION_PATTERNS = (
+    re.compile(r"(?i)^(?:what|who)\s+(?:is|are|was|were)\s+(.+?)\s*\?*$"),
+    re.compile(r"(?i)^(?:tell me about|explain|describe)\s+(.+?)\s*\?*$"),
+    re.compile(r"(?i)^(?:what|who)\s+does\s+(.+?)\s+do\b.*$"),
+)
+
+
+def _topic_from_question(question: str) -> str:
+    text = " ".join(str(question or "").split())
+    for pattern in _TOPIC_QUESTION_PATTERNS:
+        match = pattern.match(text)
+        if not match:
+            continue
+        subject = " ".join(match.group(1).split()).strip(" .,:;!?\"'")
+        subject = re.sub(r"^(?:the|a|an)\s+", "", subject, flags=re.I)
+        if 1 < len(subject) <= 80:
+            return _display_subject(subject)
+    return ""
+
+
+_GENERIC_TOPIC_WORDS = frozenset(
+    "capital founder creator author president ceo inventor population "
+    "history owner location meaning definition overview".split()
+)
+
+
+def derive_topic_entity(
+    question: str, resolved_question: str, answer: str
+) -> str:
+    """Derive the main conversation entity after a committed turn.
+
+    "What is Rust?" should keep Rust as the topic even when the answer also
+    mentions Graydon Hoare or Mozilla.  Conversely, "who is the founder of
+    Rust?" and "what is the capital of Japan?" should use the person/place
+    named in the answer instead of the descriptive question phrase.
+    """
+    question_topic = _topic_from_question(resolved_question or question)
+    answer_entity = _best_answer_entity(answer)
+    if question_topic:
+        lowered_words = [word.casefold() for word in question_topic.split()]
+        if any(word in _GENERIC_TOPIC_WORDS for word in lowered_words):
+            return answer_entity or question_topic
+        if _person_like_name(question_topic):
+            return question_topic
+        return question_topic
+    return answer_entity
+
+
+def _topic_from_turns(turns: list[dict]) -> str:
+    for turn in reversed(turns or []):
+        if not isinstance(turn, dict):
+            continue
+        topic = " ".join(str(turn.get("topic_entity") or "").split())
+        if topic:
+            return topic
+        topic = derive_topic_entity(
+            str(turn.get("question") or ""),
+            str(turn.get("resolved_question") or ""),
+            str(turn.get("answer") or ""),
+        )
+        if topic:
+            return topic
+    return ""
+
+
+def fast_context_rewrite(
+    question: str, turns: list[dict]
+) -> str | None:
+    """Resolve a pronoun or short elliptical follow-up with the topic entity.
+
+    The rewrite stays short: it replaces the pronoun with the topic or appends
+    a brief "in <topic>" qualifier.  It never copies the previous answer or a
+    long context paragraph into the search question.
+    """
+    text = " ".join(str(question or "").split())
+    if not text:
+        return None
+    topic = _topic_from_turns(turns)
+    if not topic:
+        return None
+    display = _display_subject(topic)
+    lowered = text.casefold()
+    if display.casefold() in lowered:
+        return None
+
+    changed = False
+
+    def replace(match: re.Match) -> str:
+        nonlocal changed
+        changed = True
+        pronoun = match.group(0)
+        if pronoun.casefold() in _CONTEXT_POSSESSIVES:
+            return display + "'s"
+        return display
+
+    rewritten = _CONTEXT_PRONOUN_RE.sub(replace, text)
+    if changed:
+        rewritten = " ".join(rewritten.split())
+        if rewritten and rewritten[0].islower():
+            rewritten = rewritten[0].upper() + rewritten[1:]
+        return rewritten
+
+    # Short elliptical questions such as "what is ownership?" become
+    # "what is ownership in Rust?" without replaying the prior answer.
+    if _person_like_name(topic):
+        return None
+    about = _TOPIC_WHAT_ABOUT_RE.match(text)
+    if about:
+        return (
+            f"{about.group(1).capitalize()} about "
+            f"{about.group(2).strip()} in {display}?"
+        )
+    what = _TOPIC_WHAT_RE.match(text)
+    if what and " in " not in lowered and " for " not in lowered:
+        return (
+            f"{what.group(1).capitalize()} {what.group(2)} "
+            f"{what.group(3).strip()} in {display}?"
+        )
+    return None
+
+
 def fast_pronoun_rewrite(
     question: str, turns: list[dict]
 ) -> str | None:
@@ -643,6 +779,9 @@ def rewrite_follow_up(
     """
     if not turns and not summary.strip():
         return None
+    fast = fast_context_rewrite(question, turns)
+    if fast and validate_rewrite(question, fast, turns, summary):
+        return _resolution(fast, is_follow_up=True, tier="deterministic")
     fast = fast_pronoun_rewrite(question, turns)
     if (
         fast
@@ -1068,6 +1207,7 @@ def build_context_envelope(
         "user_question": " ".join(str(question or "").split()),
         "resolved_question": " ".join(str(resolved_question or "").split()),
         "topic": str(getattr(state, "topic", "") or ""),
+        "topic_entity": str(getattr(state, "topic_entity", "") or ""),
         "summary": " ".join(
             str(getattr(state, "conversation_summary", "") or "").splitlines()
         )[:CONTEXT_ENVELOPE_SUMMARY_CHARS],
@@ -1108,6 +1248,9 @@ def format_envelope_memory(envelope: dict, max_chars: int = 2200) -> str:
     if summary:
         lines.append("Earlier conversation summary:")
         lines.append(summary)
+    topic_entity = " ".join(str(envelope.get("topic_entity") or "").split())
+    if topic_entity:
+        lines.append(f"Current entity: {topic_entity}")
     topic = " ".join(str(envelope.get("topic") or "").split())
     if topic:
         lines.append(f"Current topic: {topic}")
@@ -1151,6 +1294,9 @@ def format_envelope_query_context(envelope: dict, max_chars: int = 500) -> str:
     constraints, and the previous user question.
     """
     lines: list[str] = []
+    topic_entity = " ".join(str(envelope.get("topic_entity") or "").split())
+    if topic_entity:
+        lines.append(f"Topic entity: {topic_entity}")
     topic = " ".join(str(envelope.get("topic") or "").split())
     if topic:
         lines.append(f"Topic: {topic}")

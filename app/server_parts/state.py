@@ -167,6 +167,7 @@ class ChatState:
         self.pending_rewrite: dict | None = None
         self.rewrite_cache: dict[tuple[int, str], ConversationResolution] = {}
         self.topic = ""
+        self.topic_entity = ""
         self.entities: list[dict] = []
         self.constraints: list[str] = []
         self.route = {
@@ -327,6 +328,22 @@ class ChatState:
             if isinstance(last, dict):
                 self.last_engine = str(last.get("engine") or "")
         self.topic = str(data.get("topic") or "")
+        self.topic_entity = str(data.get("topic_entity") or "")
+        if not self.topic_entity and self.conversation:
+            for turn in reversed(self.conversation):
+                if not isinstance(turn, dict):
+                    continue
+                if turn.get("topic_entity"):
+                    self.topic_entity = str(turn["topic_entity"])
+                    break
+                derived = derive_topic_entity(
+                    str(turn.get("question") or ""),
+                    str(turn.get("resolved_question") or ""),
+                    str(turn.get("answer") or ""),
+                )
+                if derived:
+                    self.topic_entity = derived
+                    break
         entities = data.get("entities")
         self.entities = (
             [item for item in entities if isinstance(item, dict)]
@@ -384,6 +401,7 @@ class ChatState:
                 "last_engine": self.last_engine,
                 "engine_threads": self.engine_threads,
                 "topic": self.topic,
+                "topic_entity": self.topic_entity,
                 "entities": self.entities,
                 "constraints": self.constraints,
                 "route": self.route,
@@ -454,6 +472,7 @@ class ChatState:
         self.last_engine = ""
         self.engine_threads.clear()
         self.topic = ""
+        self.topic_entity = ""
         self.entities = []
         self.constraints = []
         self.pending_rewrite = None
@@ -734,6 +753,16 @@ class ChatState:
         self.topic = " ".join(
             str(resolved_question or question or "").split()
         )[:200]
+        rewrite_meta = self.pending_rewrite or {}
+        is_follow_up = bool(rewrite_meta.get("is_follow_up"))
+        previous_topic_entity = self.topic_entity
+        if is_follow_up and previous_topic_entity:
+            topic_entity = previous_topic_entity
+        else:
+            topic_entity = derive_topic_entity(
+                question, resolved_question, answer
+            ) or previous_topic_entity
+        self.topic_entity = topic_entity
         candidate_text = f"{question}\n{resolved_question}\n{str(answer or '')[:800]}"
         self.entities = merge_entity_list(
             self.entities, extract_entities(candidate_text)
@@ -748,6 +777,7 @@ class ChatState:
                 "resolved_question": resolved_question,
                 "answer": answer,
                 "engine": self.last_engine,
+                "topic_entity": self.topic_entity,
                 "attempts": list(attempts or []),
                 "rewrite": dict(self.pending_rewrite or {}),
             }
@@ -888,6 +918,7 @@ class ChatState:
             "conversation_context_tokens": summary_tokens + recent_tokens,
             "conversation_summary_turns": self.conversation_summary_turns,
             "conversation_turn_seq": self.turn_seq,
+            "topic_entity": self.topic_entity,
             "last_engine": self.last_engine,
             "native_thread_ready": self.can_continue_native("google_ai_mode"),
             "route": dict(self.route),
@@ -967,7 +998,7 @@ from .command_config import COMMAND_ARGUMENTS
 from .code_meditate import CODE_MEDITATE_MODEL
 from .exa import EXA_ANSWER_MODEL
 from .config import CONVERSATION_COMPACT_AFTER_TURNS, CONVERSATION_MAX_TURNS, CONVERSATION_MODEL, CONVERSATION_RECENT_TURNS_AFTER_COMPACT, CONVERSATION_SUMMARY_NUM_PREDICT
-from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, extract_constraints, extract_entities, fallback_conversation_summary, format_conversation, merge_constraint_list, merge_entity_list, normalize_question_for_comparison, question_needs_context, rewrite_follow_up
+from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, derive_topic_entity, extract_constraints, extract_entities, fallback_conversation_summary, format_conversation, merge_constraint_list, merge_entity_list, normalize_question_for_comparison, question_needs_context, rewrite_follow_up
 from .core import WEB_COMMANDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, _load_english_corner_settings
 from .news_research import NEWS_SOURCES

@@ -2,6 +2,17 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.context_simplified (completed) {
+  - when a question is asked, keep track the main entities it is related to
+  - when we ask subsequent follow-up questions, replace pronoun with the most likely entity in the context and keep each subsequent follow-up question short, do not hard carry context content in the follow-up question
+
+  example 1 {
+    question 1: what is rust? (expect a brief introduction of the rust programming language)
+    quesiton 2: what is ownership? (expect the question be rewritten to what is ownership in rust)
+    question 3: who wrote it? (expect the question be rewritten to who wrote rust)
+  }
+}
+
 task.adjust_answer_engine_rebalance (completed) {
   for each question, make the following:
   20% change parallel_ai will be used to answer
