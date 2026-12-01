@@ -381,7 +381,12 @@ _NON_PERSON_ENTITY_WORDS = frozenset(
     "the a an this that these those key details creation release naming "
     "sources overview background notes note public current governance "
     "sponsorship foundation university company corporation inc ltd llc "
-    "programming language rust javascript python java golang php".split()
+    "programming language rust javascript python java golang php "
+    "export exports controls senate banking committee hearing oversight "
+    "advantage protection protecting america american dirksen office "
+    "building witness webcast session room event today tomorrow thursday "
+    "friday saturday sunday monday tuesday wednesday december january "
+    "february march april may june july august september october november".split()
 )
 
 
@@ -527,6 +532,34 @@ _TOPIC_WHAT_ABOUT_RE = re.compile(
     r"^(what|how)\s+about\s+(.+?)\s*\?*$",
     re.IGNORECASE,
 )
+_POSSESSIVE_TOPIC_RE = re.compile(
+    r"(?i)\b([a-z][a-z0-9._-]*(?:\s+[a-z][a-z0-9._-]*){0,4})['’]s\b"
+)
+_POSSESSIVE_LEADING_WORDS = frozenset(
+    "how what where who when why is are was were does do did tell me about "
+    "the a an of for in on at to".split()
+)
+
+
+def _possessive_topic(question: str) -> str:
+    """Return the owner in a possessive question ("Jensen Huang's birthday")."""
+    for match in _POSSESSIVE_TOPIC_RE.finditer(str(question or "")):
+        words = match.group(1).split()
+        while words and words[0].casefold() in _POSSESSIVE_LEADING_WORDS:
+            words.pop(0)
+        subject = " ".join(words[-4:]).strip(" .,:;!?\"'")
+        if len(subject) < 2:
+            continue
+        lowered = subject.casefold()
+        if all(
+            word in _NON_PERSON_ENTITY_WORDS
+            for word in lowered.split()
+        ):
+            continue
+        return _display_subject(subject)
+    return ""
+
+
 _TOPIC_QUESTION_PATTERNS = (
     re.compile(r"(?i)^(?:what|who)\s+(?:is|are|was|were)\s+(.+?)\s*\?*$"),
     re.compile(r"(?i)^(?:tell me about|explain|describe)\s+(.+?)\s*\?*$"),
@@ -536,6 +569,9 @@ _TOPIC_QUESTION_PATTERNS = (
 
 def _topic_from_question(question: str) -> str:
     text = " ".join(str(question or "").split())
+    possessive = _possessive_topic(text)
+    if possessive:
+        return possessive
     for pattern in _TOPIC_QUESTION_PATTERNS:
         match = pattern.match(text)
         if not match:

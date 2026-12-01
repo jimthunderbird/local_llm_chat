@@ -2,6 +2,18 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.smart_reasoning_from_context (completed) {
+  situation {
+    question 1: how is jensen huang's congress hearing today?
+    answer 1: The public Senate hearing is Thursday, December 3, 2026 — not today. The Senate Banking Committee hearing, titled "Protecting America's AI Advantage: Oversight of U.S. Export Controls," is scheduled for 10 AM ET in Dirksen Senate Office Building room 106. Jensen Huang is the sole witness, and it will be webcast live on banking.senate.gov when the session begins. ...
+    question 2: what is his birthday?
+    expect: it should do a smart reason in the context to figure out "his" mean Jensen Huang's
+    actual: The search results do not contain any information about "Export Controls" having a birthday....
+  }
+
+  please fix the situation in a generic and sysematic way
+}
+
 task.context_simplified (completed) {
   - when a question is asked, keep track the main entities it is related to
   - when we ask subsequent follow-up questions, replace pronoun with the most likely entity in the context and keep each subsequent follow-up question short, do not hard carry context content in the follow-up question
