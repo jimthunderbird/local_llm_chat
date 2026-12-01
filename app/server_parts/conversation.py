@@ -96,6 +96,9 @@ class ConversationResolution(NamedTuple):
     question: str
     is_follow_up: bool = False
     is_unrelated: bool = False
+    tier: str = "none"
+    model: str = ""
+    validated: bool = True
 
 def conversation_content_terms(text: str) -> set[str]:
     """Return the topic-bearing terms of a question or answer."""
@@ -374,6 +377,105 @@ _FAST_POSSESSIVE_PRONOUNS = frozenset(
     {"his", "hers", "their", "theirs"}
 )
 
+_NON_PERSON_ENTITY_WORDS = frozenset(
+    "the a an this that these those key details creation release naming "
+    "sources overview background notes note public current governance "
+    "sponsorship foundation university company corporation inc ltd llc "
+    "programming language rust javascript python java golang php".split()
+)
+
+
+def _person_like_name(name: str) -> bool:
+    """Whether an entity looks like a person's name rather than a topic/heading."""
+    words = str(name or "").split()
+    if not 2 <= len(words) <= 4:
+        return False
+    lowered = [word.casefold() for word in words]
+    if lowered[0] in _NON_PERSON_ENTITY_WORDS:
+        return False
+    if any(word in _NON_PERSON_ENTITY_WORDS for word in lowered):
+        return False
+    return True
+
+
+def _person_entities(turns: list[dict]) -> list[str]:
+    return [
+        entity for entity in _context_entities(turns) if _person_like_name(entity)
+    ]
+
+
+def _context_entities(turns: list[dict]) -> list[str]:
+    """Return proper-name candidates from recent questions and answers."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for turn in reversed(turns or []):
+        if not isinstance(turn, dict):
+            continue
+        for field in ("resolved_question", "question", "answer"):
+            text = str(turn.get(field) or "")
+            if field == "answer":
+                text = text[:800]
+            for name in extract_entities(text):
+                key = name.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    result.append(name)
+    return result
+
+
+def _best_answer_entity(answer: str) -> str:
+    """Pick the most likely subject/person from the previous answer.
+
+    A descriptive question such as "who is the founder of Rust?" should not
+    make the pronoun resolve to the phrase "the founder of Rust".  The answer
+    usually names the actual person; prefer a multi-word proper name and names
+    in subject/person contexts.
+    """
+    text = str(answer or "")[:800]
+    names = extract_entities(text)
+    if not names:
+        return ""
+    person_names = [name for name in names if _person_like_name(name)]
+    candidates = person_names or names
+    best = ""
+    best_score = -1
+    for name in candidates:
+        score = 0
+        if len(name.split()) >= 2:
+            score += 3
+        position = text.find(name)
+        if 0 <= position < 200:
+            score += 1
+        if position >= 0:
+            after = text[position + len(name): position + len(name) + 48].casefold()
+            before = text[max(0, position - 48): position].casefold()
+        else:
+            after = ""
+            before = ""
+        if any(
+            marker in after
+            for marker in (
+                " is ",
+                " was ",
+                " are ",
+                " were ",
+                " created ",
+                " founded ",
+                " invented ",
+                " developed ",
+                " wrote ",
+                " designed ",
+            )
+        ):
+            score += 2
+        if "by " in before:
+            score += 1
+        if score > best_score:
+            best_score = score
+            best = name
+    return best or names[0]
+
+
 def _previous_subject(turns: list[dict]) -> str:
     for turn in reversed(turns or []):
         if not isinstance(turn, dict):
@@ -381,8 +483,19 @@ def _previous_subject(turns: list[dict]) -> str:
         text = " ".join(
             str(turn.get("resolved_question") or turn.get("question") or "").split()
         )
-        if not text:
-            continue
+        entities = extract_entities(text)
+        # A multi-word proper name in the previous question is the strongest
+        # signal (for example "Jensen Huang").
+        for entity in entities:
+            if _person_like_name(entity):
+                return entity
+        # Otherwise prefer the person/subject named in the previous answer.
+        answer_entity = _best_answer_entity(str(turn.get("answer") or ""))
+        if answer_entity:
+            return answer_entity
+        if entities:
+            return entities[0]
+        # Finally fall back to a descriptive subject from the question itself.
         for pattern in _FAST_SUBJECT_PATTERNS:
             match = pattern.match(text)
             if not match:
@@ -391,9 +504,6 @@ def _previous_subject(turns: list[dict]) -> str:
             subject = " ".join(subject.split())
             if 1 < len(subject) <= 80:
                 return subject
-        entities = extract_entities(text)
-        if entities:
-            return entities[-1]
     return ""
 
 def _display_subject(subject: str) -> str:
@@ -438,26 +548,121 @@ def fast_pronoun_rewrite(
     return rewritten
 
 
+def validate_rewrite(
+    question: str,
+    candidate: str,
+    turns: list[dict],
+    summary: str = "",
+) -> bool:
+    """Reject a rewrite that drops or invents information.
+
+    The canonical context is only useful if the rewrite preserves the user's
+    constraints and named entities.  This is deliberately conservative: an
+    invalid small-model rewrite falls through to the larger model or to the
+    existing lexical fallback.
+    """
+    candidate = " ".join(str(candidate or "").split())
+    if not candidate or len(candidate) > 600:
+        return False
+    candidate_lower = candidate.casefold()
+    for constraint in extract_constraints(question):
+        tokens = re.findall(r"[a-z0-9]+", constraint.casefold())
+        if tokens and not all(token in candidate_lower for token in tokens):
+            return False
+    for entity in extract_entities(question):
+        if entity.casefold() not in candidate_lower:
+            return False
+    allowed = " ".join(
+        [question]
+        + [
+            f"{turn.get('question', '')} {turn.get('resolved_question', '')} "
+            f"{str(turn.get('answer') or '')[:800]}"
+            for turn in (turns or [])
+            if isinstance(turn, dict)
+        ]
+        + [summary or ""]
+    ).casefold()
+    for entity in extract_entities(candidate):
+        if entity.casefold() not in allowed:
+            return False
+    if has_personal_pronoun(question):
+        person_entities = _person_entities(turns)
+        if person_entities and not any(
+            entity.casefold() in candidate_lower for entity in person_entities
+        ):
+            return False
+    return True
+
+
+_COMPLEX_REFERENCE_RE = re.compile(
+    r"\b(?:the other|the former|the latter|the second one|the first one|"
+    r"aforementioned|previous answer|that one|those ones)\b",
+    re.IGNORECASE,
+)
+
+
+def needs_main_rewrite(question: str, turns: list[dict]) -> bool:
+    """Whether a follow-up is complex enough to justify the main model."""
+    pronouns = _FAST_PERSONAL_PRONOUN_RE.findall(str(question or ""))
+    if len(pronouns) >= 2:
+        return True
+    return bool(_COMPLEX_REFERENCE_RE.search(str(question or "")))
+
+
+def _resolution(
+    question: str,
+    *,
+    is_follow_up: bool = False,
+    is_unrelated: bool = False,
+    tier: str = "",
+    model: str = "",
+    validated: bool = True,
+) -> ConversationResolution:
+    return ConversationResolution(
+        question,
+        is_follow_up=is_follow_up,
+        is_unrelated=is_unrelated,
+        tier=tier or "none",
+        model=model,
+        validated=validated,
+    )
+
+
 def rewrite_follow_up(
     question: str,
     turns: list[dict],
     summary: str = "",
 ) -> ConversationResolution | None:
-    """Resolve references in a follow-up or detect a completely new topic."""
+    """Resolve references in a follow-up or detect a completely new topic.
+
+    Rewrite tiers:
+      deterministic — simple pronoun/ellipsis replacement, no model call;
+      small — the resident helper models for ordinary ambiguity;
+      main — ornith-1.5:35b only for complex references or a failed small
+      rewrite validation.
+    """
     if not turns and not summary.strip():
         return None
     fast = fast_pronoun_rewrite(question, turns)
-    if fast and (
-        normalize_question_for_comparison(fast)
+    if (
+        fast
+        and normalize_question_for_comparison(fast)
         != normalize_question_for_comparison(question)
+        and validate_rewrite(question, fast, turns, summary)
     ):
-        return ConversationResolution(fast, is_follow_up=True)
+        return _resolution(fast, is_follow_up=True, tier="deterministic")
     prompt = CONVERSATION_REWRITE_PROMPT.format(
         conversation=format_conversation(turns, summary),
         question=question,
     )
+    small_models = list(dict.fromkeys((CONVERSATION_MODEL, chat.EXPANSION_MODEL)))
     unchanged: str | None = None
-    for model in dict.fromkeys((CONVERSATION_MODEL, chat.EXPANSION_MODEL)):
+    unchanged_tier = ""
+    unchanged_model = ""
+    invalid_small = False
+    best_small: ConversationResolution | None = None
+    escalate_main = needs_main_rewrite(question, turns)
+    for model in small_models:
         try:
             response = chat.generate_text(
                 prompt,
@@ -479,16 +684,32 @@ def rewrite_follow_up(
                     normalize_question_for_comparison(focused)
                     != normalize_question_for_comparison(question)
                 ):
-                    return ConversationResolution(focused, is_follow_up=True)
-                return ConversationResolution(question, is_follow_up=True)
+                    return _resolution(
+                        focused,
+                        is_follow_up=True,
+                        tier="small",
+                        model=CONVERSATION_MODEL,
+                    )
+                return _resolution(
+                    question,
+                    is_follow_up=True,
+                    tier="small",
+                    model=CONVERSATION_MODEL,
+                )
             # A model may call a standalone question on the same subject a new
             # topic. Keep the conversation when the question still shares its
             # subject with an earlier question; there is nothing to rewrite,
             # but a later follow-up must still be able to refer back to it.
             if question_relates_to_conversation(question, turns, summary):
-                return ConversationResolution(question, is_follow_up=False)
-            return ConversationResolution(
-                question, is_follow_up=False, is_unrelated=True
+                return _resolution(
+                    question, is_follow_up=False, tier="small", model=model
+                )
+            return _resolution(
+                question,
+                is_follow_up=False,
+                is_unrelated=True,
+                tier="small",
+                model=model,
             )
         cleaned = clean_standalone_question(response)
         if not cleaned:
@@ -497,8 +718,84 @@ def rewrite_follow_up(
             normalize_question_for_comparison(cleaned)
             != normalize_question_for_comparison(question)
         ):
-            return ConversationResolution(cleaned, is_follow_up=True)
+            if validate_rewrite(question, cleaned, turns, summary):
+                resolution = _resolution(
+                    cleaned, is_follow_up=True, tier="small", model=model
+                )
+                if escalate_main:
+                    best_small = resolution
+                    break
+                return resolution
+            invalid_small = True
+            continue
         unchanged = cleaned
+        unchanged_tier = "small"
+        unchanged_model = model
+
+    main_model = chat.ANSWER_MODEL
+    if (invalid_small or escalate_main) and main_model not in small_models:
+        try:
+            response = chat.generate_text(
+                prompt,
+                model=main_model,
+                temperature=0.0,
+                num_predict=192,
+                num_ctx=chat.ANSWER_NUM_CTX,
+                stop=["\n\n", "</latest_question>"],
+            )
+        except RuntimeError:
+            response = ""
+        if response:
+            if is_unrelated_response(response):
+                if has_personal_pronoun(question):
+                    focused = pronoun_follow_up(question, turns)
+                    if focused and (
+                        normalize_question_for_comparison(focused)
+                        != normalize_question_for_comparison(question)
+                    ):
+                        return _resolution(
+                            focused,
+                            is_follow_up=True,
+                            tier="small",
+                            model=CONVERSATION_MODEL,
+                        )
+                    return _resolution(
+                        question,
+                        is_follow_up=True,
+                        tier="small",
+                        model=CONVERSATION_MODEL,
+                    )
+                if question_relates_to_conversation(question, turns, summary):
+                    return _resolution(
+                        question, is_follow_up=False, tier="main", model=main_model
+                    )
+                return _resolution(
+                    question,
+                    is_follow_up=False,
+                    is_unrelated=True,
+                    tier="main",
+                    model=main_model,
+                )
+            cleaned = clean_standalone_question(response)
+            if cleaned:
+                if (
+                    normalize_question_for_comparison(cleaned)
+                    != normalize_question_for_comparison(question)
+                ):
+                    if validate_rewrite(question, cleaned, turns, summary):
+                        return _resolution(
+                            cleaned,
+                            is_follow_up=True,
+                            tier="main",
+                            model=main_model,
+                        )
+                else:
+                    unchanged = cleaned
+                    unchanged_tier = "main"
+                    unchanged_model = main_model
+
+    if best_small is not None:
+        return best_small
     if unchanged is not None:
         # The model returned the question unchanged. It is a follow-up only
         # when it still shares a topic with the recent questions; otherwise it
@@ -509,11 +806,25 @@ def rewrite_follow_up(
                 normalize_question_for_comparison(focused)
                 != normalize_question_for_comparison(question)
             ):
-                return ConversationResolution(focused, is_follow_up=True)
-            return ConversationResolution(question, is_follow_up=True)
+                return _resolution(
+                    focused,
+                    is_follow_up=True,
+                    tier="small",
+                    model=CONVERSATION_MODEL,
+                )
+            return _resolution(
+                question,
+                is_follow_up=True,
+                tier=unchanged_tier or "small",
+                model=unchanged_model,
+            )
         related = question_relates_to_conversation(question, turns, summary)
-        return ConversationResolution(
-            question, is_follow_up=related, is_unrelated=not related
+        return _resolution(
+            question,
+            is_follow_up=related,
+            is_unrelated=not related,
+            tier=unchanged_tier or "small",
+            model=unchanged_model,
         )
     # No conversation model was available. Fall back to a lexical decision so
     # an unrelated question still gets a fresh context. A pronoun still keeps
@@ -521,11 +832,91 @@ def rewrite_follow_up(
     if has_personal_pronoun(question):
         focused = pronoun_follow_up(question, turns)
         if focused:
-            return ConversationResolution(focused, is_follow_up=True)
-        return ConversationResolution(question, is_follow_up=True)
+            return _resolution(
+                focused,
+                is_follow_up=True,
+                tier="small",
+                model=CONVERSATION_MODEL,
+            )
+        return _resolution(
+            question,
+            is_follow_up=True,
+            tier="small",
+            model=CONVERSATION_MODEL,
+        )
     related = question_relates_to_conversation(question, turns, summary)
-    return ConversationResolution(
-        question, is_follow_up=related, is_unrelated=not related
+    return _resolution(
+        question,
+        is_follow_up=related,
+        is_unrelated=not related,
+        tier="none",
+    )
+
+
+# ---- context-only follow-ups ----------------------------------------
+
+CONTEXT_ONLY_ANSWER_PROMPT = """Answer the follow-up using only the conversation context below.
+
+Rules:
+- Use only facts stated in the context. Do not add outside facts or search the web.
+- This is for transformations (summarize, rewrite, translate, reformat) or for questions explicitly about the previous answer.
+- If the context does not contain the requested information, reply exactly INSUFFICIENT_CONTEXT and nothing else.
+- Keep the user's requested format, length, and language constraints.
+
+<conversation_context>
+{context}
+</conversation_context>
+
+Question: {question}
+
+Answer:"""
+
+_CONTEXT_ONLY_START_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:summarize|summarise|rewrite|rephrase|paraphrase|translate|shorten|"
+    r"condense|expand|format|convert)\s+(?:that|this|it|the above|"
+    r"the previous (?:answer|response)|your (?:answer|response))|"
+    r"turn\s+(?:that|this)\s+into|"
+    r"make\s+(?:that|this)\s+into|"
+    r"list\s+(?:the\s+)?(?:key\s+)?(?:points|takeaways|steps|items)"
+    r")\b",
+    re.IGNORECASE,
+)
+_CONTEXT_ONLY_REF_RE = re.compile(
+    r"\b(?:what did (?:you|he|she|they) (?:just )?(?:say|mention|state)|"
+    r"(?:from|in) (?:your|the) (?:previous|last|above) (?:answer|response)|"
+    r"the above|that answer|your answer|"
+    r"remind me what (?:his|her|their)|"
+    r"what was (?:his|her|their) .* again)\b",
+    re.IGNORECASE,
+)
+_FRESHNESS_RE = re.compile(
+    r"\b(?:latest|current|currently|today|yesterday|tomorrow|news|"
+    r"recent|recently|now|stock|price|market|weather|score|election)\b",
+    re.IGNORECASE,
+)
+
+
+def is_context_only_follow_up(question: str, turns: list[dict]) -> bool:
+    """Whether a follow-up can be answered from committed context only.
+
+    Be conservative: only explicit transformations and references to the
+    previous answer qualify.  A new entity or a fresh-facts marker always sends
+    the question through the normal rewrite-and-search path.
+    """
+    if not turns:
+        return False
+    text = " ".join(str(question or "").split())
+    if not text or _FRESHNESS_RE.search(text):
+        return False
+    if _CONTEXT_ONLY_START_RE.search(text):
+        return True
+    if _CONTEXT_ONLY_REF_RE.search(text):
+        return True
+    # A bare "what about that?" after an answer is also context-only only when
+    # it contains a strong deictic reference; avoid treating new facts as such.
+    return bool(re.search(r"\b(?:that|this|it)\b", text, re.I)) and bool(
+        re.match(r"^(?:and|what about|how about|why|how so)\b", text, re.I)
     )
 
 
@@ -563,6 +954,9 @@ def extract_entities(text: str) -> list[str]:
     seen: set[str] = set()
     for match in _ENTITY_RE.finditer(str(text or "")):
         name = " ".join(match.group(0).split())
+        # "The Rust" is a topic, not a person/entity name; drop the leading
+        # determiner so the entity ledger stores "Rust".
+        name = re.sub(r"^(?:The|A|An)\s+", "", name).strip()
         words = name.split()
         if not words or all(word.casefold() in _ENTITY_STOPWORDS for word in words):
             continue

@@ -2,6 +2,33 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.answer.incorrect_question_rewrite (completed) {
+  question 1: who is the founder of rust programming language? (this works)
+  question 2: when did he born? (the answer seems to think that "he" means "rust")
+}
+
+task.bug.lost_context (completed) {
+  question 1: who is the founder of rust programming language? (this works)
+  question 2: when did he born? (this works)
+  question 3: what did he invented? (this is not working,  the question becomes 'what a "programming language" invented')
+
+  please fix it in a sysematic way
+}
+
+task (completed) {
+  reference task.research_use_main_chat_model:
+  perform the recommendation of 13: Evaluation: using the main chat model for rewrites
+}
+
+task.research_use_main_chat_model (completed) {
+  research only, save the result to {directory_of_this_prompt}/../research/multi_answer_engine_context.html {
+    - can we have a new idea and see if this idea is good or not:
+      - we maintain a chat session context
+      - when we ask question 1, after getting answer 1, we add it to session context
+      - when we ask question 2, based on session context, use {main_chat_model} to rewrite question 2 and get answer 2
+  }
+}
+
 task.speed_up_follow_up_question_answer (completed) {
   question: who is jensen huang
   follow-up question: is he friend with elon musk
@@ -117,13 +144,13 @@ task.bug.inconsistent_context (completed) {
 
 task.chatgpt_like_experience_init (completed) {
   - when the chat mode is "Online", do not load global corpus
-    the global corpus should be loaded only on "Local" mode
+  the global corpus should be loaded only on "Local" mode
   - the main chat should behave like chatgpt:
-    - each chat belongs to a new "session", each "session" in itself is a "tab"
-    - with keyboard shortcut Ctrl + T, we should be able to open up a new tab (session)
-    - each session should have its own independent context
-    - each tab should have a x market, when clicking on it, the tab will close and the session context should be cleared
-    - within each session, just like chatgpt, we should be able to continuously ask follow up question based on the current session context
-    - each session should have a unique session_id
-    - the session context should be stored in {session_dir}/{session_id}/ directory
+  - each chat belongs to a new "session", each "session" in itself is a "tab"
+  - with keyboard shortcut Ctrl + T, we should be able to open up a new tab (session)
+  - each session should have its own independent context
+  - each tab should have a x market, when clicking on it, the tab will close and the session context should be cleared
+  - within each session, just like chatgpt, we should be able to continuously ask follow up question based on the current session context
+  - each session should have a unique session_id
+  - the session context should be stored in {session_dir}/{session_id}/ directory
 }

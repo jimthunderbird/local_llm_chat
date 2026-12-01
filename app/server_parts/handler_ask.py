@@ -35,6 +35,7 @@ class HandlerAskMixin:
         state = self.state
         try:
             with state.lock:
+                state.pending_rewrite = None
                 state.append_history(question)
                 self._begin_sse()
                 try:

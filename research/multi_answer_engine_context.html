@@ -143,7 +143,8 @@ Scope: research only. This document does not change runtime behavior.</p>
   <a href="#implementation">10. Implementation plan for this repository</a>
   <a href="#testing">11. Test plan and metrics</a>
   <a href="#risks">12. Risks and open questions</a>
-  <a href="#references">13. References</a>
+  <a href="#main-model-rewrite">13. Evaluation: using the main chat model for rewrites</a>
+  <a href="#references">14. References</a>
 </div>
 
 <h2 id="answer">1. Direct answer</h2>
@@ -696,7 +697,250 @@ def can_continue_native(thread, envelope, engine):
   <li><strong>Open question: should the app send a full transcript to Google when starting a new thread?</strong> Prefer the compact preamble + summary. Use full-history replay only if evaluation shows the compact envelope is insufficient.</li>
 </ul>
 
-<h2 id="references">13. References</h2>
+<h2 id="main-model-rewrite">13. Evaluation: using the main chat model for rewrites</h2>
+
+<h3>13.1 The proposed idea</h3>
+<p>The proposal is to keep a chat-session context, append every question and
+answer to it, and then use the main chat model
+(<code>ornith-1.5:35b</code>) to rewrite question 2 from that context before
+answering it.</p>
+
+<div class="diagram">Question 1 ──► engine ──► Answer 1 ──► session context
+                                             │
+Question 2 ──────────────────────────────────┤
+                                             ▼
+                              main_chat_model rewrites Q2
+                                             │
+                                             ▼
+                              answer Q2 (engine or main model)</div>
+
+<h3>13.2 Verdict</h3>
+<div class="callout recommendation">
+<p><strong>The idea is directionally correct, but “always use the 35B model to
+rewrite every follow-up” is not the best default.</strong> Keep the canonical
+session context; that part is right. Rewrite once at ingress; that part is also
+right. But use a tiered rewrite ladder: deterministic replacement for simple
+pronouns, the small resident helper model for ordinary ambiguous follow-ups,
+and the main 35B model only as an escalation when ambiguity or validation
+requires it. The 35B model is better used to answer context-only follow-ups
+directly, or to resolve genuinely complex references, than to rewrite every
+short follow-up.</p>
+</div>
+
+<h3>13.3 What is good about the idea</h3>
+<ul>
+  <li><strong>It preserves continuity.</strong> Appending Q1/A1 to session
+      context is the foundation of the canonical-envelope design in §5–§7.</li>
+  <li><strong>It keeps rewriting at the app layer.</strong> Every engine then
+      receives a standalone question; no search engine needs native memory.</li>
+  <li><strong>A larger rewrite model can resolve harder references.</strong>
+      Multi-entity questions, quoted material, and “the second one” / “the
+      other option” can benefit from the 35B model’s stronger reasoning.</li>
+  <li><strong>The 35B model is already the Online answer model</strong>
+      (<code>ANSWER_MODEL</code> / <code>EXA_ANSWER_MODEL</code> for Exa,
+      Parallel AI, and Keenable answer synthesis), so it may already be warm
+      when the fallback path uses it. This reduces the model-load penalty,
+      though it does not remove inference cost.</li>
+</ul>
+
+<h3>13.4 Where the idea is not sufficient</h3>
+<table>
+<thead><tr><th>Concern</th><th>Why it matters</th></tr></thead>
+<tbody>
+<tr>
+  <td>Latency</td>
+  <td>Every follow-up pays a 35B rewrite call before any search starts. Even
+      when the model is warm, this is much more expensive than a deterministic
+      replacement or a small helper-model call. If the answer is then produced
+      by another 35B call, the user pays two large-model round trips.</td>
+</tr>
+<tr>
+  <td>Context growth</td>
+  <td>“Add answer 1 to session context” can mean sending a long previous
+      answer to the rewrite model. Long prompts increase prefill time and can
+      dilute the actual question. The canonical envelope should send a bounded
+      summary and recent turns, not the entire answer text.</td>
+</tr>
+<tr>
+  <td>Nondeterminism</td>
+  <td>The main model may rewrite a perfectly clear question, add a stale
+      entity, or change the user’s intent. A rewrite must be validated against
+      the previous turn and must preserve explicit constraints.</td>
+</tr>
+<tr>
+  <td>Unnecessary rewrites</td>
+  <td>“Tell me more”, “why?”, or “is he friends with Elon Musk?” usually need
+      only a pronoun/ellipsis resolution. Paying 35B inference for that is
+      wasteful.</td>
+</tr>
+<tr>
+  <td>It does not fix provider hangs</td>
+  <td>Live timing in this repository showed the reported follow-up delay was
+      not caused by rewrite quality: the rewrite took about 0.8 s, while a
+      Google AI Mode CDP call hung for about 160 s. A larger rewrite model
+      would have made the total slower, not faster.</td>
+</tr>
+<tr>
+  <td>No evidence gain for new facts</td>
+  <td>If Q2 asks for a fact not in Q1/A1 (“is he friends with Elon Musk?”),
+      rewriting from context still needs a fresh web search. The main model
+      must not answer from stale context alone.</td>
+</tr>
+</tbody>
+</table>
+
+<h3>13.5 Measured evidence from this repository</h3>
+<table>
+<thead><tr><th>Operation</th><th>Observed cost</th><th>Implication</th></tr></thead>
+<tbody>
+<tr><td>Deterministic pronoun rewrite</td><td>~0.0 s</td><td>Best path for simple pronouns and ellipses.</td></tr>
+<tr><td>Small helper-model rewrite</td><td>~0.8 s</td><td>Acceptable for ordinary ambiguous follow-ups.</td></tr>
+<tr><td>Hung Google AI Mode CDP command</td><td>~160 s before watchdog</td><td>Provider timeout policy dominates user-visible latency; rewrite-model choice is secondary.</td></tr>
+<tr><td>Follow-up after fixes</td><td>~14 s total</td><td>Fast rewrite + provider cooldown + bounded context changed the experience.</td></tr>
+</tbody>
+</table>
+<p class="small">The measurement is from the <code>who is jensen huang</code> →
+<code>is he friend with elon musk</code> reproduction. It is the reason the
+recommended design optimizes the rewrite ladder and provider timeouts before
+escalating to a larger rewrite model.</p>
+
+<h3>13.6 Recommended rewrite ladder</h3>
+<table>
+<thead><tr><th>Tier</th><th>Use when</th><th>Cost</th><th>Failure action</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>Tier 0 — deterministic</strong></td>
+  <td>Personal pronoun, possessive, or simple ellipsis with a clear subject
+      from the previous question.</td>
+  <td>Negligible.</td>
+  <td>If no clear subject or multiple possible referents, go to Tier 1.</td>
+</tr>
+<tr>
+  <td><strong>Tier 1 — small helper model</strong></td>
+  <td>Ambiguous follow-up, multiple entities, quoted material, or a short
+      question that may be a new topic.</td>
+  <td>One small-model call (~1 s), bounded prompt.</td>
+  <td>Validate output; on empty/unchanged/UNRELATED or a missing target
+      entity, go to Tier 2.</td>
+</tr>
+<tr>
+  <td><strong>Tier 2 — main 35B model</strong></td>
+  <td>Genuinely complex reference resolution, conflicting entities, or a
+      Tier-1 rewrite that validation cannot trust.</td>
+  <td>One larger-model call; may be several seconds.</td>
+  <td>Timeout, then fall back to the best validated Tier 1 result; if none,
+      send the original question with a fresh-context warning.</td>
+</tr>
+<tr>
+  <td><strong>No rewrite</strong></td>
+  <td>Question is already standalone or the user changed topic.</td>
+  <td>Zero.</td>
+  <td>Reset or retain context according to the existing unrelated-topic
+      logic.</td>
+</tr>
+</tbody>
+</table>
+
+<h3>13.7 The better use of the main chat model: context-only answers</h3>
+<p>The main model is more valuable as a direct answerer when a follow-up asks
+about information already established in the session:</p>
+<table>
+<thead><tr><th>Follow-up type</th><th>Example after “who is Jensen Huang?”</th><th>Best path</th></tr></thead>
+<tbody>
+<tr>
+  <td>Answerable from prior answer/context</td>
+  <td>“What did you just say his role is?”</td>
+  <td>Answer directly with the main model from the committed context; no new
+      web search. Include the prior sources if the UI supports citation.</td>
+</tr>
+<tr>
+  <td>Needs a new external fact</td>
+  <td>“Is he friends with Elon Musk?”</td>
+  <td>Rewrite to a standalone question, then use the normal Online engine
+      chain. Do not answer from stale context.</td>
+</tr>
+<tr>
+  <td>Asks for a transformation of prior content</td>
+  <td>“Summarize that in five bullets.”</td>
+  <td>Main model can answer from context; no search.</td>
+</tr>
+<tr>
+  <td>Changes topic</td>
+  <td>“How do I cook pasta?”</td>
+  <td>Fresh context and normal routing.</td>
+</tr>
+</tbody>
+</table>
+<p>This requires a small classifier or deterministic rule:
+<em>does the question introduce a new entity, relationship, time, or current
+fact?</em> If not, context-only answering is fast and avoids redundant search.
+If yes, rewrite and route to an engine. This hybrid gives the main-model idea a
+real speed advantage without sacrificing freshness.</p>
+
+<h3>13.8 Implementation and pilot plan</h3>
+<ol>
+  <li><strong>Keep the canonical context.</strong> Append every committed turn
+      with <code>turn_id</code>, engine, sources, and a bounded answer
+      excerpt; do not send raw long answers to rewrite prompts.</li>
+  <li><strong>Record rewrite provenance.</strong> Store which tier produced
+      the resolved question, latency, model, and validation outcome on the
+      turn.</li>
+  <li><strong>Add validation.</strong> Reject a rewrite that drops explicit
+      constraints, adds an entity not present in the previous turn, changes a
+      named subject, or exceeds a length limit.</li>
+  <li><strong>Cache rewrites.</strong> Key the cache by
+      <code>(session revision, normalized question)</code> so repeating the
+      same follow-up is free.</li>
+  <li><strong>Pilot Tier 2.</strong> Enable the 35B rewrite only for a sampled
+      or explicitly complex follow-up set. Compare answer correctness, p50/p95
+      latency, and tokens against Tier 1 before enabling it broadly.</li>
+  <li><strong>Add a context-only answer path</strong> for questions that do
+      not need new evidence, using the main model with the same bounded
+      context.</li>
+</ol>
+
+<h3>13.9 Acceptance criteria</h3>
+<ul>
+  <li>Common pronoun follow-ups: no large-model rewrite; p95 latency does not
+      regress versus the small-model path.</li>
+  <li>Ambiguous follow-ups: Tier 1 resolves them at least as accurately as the
+      current implementation.</li>
+  <li>Tier 2 improves correctness on a labeled complex-reference set by a
+      measurable margin; otherwise keep it disabled by default.</li>
+  <li>No follow-up loses an explicit user constraint or invents an entity
+      during rewriting.</li>
+  <li>Context-only answers are used only when no new external fact is needed;
+      freshness-sensitive questions still go to the Online engines.</li>
+</ul>
+
+<div class="callout">
+<p><strong>Final recommendation.</strong> Adopt the session-context part of
+the idea. Do not make the 35B model the unconditional rewrite step. Use a
+tiered rewrite ladder, validate and cache the result, and reserve the main
+model for complex reference resolution or for answering questions that are
+fully answerable from the existing context.</p>
+</div>
+
+<h3>13.10 Implementation status</h3>
+<p>Implemented in the repository on 2026-12-01:</p>
+<ul>
+  <li><code>app/server_parts/conversation.py</code>: tiered rewrite
+      (deterministic → small helper → main 35B), rewrite validation, the
+      complex-reference escalation rule, and the context-only follow-up
+      classifier/prompt.</li>
+  <li><code>app/server_parts/state.py</code>: rewrite provenance on each turn
+      and a small rewrite cache keyed by conversation revision plus normalized
+      question.</li>
+  <li><code>app/server_parts/handler_exa.py</code>: the Online path answers
+      explicit transformation/deictic follow-ups from committed context with
+      the main model, falling back to web search when the context is
+      insufficient.</li>
+  <li>Live check: after “who is jensen huang”, “summarize that in 3 bullets”
+      was answered from session context in about 4 seconds, without a new web
+      search.</li>
+</ul>
+
+<h2 id="references">14. References</h2>
 <ol>
   <li>Microsoft Agent Framework, <a href="https://learn.microsoft.com/en-us/agent-framework/concepts/agents/runtime-model-routing">Switch models and inference providers at runtime</a>. Explains caller-managed versus inference-service-managed history and why portable routing needs application-owned history.</li>
   <li>Yotta Labs, <a href="https://www.yottalabs.ai/post/maintain-session-consistency-across-ai-models">Maintain Session Consistency Across AI Models</a>. Recommends separating session state, conversation/context state, and routing state; sticky routing and explicit fallback handoffs.</li>

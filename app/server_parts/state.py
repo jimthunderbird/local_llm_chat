@@ -162,6 +162,10 @@ class ChatState:
         # Short-lived, in-memory engine pauses after provider failures.  This
         # avoids paying the same blocked-provider timeout on every follow-up.
         self.engine_cooldowns: dict[str, float] = {}
+        # Rewrite provenance for the current turn and a small cache keyed by
+        # conversation revision + normalized question.
+        self.pending_rewrite: dict | None = None
+        self.rewrite_cache: dict[tuple[int, str], ConversationResolution] = {}
         self.topic = ""
         self.entities: list[dict] = []
         self.constraints: list[str] = []
@@ -452,6 +456,8 @@ class ChatState:
         self.topic = ""
         self.entities = []
         self.constraints = []
+        self.pending_rewrite = None
+        self.rewrite_cache.clear()
         self.conversation_revision += 1
         # The user cleared or changed the topic.  Invalidate the provider's
         # browser thread so it cannot be continued with stale context.
@@ -584,6 +590,22 @@ class ChatState:
             self.reset_conversation()
         self.cache.clear()
 
+    def _remember_rewrite(
+        self,
+        question: str,
+        resolution: ConversationResolution,
+    ) -> ConversationResolution:
+        self.pending_rewrite = {
+            "user_question": question,
+            "resolved_question": resolution.question,
+            "is_follow_up": bool(resolution.is_follow_up),
+            "is_unrelated": bool(resolution.is_unrelated),
+            "tier": resolution.tier or "none",
+            "model": resolution.model or "",
+            "validated": bool(resolution.validated),
+        }
+        return resolution
+
     def resolve_question(self, question: str) -> ConversationResolution:
         """Interpret a question against the recent conversation.
 
@@ -591,30 +613,55 @@ class ChatState:
         A question that is completely unrelated to the previous turns starts a
         fresh context, so stale names and pronouns cannot leak into later
         retrieval.
+
+        Rewrite provenance is kept in ``pending_rewrite`` for the committed
+        turn, and successful resolutions are cached for the current
+        conversation revision.
         """
+        self.pending_rewrite = None
         if not self.conversation:
-            return ConversationResolution(question)
+            return self._remember_rewrite(
+                question, ConversationResolution(question)
+            )
         if not question_needs_context(question, self.conversation):
             overlap = conversation_overlap_ratio(question, self.conversation)
             if overlap > 0.5:
-                return ConversationResolution(question)
+                return self._remember_rewrite(
+                    question, ConversationResolution(question)
+                )
             if overlap == 0.0 and not self.conversation_summary:
                 # No shared topic at all: confidently a fresh question.
                 self.reset_conversation()
-                return ConversationResolution(
-                    question, is_follow_up=False, is_unrelated=True
+                return self._remember_rewrite(
+                    question,
+                    ConversationResolution(
+                        question, is_follow_up=False, is_unrelated=True
+                    ),
                 )
             # Partial overlap is ambiguous: ask the conversation model instead
             # of guessing, so a longer follow-up is not dropped and a longer
             # unrelated question does not inherit stale context.
+        cache_key = (
+            self.conversation_revision,
+            normalize_question_for_comparison(question),
+        )
+        cached = self.rewrite_cache.get(cache_key)
+        if cached is not None:
+            return self._remember_rewrite(question, cached)
         resolution = rewrite_follow_up(
             question, self.conversation, self.conversation_summary
         )
         if resolution is None:
-            return ConversationResolution(question)
+            return self._remember_rewrite(
+                question, ConversationResolution(question)
+            )
         if resolution.is_unrelated:
             self.reset_conversation()
-        return resolution
+            return self._remember_rewrite(question, resolution)
+        if len(self.rewrite_cache) >= 64:
+            self.rewrite_cache.pop(next(iter(self.rewrite_cache)), None)
+        self.rewrite_cache[cache_key] = resolution
+        return self._remember_rewrite(question, resolution)
 
     def compact_conversation(self, force: bool = False) -> bool:
         """Fold older turns into a compact running summary.
@@ -687,7 +734,7 @@ class ChatState:
         self.topic = " ".join(
             str(resolved_question or question or "").split()
         )[:200]
-        candidate_text = f"{question}\n{resolved_question}"
+        candidate_text = f"{question}\n{resolved_question}\n{str(answer or '')[:800]}"
         self.entities = merge_entity_list(
             self.entities, extract_entities(candidate_text)
         )
@@ -702,8 +749,10 @@ class ChatState:
                 "answer": answer,
                 "engine": self.last_engine,
                 "attempts": list(attempts or []),
+                "rewrite": dict(self.pending_rewrite or {}),
             }
         )
+        self.pending_rewrite = None
         if len(self.conversation) > CONVERSATION_COMPACT_AFTER_TURNS:
             self.compact_conversation()
         self.conversation_revision += 1
@@ -917,7 +966,7 @@ from .command_config import COMMAND_ARGUMENTS
 from .code_meditate import CODE_MEDITATE_MODEL
 from .exa import EXA_ANSWER_MODEL
 from .config import CONVERSATION_COMPACT_AFTER_TURNS, CONVERSATION_MAX_TURNS, CONVERSATION_MODEL, CONVERSATION_RECENT_TURNS_AFTER_COMPACT, CONVERSATION_SUMMARY_NUM_PREDICT
-from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, extract_constraints, extract_entities, fallback_conversation_summary, format_conversation, merge_constraint_list, merge_entity_list, question_needs_context, rewrite_follow_up
+from .conversation import CONVERSATION_SUMMARY_PROMPT, ConversationResolution, clamp_conversation_summary, clean_conversation_summary, conversation_overlap_ratio, extract_constraints, extract_entities, fallback_conversation_summary, format_conversation, merge_constraint_list, merge_entity_list, normalize_question_for_comparison, question_needs_context, rewrite_follow_up
 from .core import WEB_COMMANDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, _load_english_corner_settings
 from .news_research import NEWS_SOURCES

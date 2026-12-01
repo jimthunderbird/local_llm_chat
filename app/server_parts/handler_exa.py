@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from .core import *
 from .conversation import (
+    CONTEXT_ONLY_ANSWER_PROMPT,
     build_context_envelope,
     format_envelope_memory,
     format_envelope_query_context,
+    is_context_only_follow_up,
 )
 from .google_ai_search import google_ai_search
 from .exa import (
@@ -464,6 +466,92 @@ class HandlerExaMixin:
             revision=state.conversation_revision,
         )
 
+    def _try_context_only_answer(
+        self, question: str, resolved: str, memory: str
+    ) -> bool:
+        """Answer a transformation/deictic follow-up from committed context.
+
+        This avoids both a rewrite call and a fresh web search when the user
+        only asks to summarize, rewrite, translate, or otherwise transform the
+        previous answer.  If the main model says the context is insufficient,
+        the normal Online path continues.
+        """
+        state = self.state
+        if not str(memory or "").strip():
+            return False
+        self._sse_text(
+            "log",
+            "[online: answering from committed session context with "
+            f"{chat.ANSWER_MODEL}]",
+        )
+        prompt = CONTEXT_ONLY_ANSWER_PROMPT.format(
+            context=memory,
+            question=resolved,
+        )
+        try:
+            answer = chat.generate_text(
+                prompt,
+                model=chat.ANSWER_MODEL,
+                temperature=0.0,
+                num_predict=512,
+                num_ctx=chat.ANSWER_NUM_CTX,
+                stop=["</answer>"],
+            )
+        except Exception as exc:
+            self._sse_text(
+                "log",
+                f"[online: context-only answer failed: {exc}; falling back "
+                "to web search]",
+            )
+            return False
+        answer = re.sub(
+            r"^(?:final\s+)?answer\s*[:]\s*", "", str(answer or "").strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        lowered = answer.casefold()
+        if (
+            not answer
+            or "insufficient_context" in lowered
+            or "insufficient context" in lowered
+            or "not enough information" in lowered
+            or "does not contain" in lowered
+        ):
+            self._sse_text(
+                "log",
+                "[online: session context was insufficient; falling back "
+                "to web search]",
+            )
+            return False
+        self._sse_answer_source(
+            source="session_context",
+            label="Session context (main chat model)",
+            model=chat.ANSWER_MODEL,
+            detail="Answer generated from the committed conversation context",
+        )
+        self._sse_text("delta", answer + "\n")
+        state.latest_answer = answer
+        state.latest_sources = []
+        state.latest_benchmark = {
+            "model": chat.ANSWER_MODEL,
+            "context_tokens": chat.estimate_tokens(prompt),
+            "trunks": 0,
+            "candidates": 0,
+        }
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="session_context",
+            attempts=[
+                {
+                    "engine": "session_context",
+                    "outcome": "answered",
+                    "model": chat.ANSWER_MODEL,
+                }
+            ],
+        )
+        return True
+
     def _run_exa_question(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -474,6 +562,17 @@ class HandlerExaMixin:
                 "/exa search <keyword>.\n",
             )
             return
+
+        # Context-only transformations do not need a rewrite or a web search.
+        # This check is deliberately before resolve_question() so even the
+        # small rewrite model is skipped.
+        if state.conversation and is_context_only_follow_up(
+            question, state.conversation
+        ):
+            envelope = self._context_envelope(question, question)
+            memory = format_envelope_memory(envelope)
+            if self._try_context_only_answer(question, question, memory):
+                return
 
         resolved = question
         if state.conversation:
