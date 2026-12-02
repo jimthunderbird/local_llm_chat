@@ -1955,7 +1955,7 @@ def _game_web_place_images(
     limit: int = 4,
     pages: list[str] | None = None,
 ) -> list[str]:
-    """Return up to four place photos found through open-search evidence pages."""
+    """Return up to four place photos found through Keenable result pages."""
     query = " ".join(str(query or "").split())
     if not query:
         return []
@@ -1988,10 +1988,12 @@ def _game_web_place_images(
         accumulated = list(primary_images)
         if pages is None:
             try:
-                evidence_result = gather_evidence(f"tell me about {query}")
+                cards = keenable_web_search(
+                    f"tell me about {query}",
+                    num_results=GAME_PLACE_KEENABLE_RESULTS,
+                )
                 pages = [
-                    str(item.get("url") or "").strip()
-                    for item in evidence_result.get("evidence") or []
+                    str(card.get("link") or "").strip() for card in cards
                 ]
             except Exception:
                 pages = []
@@ -2048,6 +2050,53 @@ def _game_place_web_query(
 
 
 GAME_PLACE_SUMMARY_WORDS = 150
+GAME_PLACE_KEENABLE_RESULTS = 5
+GAME_PLACE_KEENABLE_CONTEXT_CHARS = 24_000
+
+GAME_PLACE_SUMMARY_PROMPT = """Write a concise introduction of this place for a map explorer.
+
+Use only the Keenable web search results below as evidence. Do not invent
+facts that the results do not support. If the evidence is insufficient, say
+what is missing. Answer in at most 150 words.
+
+<search_results>
+{context}
+</search_results>
+
+Place: {query}
+
+Introduction:"""
+
+
+def _game_place_keenable_context(cards: list[dict]) -> str:
+    """Format Keenable search cards as bounded evidence for the summary."""
+    blocks: list[str] = []
+    used = 0
+    for index, card in enumerate(cards, start=1):
+        block = (
+            f"[{index}] {card.get('title', '')}\n"
+            f"URL: {card.get('link', '')}\n"
+            f"Site: {card.get('site', '')}\n"
+            f"Published: {card.get('published', '') or 'unknown'}\n"
+            f"Excerpt: {card.get('details') or card.get('summary', '')}"
+        )
+        if used + len(block) > GAME_PLACE_KEENABLE_CONTEXT_CHARS:
+            break
+        blocks.append(block)
+        used += len(block)
+    return "\n\n".join(blocks) or "(no search results)"
+
+
+def _game_place_keenable_sources(cards: list[dict]) -> str:
+    """Return the numbered Keenable source list appended to the summary."""
+    if not cards:
+        return ""
+    lines = ["Sources:"]
+    for index, card in enumerate(cards, start=1):
+        title = " ".join(str(card.get("title") or "").split()) or "source"
+        link = str(card.get("link") or "").strip()
+        lines.append(f"{index}. {title} — {link}" if link else f"{index}. {title}")
+    return "\n".join(lines)
 
 
 def _cap_summary_words(text: str, max_words: int = GAME_PLACE_SUMMARY_WORDS) -> str:
@@ -2076,42 +2125,39 @@ def search_game_place_summary(
     on_delta: Callable[[str], None] | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Stream a minimum-open-search summary for a place-modal query."""
+    """Stream a Keenable summary for a place-modal query."""
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
     try:
-        evidence_result = gather_evidence(
+        cards = keenable_web_search(
             f"tell me about {query}",
+            num_results=GAME_PLACE_KEENABLE_RESULTS,
             on_progress=on_progress,
         )
     except Exception as exc:
-        raise RuntimeError(f"Minimum open search failed: {exc}") from exc
-    evidence = evidence_result.get("evidence") or []
-    if not evidence:
-        raise RuntimeError(
-            "Minimum open search found no evidence for this place."
-        )
-    prompt = (
-        "Write a concise introduction of this place for a map explorer. "
-        "Use only the evidence below and answer in at most 150 words.\n\n"
-        + str(evidence_result.get("prompt") or "")
+        raise RuntimeError(f"Keenable search failed: {exc}") from exc
+    if not cards:
+        raise RuntimeError("Keenable found no results for this place.")
+    prompt = GAME_PLACE_SUMMARY_PROMPT.format(
+        context=_game_place_keenable_context(cards),
+        query=query,
     )
     metrics: dict = {}
     try:
         answer = chat.stream_answer(
             prompt,
-            model=MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
+            model=KEENABLE_ANSWER_MODEL,
             metrics=metrics,
             emit=on_delta,
             think=False,
         )
     except Exception as exc:
         raise RuntimeError(
-            f"Minimum open search summary generation failed: {exc}"
+            f"Keenable summary generation failed: {exc}"
         ) from exc
     summary = _cap_summary_words(answer)
-    sources = str(evidence_result.get("sources") or "").strip()
+    sources = _game_place_keenable_sources(cards)
     if sources:
         summary = summary + "\n\n" + sources
     return {
@@ -2120,7 +2166,7 @@ def search_game_place_summary(
         "place_type": place_type,
         "location": location,
         "answer": summary,
-        "results": evidence,
+        "results": cards,
     }
 
 
@@ -2132,43 +2178,46 @@ def search_game_place_web_search(
     longitude: float | None = None,
     limit: int | None = None,
 ) -> dict:
-    """Search the minimum-open-search evidence for a place-modal query.
+    """Search Keenable for a place-modal query.
 
-    The query follows ``/minimum_open_search tell me about <place name>,
-    <place type>, <location>``. Location is taken from the caller when it
-    already has one, otherwise it is reverse-geocoded from the marker
-    coordinate.
+    Location is taken from the caller when it already has one, otherwise it
+    is reverse-geocoded from the marker coordinate.
     """
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
     result_limit = 3 if limit is None else int(limit)
     try:
-        evidence_result = gather_evidence(f"tell me about {query}")
+        cards = keenable_web_search(
+            f"tell me about {query}",
+            num_results=GAME_PLACE_KEENABLE_RESULTS,
+        )
     except Exception as exc:
-        raise RuntimeError(f"Minimum open search failed: {exc}") from exc
-    evidence = evidence_result.get("evidence") or []
+        raise RuntimeError(f"Keenable search failed: {exc}") from exc
     results: list[dict] = []
-    for item in evidence:
-        link = str(item.get("url") or "").strip()
-        content = " ".join(str(item.get("text") or "").split())
-        title = str(item.get("title") or link or "Result").strip()
+    for card in cards:
+        link = str(card.get("link") or "").strip()
+        content = " ".join(
+            str(card.get("details") or card.get("summary") or "").split()
+        )
+        title = str(card.get("title") or link or "Result").strip()
         if not link and not content:
             continue
         results.append(
             {
                 "title": title,
                 "link": link,
-                "site": urlparse(link).netloc if link else "",
+                "site": str(card.get("site") or "").strip()
+                or (urlparse(link).netloc if link else ""),
                 "summary": content[:400].rstrip(),
                 "details": content,
-                "published": str(item.get("published") or "").strip(),
+                "published": str(card.get("published") or "").strip(),
             }
         )
         if len(results) >= max(1, min(result_limit, 10)):
             break
     primary_url = str(results[0].get("link") or "") if results else ""
-    pages = [str(item.get("url") or "").strip() for item in evidence]
+    pages = [str(card.get("link") or "").strip() for card in cards]
     images = _game_web_place_images(
         query, primary_url=primary_url, limit=4, pages=pages
     )
@@ -2316,9 +2365,9 @@ def search_game_place_news(
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import _read_news_ndjson
-from .minimum_open_search import (
-    MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
-    gather_evidence,
+from .keenable import (
+    KEENABLE_ANSWER_MODEL,
+    keenable_web_search,
 )
 from .core import SCRIPT_DIR
 from .map import GAMES_DIR, GAME_DATA_DIR, GAME_DATA_LOCK, GAME_NEARBY_CACHE, GAME_NEARBY_CACHE_LOCK, GAME_NEARBY_CACHE_MAX_ITEMS, GAME_NEARBY_CACHE_TTL_SECONDS, GAME_NEWS_CACHE, GAME_NEWS_CACHE_LOCK, GAME_NEWS_CACHE_MAX_ITEMS, GAME_NEWS_CACHE_TTL_SECONDS, GAME_PLACE_CACHE, GAME_PLACE_CACHE_LOCK, GAME_PLACE_CACHE_MAX_ITEMS, GAME_PLACE_CACHE_TTL_SECONDS, GAME_START_LOCATIONS, GAME_WEBSITE_CACHE, GAME_WEBSITE_CACHE_LOCK, GAME_WEBSITE_CACHE_MAX_ITEMS, GAME_WEBSITE_CACHE_TTL_SECONDS, GAME_WEBSITE_MAX_BYTES, GAME_WEBSITE_MAX_CHARS, GAME_WEBSITE_MAX_PARAGRAPHS, MAP_USER_AGENT, NOMINATIM_REVERSE_URL, OSM_RESTAURANT_TYPES, OVERPASS_API_URLS, PHOTON_SEARCH_URL, _geocode_viewbox, _haversine_meters, _map_distance, _map_plain_text, _osm_coordinates, _osm_hours_summary, _osm_tag_text, geocode_locations, search_wikipedia_nearby

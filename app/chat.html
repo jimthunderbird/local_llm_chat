@@ -21297,8 +21297,8 @@ function ensureGamePlaceNews(item) {
     });
 }
 
-/* The explorer place modal adds a "From Minimum Open Search" section. It asks the server for
- * /minimum_open_search evidence for <place name>, <place type>, <location>. */
+/* The explorer place modal adds a "From Keenable" section. It asks the server for
+ * Keenable web-search evidence for <place name>, <place type>, <location>. */
 function ensureGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
   if (item.webSearchFetched || item.webSearchLoading) return;
@@ -21979,7 +21979,7 @@ function renderGamePlaceWebSearch(item) {
   const head = document.createElement("div");
   head.className = "map-yelp-head";
   const label = document.createElement("span");
-  label.textContent = "From Minimum Open Search";
+  label.textContent = "From Keenable";
   head.appendChild(label);
 
   const note = document.createElement("span");
@@ -22028,7 +22028,7 @@ function renderGamePlaceWebSearch(item) {
     battery.setAttribute("role", "progressbar");
     battery.setAttribute("aria-valuemin", "0");
     battery.setAttribute("aria-valuemax", "100");
-    battery.setAttribute("aria-label", "Minimum open search summary progress");
+    battery.setAttribute("aria-label", "Keenable summary progress");
 
     const batteryBody = document.createElement("div");
     batteryBody.className = "map-web-battery-body";
@@ -22119,12 +22119,12 @@ function renderGamePlaceWebSearch(item) {
   if (item.webSearchLoading) {
     const loading = document.createElement("div");
     loading.className = "news-loading";
-    loading.textContent = `Searching minimum open search for ${searchLabel}…`;
+    loading.textContent = `Searching Keenable for ${searchLabel}…`;
     section.appendChild(loading);
   } else if (item.webSearchError) {
     const error = document.createElement("div");
     error.className = "map-yelp-note-body";
-    error.textContent = `Minimum open search could not be loaded: ${item.webSearchError}`;
+    error.textContent = `Keenable could not be loaded: ${item.webSearchError}`;
     section.appendChild(error);
     const retry = document.createElement("button");
     retry.type = "button";
@@ -22142,8 +22142,8 @@ function renderGamePlaceWebSearch(item) {
 }
 
 function renderGamePlaceSources(item) {
-  // The explorer place modal shows minimum open search evidence and the place's
-  // own website address. Other /map cards keep their existing layout.
+  // The explorer place modal shows Keenable evidence and the place's own
+  // website address. Other /map cards keep their existing layout.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
   renderGamePlaceWebSearch(item);
