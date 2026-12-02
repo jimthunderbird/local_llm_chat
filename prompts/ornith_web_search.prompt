@@ -1,6 +1,10 @@
 search_model: ollama local model ornith-1.5:9b
 summary_model: ollama local model ornith-1.5:35b
 
+task.beutify_summary (completed) {
+  currently the summary is one big paragraph, please make it look nicer by breaking it apart different paragraphs
+}
+
 task.bug.weird_characters (completed) {
   question: /ornith_web_search samwo restaurant chinatown sf
   answer: ...Sam Wo's most-storied dish is the barbecue pork noodle roll, which in 2025 costs just 8andisservedwithasideofspicymustard.Otherrecommendeditemsincludeduckmeatfriedriceat18 ...

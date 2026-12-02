@@ -376,7 +376,8 @@ def ornith_web_search(
             "content": (
                 "Use only the supplied web search results. Write one "
                 f"factual summary of exactly {ORNITH_WEB_SEARCH_SUMMARY_WORDS} "
-                "words. Use normal spaces between every word and never "
+                "words. Organize it into 2-4 short paragraphs separated by "
+                "blank lines. Use normal spaces between every word and never "
                 "concatenate words. Do not exceed the limit. No preamble or "
                 "headings."
             ),
@@ -388,7 +389,8 @@ def ornith_web_search(
                 f"{format_web_search_results(keyword, results)}\n"
                 f"</search_results>\n\n"
                 f"Write a {ORNITH_WEB_SEARCH_SUMMARY_WORDS}-word summary "
-                f"that answers: {keyword}"
+                f"that answers: {keyword}. Use 2-4 short paragraphs "
+                "separated by blank lines."
             ),
         },
     ]
