@@ -59,11 +59,11 @@ ONLINE_SOURCE_LABELS = {
 # a primary engine using these weights.  If that engine cannot answer, the
 # source-specific fallback order below is used.
 ONLINE_SOURCE_WEIGHTS = (
-    ("ornith_web_search", 0.70),
-    ("google_ai_mode", 0.10),
-    ("keenable", 0.10),
-    ("parallel_ai", 0.05),
-    ("exa", 0.05),
+    ("google_ai_mode", 0.50),
+    ("keenable", 0.20),
+    ("parallel_ai", 0.10),
+    ("exa", 0.10),
+    ("ornith_web_search", 0.10),
 )
 ONLINE_FALLBACK_ORDER = {
     "ornith_web_search": ("google_ai_mode", "keenable", "parallel_ai", "exa"),
@@ -145,9 +145,9 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question picks "
-                "Ornith web search 70%, Google AI Mode 10%, Keenable 10%, "
-                "Parallel AI 5%, or Exa 5% first, then falls back through "
-                "the other engines. "
+                "Google AI Mode 50%, Keenable 20%, Parallel AI 10%, "
+                "Exa 10%, or Ornith web search 10% first, then falls back "
+                "through the other engines. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
             )
@@ -181,8 +181,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: primary weights 70% Ornith web search / "
-            "10% Google AI Mode / 10% Keenable / 5% Parallel AI / 5% Exa]",
+            "[online: primary weights 50% Google AI Mode / 20% Keenable / "
+            "10% Parallel AI / 10% Exa / 10% Ornith web search]",
         )
 
     def _reset_exa_context(self) -> None:

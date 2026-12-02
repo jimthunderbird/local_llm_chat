@@ -585,7 +585,7 @@ def ornith_web_search(
         f"{ORNITH_WEB_SEARCH_SUMMARY_MODEL}]"
     )
     num_predict = max(
-        128, min(1_800, int(options["summary_words"] * 1.3) + 48)
+        128, min(1_800, int(options["summary_words"] * 2) + 64)
     )
     answer = _summary_stream(messages, on_delta, num_predict)
     if not answer:

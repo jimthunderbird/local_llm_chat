@@ -2,6 +2,14 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.adjust_answer_engine_rebalance (completed) {
+  50% chance google ai search will be used to answer
+  20% chance keenable will be used to answer
+  10% change parallel_ai will be used to answer
+  10% chance exa will be used to answer
+  10% chance ornith web search (/ornith_web_search) will be used to answer
+}
+
 task.adjust_answer_engine_rebalance.introduce_orith_web_search (completed) {
   for each question, make the following:
   70% chance ornith web search (/ornith_web_search) will be used to answer

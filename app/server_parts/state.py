@@ -846,8 +846,8 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
-                "Online: Ornith web search 70% / Google AI Mode 10% / "
-                "Keenable 10% / Parallel AI 5% / Exa 5%"
+                "Online: Google AI Mode 50% / Keenable 20% / "
+                "Parallel AI 10% / Exa 10% / Ornith web search 10%"
                 if self.exa_mode
                 else (
                 "code meditation (app/chat.html, app/chat_server.py, "

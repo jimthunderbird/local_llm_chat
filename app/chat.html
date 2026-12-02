@@ -3293,26 +3293,48 @@
   .map-web-detail ul { margin: 4px 0 8px 18px; padding: 0; }
   .map-web-detail li { margin: 2px 0; }
   .map-web-summary { margin-top: 8px; }
-  .map-web-loading-bar {
-    position: relative;
-    height: 4px;
+  .map-web-battery {
+    display: flex;
+    align-items: center;
+    gap: 2px;
     margin: 8px 0 4px;
+  }
+  .map-web-battery-body {
+    position: relative;
+    flex: 1;
+    height: 16px;
+    box-sizing: border-box;
+    padding: 2px;
+    border: 2px solid var(--accent-2);
+    border-radius: 3px;
+    background: rgba(127,127,127,.12);
     overflow: hidden;
-    border-radius: 2px;
-    background: rgba(127,127,127,.18);
   }
-  .map-web-loading-bar::after {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 35%;
-    border-radius: 2px;
+  .map-web-battery-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 1px;
     background: var(--accent-2);
-    animation: map-web-loading-sweep 1.1s ease-in-out infinite;
+    transition: width .2s linear;
   }
-  @keyframes map-web-loading-sweep {
-    0% { transform: translateX(-100%); }
-    100% { transform: translateX(300%); }
+  .map-web-battery-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .03em;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 3px rgba(0,0,0,.9);
+  }
+  .map-web-battery-tip {
+    flex: none;
+    width: 3px;
+    height: 8px;
+    border-radius: 0 2px 2px 0;
+    background: var(--accent-2);
   }
   .map-source-more {
     display: inline-block;
@@ -5885,7 +5907,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online primary weights: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%, with the other engines as fallback; Local answers from the local corpus">
+             title="Online primary weights: Google AI Mode 50% / Keenable 20% / Parallel AI 10% / Exa 10% / Ornith web search 10%, with the other engines as fallback; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -9940,6 +9962,10 @@ function makeNewsItem(entry, data) {
     webSearchSummaryError: "",
     webSearchSummaryEl: null,
     webSearchSummaryController: null,
+    webSearchBatteryEl: null,
+    webSearchBatteryFillEl: null,
+    webSearchBatteryLabelEl: null,
+    webSearchSummaryPercent: 0,
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
@@ -21319,11 +21345,40 @@ function retryGamePlaceWebSearch(item) {
   ensureGamePlaceWebSearch(item);
 }
 
+const GAME_PLACE_SUMMARY_WORDS = 150;
+
+function gamePlaceSummaryWordCount(text) {
+  const trimmed = String(text || "").trim();
+  return trimmed ? trimmed.split(/\s+/).length : 0;
+}
+
+function gamePlaceSummaryPercent(item) {
+  if (item.webSearchSummaryFetched) return 100;
+  const words = gamePlaceSummaryWordCount(item.webSearchSummary);
+  return Math.max(
+    0,
+    Math.min(99, Math.round((words / GAME_PLACE_SUMMARY_WORDS) * 100))
+  );
+}
+
+function updateGamePlaceSummaryBattery(item) {
+  const percent = gamePlaceSummaryPercent(item);
+  item.webSearchSummaryPercent = percent;
+  if (item.webSearchBatteryEl) {
+    item.webSearchBatteryEl.setAttribute("aria-valuenow", String(percent));
+  }
+  if (item.webSearchBatteryFillEl) {
+    item.webSearchBatteryFillEl.style.width = `${percent}%`;
+  }
+  if (item.webSearchBatteryLabelEl) {
+    item.webSearchBatteryLabelEl.textContent = `${percent}%`;
+  }
+}
+
 function ensureGamePlaceSummary(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
   if (item.webSearchSummaryFetched || item.webSearchSummaryLoading) return;
   if (item.webSearchSummaryController) return;
-
   const latitude = Number(item.latitude);
   const longitude = Number(item.longitude);
   const body = {
@@ -21348,11 +21403,15 @@ function ensureGamePlaceSummary(item) {
       if (item.webSearchSummaryEl) {
         item.webSearchSummaryEl.textContent = item.webSearchSummary;
       }
+      updateGamePlaceSummaryBattery(item);
     },
-    done: () => {
+    done: (payload) => {
+      const answer = String(payload?.answer || "").trim();
+      if (answer) item.webSearchSummary = answer;
       item.webSearchSummaryFetched = true;
       item.webSearchSummaryLoading = false;
       item.webSearchSummaryController = null;
+      updateGamePlaceSummaryBattery(item);
       if (newsItem === item) renderNewsModal(item);
     },
     error: (payload) => {
@@ -21381,6 +21440,10 @@ function retryGamePlaceSummary(item) {
   item.webSearchSummary = "";
   item.webSearchSummaryEl = null;
   item.webSearchSummaryController = null;
+  item.webSearchBatteryEl = null;
+  item.webSearchBatteryFillEl = null;
+  item.webSearchBatteryLabelEl = null;
+  item.webSearchSummaryPercent = 0;
   if (newsItem === item) renderNewsModal(item);
   ensureGamePlaceSummary(item);
 }
@@ -21897,9 +21960,9 @@ function renderGamePlaceWebSearch(item) {
   head.appendChild(note);
   section.appendChild(head);
 
-  // While the Ornith summary is still streaming, show an indeterminate
-  // loading bar instead of the images and the summary text. Once streaming
-  // finishes, reveal all images and the rendered content at once.
+  // While the Ornith summary is still streaming, show a battery-style progress
+  // bar with a 0-100% readout instead of the images and the summary text. Once
+  // streaming finishes, reveal all images and the rendered content at once.
   const summaryPending = Boolean(
     item.webSearchSummaryLoading
     || (item.webSearchFetched
@@ -21907,11 +21970,35 @@ function renderGamePlaceWebSearch(item) {
       && !item.webSearchSummaryError)
   );
   if (summaryPending) {
-    const bar = document.createElement("div");
-    bar.className = "map-web-loading-bar";
-    bar.setAttribute("role", "progressbar");
-    bar.setAttribute("aria-label", "Loading Ornith web search content");
-    section.appendChild(bar);
+    const battery = document.createElement("div");
+    battery.className = "map-web-battery";
+    battery.setAttribute("role", "progressbar");
+    battery.setAttribute("aria-valuemin", "0");
+    battery.setAttribute("aria-valuemax", "100");
+    battery.setAttribute("aria-label", "Ornith summary progress");
+
+    const batteryBody = document.createElement("div");
+    batteryBody.className = "map-web-battery-body";
+    const batteryFill = document.createElement("div");
+    batteryFill.className = "map-web-battery-fill";
+    const batteryLabel = document.createElement("span");
+    batteryLabel.className = "map-web-battery-label";
+    batteryBody.append(batteryFill, batteryLabel);
+
+    const batteryTip = document.createElement("div");
+    batteryTip.className = "map-web-battery-tip";
+
+    battery.append(batteryBody, batteryTip);
+    section.appendChild(battery);
+
+    item.webSearchBatteryEl = battery;
+    item.webSearchBatteryFillEl = batteryFill;
+    item.webSearchBatteryLabelEl = batteryLabel;
+    updateGamePlaceSummaryBattery(item);
+  } else {
+    item.webSearchBatteryEl = null;
+    item.webSearchBatteryFillEl = null;
+    item.webSearchBatteryLabelEl = null;
   }
 
   const images = Array.isArray(item.webSearchImages)
@@ -24687,7 +24774,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%"
+    ? "Online: Google AI Mode 50% / Keenable 20% / Parallel AI 10% / Exa 10% / Ornith web search 10%"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24696,7 +24783,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions pick Ornith web search 70%, Google AI Mode 10%, Keenable 10%, Parallel AI 5%, or Exa 5% first, then fall back through the other engines"
+    ? "Questions pick Google AI Mode 50%, Keenable 20%, Parallel AI 10%, Exa 10%, or Ornith web search 10% first, then fall back through the other engines"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24749,7 +24836,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5% · ${modelLabel} · /help`
+    ? `online · Google AI Mode 50% / Keenable 20% / Parallel AI 10% / Exa 10% / Ornith web search 10% · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24766,7 +24853,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%"
+      ? "Online mode: Google AI Mode 50% / Keenable 20% / Parallel AI 10% / Exa 10% / Ornith web search 10%"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -27650,7 +27737,7 @@ function renderWelcome(state) {
   const model = displayModelName(state?.models?.chat);
   const historyCount = state?.history_count ?? 0;
   const scopeLine = state?.exa_mode
-    ? `online · Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
+    ? `online · Google AI Mode 50% / Keenable 20% / Parallel AI 10% / Exa 10% / Ornith web search 10% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
     : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
   pre.innerHTML =
     `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +

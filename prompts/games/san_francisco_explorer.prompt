@@ -3,6 +3,12 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.loading_bar_and_summary_polish (completed) {
+  - the loading bar should look like a battery loading bar with percentage from 0 to 100%
+  - after the summary, list the urls of the sources
+  - the summary should be 150 words maximum
+}
+
 task.loading_bar (completed) {
   in section "From Ornith Web Search", when waiting for the content to finish streaming, show a loading bar
   do not show images yet, instead, after the streaming is done, show all the images and the content

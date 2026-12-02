@@ -2045,6 +2045,26 @@ def _game_place_web_query(
     return ", ".join(parts), name, place_type, location
 
 
+GAME_PLACE_SUMMARY_WORDS = 150
+
+
+def _cap_summary_words(text: str, max_words: int = GAME_PLACE_SUMMARY_WORDS) -> str:
+    """Trim a summary to at most ``max_words``, ending at a sentence boundary."""
+    original = str(text or "").strip()
+    matches = list(re.finditer(r"\S+", original))
+    if len(matches) <= max_words:
+        return original
+    clipped = original[: matches[max_words - 1].end()].rstrip()
+    if clipped.endswith((".", "!", "?")):
+        return clipped
+    boundary = max(
+        clipped.rfind(". "), clipped.rfind("! "), clipped.rfind("? ")
+    )
+    if boundary >= 0 and len(clipped[: boundary + 1].split()) >= max_words // 2:
+        return clipped[: boundary + 1].strip()
+    return clipped.rstrip(" ,;:-") + "."
+
+
 def search_game_place_summary(
     name: str,
     place_type: str = "",
@@ -2059,17 +2079,20 @@ def search_game_place_summary(
         name, place_type, location, latitude, longitude
     )
     result = ornith_web_search(
-        f"{query} summary_words=200",
+        f"{query} summary_words=150",
         on_progress=on_progress,
         on_delta=on_delta,
-        include_sources=False,
+        include_sources=True,
     )
+    answer = str(result.get("answer") or "")
+    summary, separator, sources = answer.partition("\n\nSources:")
+    answer = _cap_summary_words(summary) + (separator + sources if separator else "")
     return {
         "query": query,
         "place_name": name,
         "place_type": place_type,
         "location": location,
-        "answer": str(result.get("answer") or ""),
+        "answer": answer,
         "results": result.get("results") or [],
     }
 
