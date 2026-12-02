@@ -18,10 +18,14 @@ class HandlerOrnithWebSearchMixin:
             self._sse_text(
                 "output",
                 "\nUsage: /ornith_web_search <keyword>\n"
-                "Example: /ornith_web_search latest ollama release\n"
-                "Uses Ornith's built-in web_search tool on the top 3 results, "
-                "streams a 255-word summary from ornith-1.5:35b, and lists "
-                "the source URLs.\n",
+                "Examples:\n"
+                "  /ornith_web_search latest ollama release\n"
+                "  /ornith_web_search rust ownership sources=5 "
+                "source_words=200 summary_words=150\n"
+                "  /ornith_web_search top 5 sources, 200 words each, "
+                "summary in 150 words: rust ownership\n"
+                "Uses Ornith's built-in web_search tool, streams a summary "
+                "from ornith-1.5:35b, and lists the source URLs.\n",
             )
             return
 
@@ -38,7 +42,7 @@ class HandlerOrnithWebSearchMixin:
                     label="Ornith web search summary",
                     model=ORNITH_WEB_SEARCH_SUMMARY_MODEL,
                     detail=(
-                        "255-word summary from ornith-1.5:35b over Ollama's "
+                        "Configured summary from ornith-1.5:35b over Ollama's "
                         "native web_search results, with source URLs"
                     ),
                 )
@@ -86,7 +90,7 @@ class HandlerOrnithWebSearchMixin:
                 label="Ornith web search summary",
                 model=ORNITH_WEB_SEARCH_SUMMARY_MODEL,
                 detail=(
-                    "255-word summary from ornith-1.5:35b over Ollama's "
+                    "Configured summary from ornith-1.5:35b over Ollama's "
                     "native web_search results, with source URLs"
                 ),
             )

@@ -1,5 +1,17 @@
-search_model: ollama local model ornith-1.5:9b
+search_model: ollama local model ornith-1.5:35b
 summary_model: ollama local model ornith-1.5:35b
+
+
+task.smart_configuration_in_question (completed) {
+  in the <question>, allow dynamic configuration of:
+  - number of sources to fetch
+  - number of words on each source
+  - number of words in summary
+}
+
+task.update_search_model (completed) {
+  update {search_model}
+}
 
 task.beutify_summary (completed) {
   currently the summary is one big paragraph, please make it look nicer by breaking it apart different paragraphs

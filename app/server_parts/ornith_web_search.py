@@ -1,8 +1,9 @@
 """Ollama native web search for /ornith_web_search.
 
-The command invokes Ollama's built-in web-search capability, keeps the top
-three results at 400-word excerpts, and then streams a 255-word summary from
-ornith-1.5:35b with thinking disabled.
+The command invokes Ollama's built-in web-search capability and streams a
+summary from ornith-1.5:35b with thinking disabled.  The number of sources,
+the per-source excerpt length, and the summary length can be configured
+inside the question.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ import requests
 
 from .core import *
 
-ORNITH_WEB_SEARCH_MODEL = "ornith-1.5:9b"
+ORNITH_WEB_SEARCH_MODEL = "ornith-1.5:35b"
 ORNITH_WEB_SEARCH_SUMMARY_MODEL = "ornith-1.5:35b"
 ORNITH_WEB_SEARCH_MAX_RESULTS = 3
 ORNITH_WEB_SEARCH_CONTENT_WORDS = 400
 ORNITH_WEB_SEARCH_SUMMARY_WORDS = 255
-ORNITH_WEB_SEARCH_SUMMARY_NUM_PREDICT = 360
+ORNITH_WEB_SEARCH_SOURCES_RANGE = (1, 10)
+ORNITH_WEB_SEARCH_SOURCE_WORDS_RANGE = (20, 2_000)
+ORNITH_WEB_SEARCH_SUMMARY_WORDS_RANGE = (30, 1_000)
 ORNITH_WEB_SEARCH_CACHE_TTL = 300.0
 _ORNITH_WEB_SEARCH_CACHE: dict[str, tuple[float, dict]] = {}
 _ORNITH_WEB_SEARCH_CACHE_LOCK = threading.Lock()
@@ -186,6 +189,7 @@ class _StreamingWordSanitizer:
 def _summary_stream(
     messages: list[dict],
     on_delta: Callable[[str], None],
+    num_predict: int,
 ) -> str:
     """Stream a summary from the summary model with thinking disabled."""
     payload = {
@@ -197,7 +201,7 @@ def _summary_stream(
         "options": {
             "temperature": 0.0,
             "num_ctx": 8192,
-            "num_predict": ORNITH_WEB_SEARCH_SUMMARY_NUM_PREDICT,
+            "num_predict": num_predict,
         },
     }
     sanitizer = _StreamingWordSanitizer(on_delta)
@@ -240,7 +244,165 @@ def _summary_stream(
     return sanitizer.text.strip()
 
 
-def ollama_web_search(query: str, max_results: int) -> list[dict]:
+_OPTION_FLAG_RE = re.compile(
+    r"(?i)(?:^|\s)--(sources|source[-_]words|words[-_]per[-_]source|"
+    r"summary[-_]words)\s+(\d+)\b"
+)
+_OPTION_KEY_RE = re.compile(
+    r"(?i)\b(sources|source_count|num_sources|results|source_words|"
+    r"words_per_source|excerpt_words|per_source_words|summary_words|summary)"
+    r"\s*=\s*(\d+)\b"
+)
+_OPTION_NATURAL_PATTERNS = (
+    (
+        "sources",
+        re.compile(
+            r"(?i)\b(?:top|first|get|fetch|return|with|use|take)\s+"
+            r"(\d+)\s+(?:sources?|results?)\b"
+        ),
+    ),
+    (
+        "sources",
+        re.compile(r"(?i)\b(\d+)\s+(?:sources?|results?)\b"),
+    ),
+    (
+        "source_words",
+        re.compile(
+            r"(?i)\b(\d+)\s+words?\s+(?:per|each|for each)\s+"
+            r"(?:source|result|excerpt)s?\b"
+        ),
+    ),
+    (
+        "source_words",
+        re.compile(r"(?i)\b(\d+)\s+words?\s+each\b"),
+    ),
+    (
+        "source_words",
+        re.compile(
+            r"(?i)\b(?:source|result|excerpt)\s+words?\s*"
+            r"(?:[:=]|of|at)?\s*(\d+)\b"
+        ),
+    ),
+    (
+        "source_words",
+        re.compile(
+            r"(?i)\b(?:source|result|excerpt)s?\s+(?:of|at|with)?\s*"
+            r"(\d+)\s+words?\b"
+        ),
+    ),
+    (
+        "source_words",
+        re.compile(
+            r"(?i)\b(\d+)[- ]word\s+(?:source|result|excerpt)s?\b"
+        ),
+    ),
+    (
+        "summary_words",
+        re.compile(
+            r"(?i)\b(?:summary|summarize|summarise)\b[^0-9]{0,40}"
+            r"(\d+)\s*words?\b"
+        ),
+    ),
+    (
+        "summary_words",
+        re.compile(r"(?i)\b(\d+)[- ]word\s+summary\b"),
+    ),
+    (
+        "summary_words",
+        re.compile(r"(?i)\b(\d+)\s+words?\s+summary\b"),
+    ),
+)
+_OPTION_FLAG_KEYS = {
+    "sources": "sources",
+    "source-words": "source_words",
+    "source_words": "source_words",
+    "words-per-source": "source_words",
+    "words_per_source": "source_words",
+    "summary-words": "summary_words",
+    "summary_words": "summary_words",
+}
+_OPTION_KEY_KEYS = {
+    "sources": "sources",
+    "source_count": "sources",
+    "num_sources": "sources",
+    "results": "sources",
+    "source_words": "source_words",
+    "words_per_source": "source_words",
+    "excerpt_words": "source_words",
+    "per_source_words": "source_words",
+    "summary_words": "summary_words",
+    "summary": "summary_words",
+}
+
+
+def _clamp_option(value: int, limits: tuple[int, int], default: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = default
+    return max(limits[0], min(number, limits[1]))
+
+
+def parse_search_options(text: str) -> tuple[str, dict]:
+    """Extract per-query search configuration and return the clean keyword.
+
+    Supported forms include ``--sources 5``, ``sources=5``,
+    ``--source-words 200``, ``summary_words=150``, and natural phrases such as
+    “top 5 sources”, “200 words per source”, and “summary in 150 words”.
+    """
+    original = " ".join(str(text or "").split())
+    options = {
+        "sources": ORNITH_WEB_SEARCH_MAX_RESULTS,
+        "source_words": ORNITH_WEB_SEARCH_CONTENT_WORDS,
+        "summary_words": ORNITH_WEB_SEARCH_SUMMARY_WORDS,
+    }
+    spans: list[tuple[int, int]] = []
+
+    def add_span(start: int, end: int) -> bool:
+        if any(start < right and end > left for left, right in spans):
+            return False
+        spans.append((start, end))
+        return True
+
+    for match in _OPTION_FLAG_RE.finditer(original):
+        key = _OPTION_FLAG_KEYS.get(match.group(1).casefold())
+        if key and add_span(match.start(), match.end()):
+            options[key] = int(match.group(2))
+    for match in _OPTION_KEY_RE.finditer(original):
+        key = _OPTION_KEY_KEYS.get(match.group(1).casefold())
+        if key and add_span(match.start(), match.end()):
+            options[key] = int(match.group(2))
+    for key, pattern in _OPTION_NATURAL_PATTERNS:
+        for match in pattern.finditer(original):
+            if add_span(match.start(), match.end()):
+                options[key] = int(match.group(1))
+
+    options["sources"] = _clamp_option(
+        options["sources"], ORNITH_WEB_SEARCH_SOURCES_RANGE,
+        ORNITH_WEB_SEARCH_MAX_RESULTS,
+    )
+    options["source_words"] = _clamp_option(
+        options["source_words"], ORNITH_WEB_SEARCH_SOURCE_WORDS_RANGE,
+        ORNITH_WEB_SEARCH_CONTENT_WORDS,
+    )
+    options["summary_words"] = _clamp_option(
+        options["summary_words"], ORNITH_WEB_SEARCH_SUMMARY_WORDS_RANGE,
+        ORNITH_WEB_SEARCH_SUMMARY_WORDS,
+    )
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in sorted(spans):
+        parts.append(original[cursor:start])
+        cursor = end
+    parts.append(original[cursor:])
+    keyword = " ".join(" ".join(parts).split()).strip(" ,;:-")
+    return keyword, options
+
+
+def ollama_web_search(
+    query: str, max_results: int, content_words: int = ORNITH_WEB_SEARCH_CONTENT_WORDS
+) -> list[dict]:
     """Execute Ollama's built-in web_search tool through ollama.com."""
     query = " ".join(str(query or "").split())
     if not query:
@@ -282,10 +444,8 @@ def ollama_web_search(query: str, max_results: int) -> list[dict]:
         url = str(item.get("url") or "").strip()
         content = " ".join(str(item.get("content") or "").split())
         words = content.split()
-        if len(words) > ORNITH_WEB_SEARCH_CONTENT_WORDS:
-            content = " ".join(
-                words[: ORNITH_WEB_SEARCH_CONTENT_WORDS - 1]
-            ) + " ..."
+        if len(words) > content_words:
+            content = " ".join(words[: content_words - 1]) + " ..."
         if title or url or content:
             cards.append({"title": title, "url": url, "content": content})
     return cards
@@ -320,8 +480,19 @@ def format_source_list(results: list[dict]) -> str:
     return "Sources:\n" + "\n".join(f"- {url}" for url in urls)
 
 
-def _cached_result(keyword: str) -> dict | None:
-    key = keyword.casefold()
+def _cache_key(keyword: str, options: dict) -> str:
+    return "|".join(
+        (
+            keyword.casefold(),
+            str(options["sources"]),
+            str(options["source_words"]),
+            str(options["summary_words"]),
+        )
+    )
+
+
+def _cached_result(keyword: str, options: dict) -> dict | None:
+    key = _cache_key(keyword, options)
     now = time.time()
     with _ORNITH_WEB_SEARCH_CACHE_LOCK:
         cached = _ORNITH_WEB_SEARCH_CACHE.get(key)
@@ -334,8 +505,8 @@ def _cached_result(keyword: str) -> dict | None:
         return dict(result)
 
 
-def _save_cached_result(keyword: str, result: dict) -> None:
-    key = keyword.casefold()
+def _save_cached_result(keyword: str, options: dict, result: dict) -> None:
+    key = _cache_key(keyword, options)
     with _ORNITH_WEB_SEARCH_CACHE_LOCK:
         if len(_ORNITH_WEB_SEARCH_CACHE) >= 32:
             oldest = min(
@@ -352,19 +523,27 @@ def ornith_web_search(
     on_delta: Callable[[str], None] | None = None,
 ) -> dict:
     """Search Ollama's web_search results and stream a 255-word summary."""
-    keyword = " ".join(str(keyword or "").split())
+    keyword, options = parse_search_options(keyword)
     if not keyword:
         raise OrnithWebSearchError("Missing search keyword.")
     on_progress = on_progress or (lambda _text: None)
     on_delta = on_delta or (lambda _text: None)
-    cached = _cached_result(keyword)
+    cached = _cached_result(keyword, options)
     if cached is not None:
         on_progress("[ornith_web_search: returning cached results]")
         on_delta(str(cached.get("answer") or ""))
         return cached
 
+    on_progress(
+        "[ornith_web_search: config "
+        f"sources={options['sources']} "
+        f"source_words={options['source_words']} "
+        f"summary_words={options['summary_words']}]"
+    )
     on_progress(f"[ornith_web_search: searching the web for {keyword!r}]")
-    results = ollama_web_search(keyword, ORNITH_WEB_SEARCH_MAX_RESULTS)
+    results = ollama_web_search(
+        keyword, options["sources"], options["source_words"]
+    )
     if not results:
         raise OrnithWebSearchError(
             "Ollama's web_search tool returned no usable results."
@@ -375,7 +554,7 @@ def ornith_web_search(
             "role": "system",
             "content": (
                 "Use only the supplied web search results. Write one "
-                f"factual summary of exactly {ORNITH_WEB_SEARCH_SUMMARY_WORDS} "
+                f"factual summary of exactly {options['summary_words']} "
                 "words. Organize it into 2-4 short paragraphs separated by "
                 "blank lines. Use normal spaces between every word and never "
                 "concatenate words. Do not exceed the limit. No preamble or "
@@ -388,7 +567,7 @@ def ornith_web_search(
                 f"<search_results>\n"
                 f"{format_web_search_results(keyword, results)}\n"
                 f"</search_results>\n\n"
-                f"Write a {ORNITH_WEB_SEARCH_SUMMARY_WORDS}-word summary "
+                f"Write a {options['summary_words']}-word summary "
                 f"that answers: {keyword}. Use 2-4 short paragraphs "
                 "separated by blank lines."
             ),
@@ -398,7 +577,10 @@ def ornith_web_search(
         "[ornith_web_search: summarizing with "
         f"{ORNITH_WEB_SEARCH_SUMMARY_MODEL}]"
     )
-    answer = _summary_stream(messages, on_delta)
+    num_predict = max(
+        128, min(1_800, int(options["summary_words"] * 1.3) + 48)
+    )
+    answer = _summary_stream(messages, on_delta, num_predict)
     if not answer:
         raise OrnithWebSearchError(
             "The summary model returned an empty summary."
@@ -412,9 +594,10 @@ def ornith_web_search(
         "answer": answer,
         "results": results,
         "queries": [keyword],
+        "options": dict(options),
         "model": ORNITH_WEB_SEARCH_SUMMARY_MODEL,
     }
-    _save_cached_result(keyword, result)
+    _save_cached_result(keyword, options, result)
     return result
 
 
