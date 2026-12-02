@@ -516,6 +516,21 @@ Condition / treatment filters:
     registered under a broader taxonomy; the supplement is a no-op for other
     facilities and for named-doctor lookups.
   </p>
+  <p>
+    <strong>Exemplar doctor inclusion:</strong> a phrasing such as “doctors
+    like Johannes R. Kratz, MD should show up in the result list” is treated as
+    an inclusion hint, not a search restriction. The command searches the
+    requested specialty/facility list, then looks up the exemplar in the UCSF
+    directory (or NPPES) and inserts that doctor if missing.
+  </p>
+  <p>
+    The UCSF directory is also queried from the question’s medical terms. For
+    “lung cancer surgery” it searches the directory for that condition, keeps
+    physician records, and merges those specialists ahead of the NPPES list.
+    This means Johannes Kratz, MD appears in the normal list too — with the
+    current UCSF address at 1600 Divisadero Street, Floor 4 — even when the
+    question does not explicitly name him as an exemplar.
+  </p>
 </section>
 
 <section>
@@ -652,11 +667,14 @@ Condition / treatment filters:
     knowledge query and returned an unrelated Baptist church article.
   </p>
   <p>
-    The router now recognizes a bare comma-separated place query, removes
-    generic place-type segments (<code>Place Of Worship</code>,
-    <code>Landmark</code>, <code>Church</code>, <code>Restaurant</code>,
-    <code>Place</code>, etc.), and sends “Evergreen Baptist Church, San
-    Francisco” to the location route. Nominatim resolves the exact OSM object,
+    The router now recognizes bare place queries, removes generic place-type
+    segments (<code>Place Of Worship</code>, <code>Landmark</code>,
+    <code>Church</code>, <code>Restaurant</code>, <code>Place</code>, etc.),
+    and sends “Evergreen Baptist Church, San Francisco” to the location route.
+    A comma is helpful but not required: “China Basin San Francisco” is also
+    recognized because “basin” is a geographic descriptor, while landmark
+    words such as “bridge” or “tower” keep Golden Gate Bridge and the Eiffel
+    Tower in the knowledge route. Nominatim resolves the exact OSM object,
     and the route now enriches the location evidence with the object’s OSM tags:
     name, amenity/type, religion, denomination, building, address, phone,
     website, and opening hours when present.
@@ -819,7 +837,7 @@ Condition / treatment filters:
         <td>i want to find some doctors from ucsf focusing on lung cancer surgery</td>
         <td>doctors</td>
         <td>CMS NPPES + UCSF directory logic</td>
-        <td>Five UCSF thoracic surgeons with NPI, address, phone, profile link</td>
+        <td>Five UCSF surgical-oncology/thoracic doctors with NPI, address, phone, profile link; Johannes Kratz, MD is included even without exemplar wording</td>
       </tr>
       <tr>
         <td>when did Golden Gate Bridge start construction?</td>
@@ -844,6 +862,12 @@ Condition / treatment filters:
         <td>news</td>
         <td>Google News RSS + three extracted article bodies</td>
         <td>Multi-section cited summary of the hearing</td>
+      </tr>
+      <tr>
+        <td>China Basin San Francisco</td>
+        <td>location</td>
+        <td>OSM place + nearby Wikipedia pages</td>
+        <td>Bay/neighborhood description around Mission Creek, Oracle Park, and Mission Bay</td>
       </tr>
     </tbody>
   </table>

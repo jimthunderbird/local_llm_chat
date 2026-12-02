@@ -1,3 +1,10 @@
+task.training_set_doctor (completed) {
+  for question:
+  "i want to find some doctors from ucsf focusing on lung cancer surgery"
+  doctors like Johannes R. Kratz, MD should show up in the result list
+  fix it in a systematic way
+}
+
 task.ollama_search_result_matching (completed) {
   please come up with comparable and competitive answers with /ornith_web_search <question> for the following testing quetions set:
   do not use /ornith_web_search
@@ -10,6 +17,7 @@ task.ollama_search_result_matching (completed) {
     - what is the latest version of php
     - what is elon musk's birthday?
     - tell me in details jensen huang's congress hearing
+    - China Basin San Francisco
   }
 }
 

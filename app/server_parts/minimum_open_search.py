@@ -411,7 +411,10 @@ Rules:
   the place itself, and do not reverse or infer exact boundaries/spatial
   relationships unless the evidence states them.
 - Wikipedia-context evidence describes the surrounding neighborhood/city. Use
-  it only for context, not as facts about the place itself.
+  it only for context, not as facts about the place itself. In particular,
+  boundary statements in a context article describe that article's subject
+  (for example Mission Bay), not the target place; do not transfer or reverse
+  them.
 - Contact evidence: use the public listing's phone, email, address, and
   website. If public sources disagree with OpenStreetMap, mention the
   discrepancy instead of silently choosing one.
@@ -701,10 +704,12 @@ def _bare_location_query(question: str) -> str:
         text,
     ):
         return ""
-    if "," not in text:
-        return ""
     cleaned = _clean_location_query(text)
-    return cleaned if _looks_like_place_phrase(cleaned) else ""
+    # A comma helps, but it is not required: "China Basin San Francisco" is a
+    # bare place phrase because "basin" is a geographic descriptor. Landmark
+    # words such as "bridge" or "tower" are not in LOCATION_AREA_SUFFIXES, so
+    # "Golden Gate Bridge" stays in the knowledge route.
+    return cleaned if _looks_like_location_phrase(cleaned) else ""
 
 
 def _location_query(question: str) -> str:
@@ -1525,6 +1530,140 @@ def _knowledge_evidence(
     return []
 
 
+DOCTOR_DIRECTORY_TERMS = frozenset(
+    (
+        "lung",
+        "cancer",
+        "surgery",
+        "surgical",
+        "thoracic",
+        "oncology",
+        "oncologist",
+        "esophageal",
+        "cardiac",
+        "heart",
+        "brain",
+        "tumor",
+        "tumour",
+        "head",
+        "neck",
+        "pediatric",
+        "orthopedic",
+        "orthopaedic",
+        "neurology",
+        "gastro",
+        "transplant",
+        "urology",
+        "dermatology",
+        "otolaryngology",
+    )
+)
+
+
+def _doctor_directory_term(question: str, plan: dict) -> str:
+    words = re.findall(r"[a-z0-9]+", str(question or "").casefold())
+    terms = [word for word in words if word in DOCTOR_DIRECTORY_TERMS]
+    if terms:
+        return " ".join(dict.fromkeys(terms))[:80]
+    fallback = " ".join(
+        str(plan.get(key) or "").strip()
+        for key in ("keywords", "specialty")
+        if str(plan.get(key) or "").strip()
+    )
+    return " ".join(fallback.split())[:80]
+
+
+def _doctor_list_intent(question: str) -> bool:
+    text = str(question or "")
+    return bool(
+        re.search(
+            r"(?i)\b(?:find|show|list|give me|result list|i want)\b",
+            text,
+        )
+    )
+
+
+def _doctor_exemplars(question: str, plan: dict) -> list[str]:
+    text = " ".join(str(question or "").split())
+    names: list[str] = []
+    patterns = (
+        r"(?i)\bdoctors?\s+like\s+(?:dr\.?\s+)?([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})",
+        r"(?i)\b(?:including|such as)\s+(?:dr\.?\s+)?([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            name = match.group(1).strip(" ,.;")
+            name = re.sub(
+                r"(?i),?\s*(?:M\.?D\.?|D\.?O\.?|PhD|MBBS).*$",
+                "",
+                name,
+            ).strip(" ,.;")
+            if name and name.casefold() not in {n.casefold() for n in names}:
+                names.append(name)
+    if (
+        not names
+        and _doctor_list_intent(question)
+        and str(plan.get("doctor_name") or "").strip()
+    ):
+        names.append(str(plan["doctor_name"]).strip())
+    return names
+
+
+def _lookup_exemplar_doctor(
+    name: str,
+    institution: str,
+    plan: dict,
+    progress: Callable[[str], None] | None,
+) -> dict:
+    from .directory_anthem import (
+        _anthem_lookup,
+        _anthem_names_match,
+        _anthem_provider_items_from_context,
+        _anthem_ucsf_directory_items,
+        _anthem_ucsf_directory_query,
+    )
+
+    if institution and "ucsf" in institution.casefold():
+        try:
+            results = _anthem_ucsf_directory_query(name, limit=20)
+            items = _anthem_ucsf_directory_items(
+                results, "UCSF Health directory", institution
+            )
+            for item in items:
+                item_name = str(item.get("name") or item.get("title") or "")
+                if _anthem_names_match(name, item_name):
+                    _progress(
+                        progress,
+                        f"[minimum_open_search: included exemplar doctor "
+                        f"{item_name!r} from UCSF directory]",
+                    )
+                    return item
+        except Exception as exc:
+            _progress(
+                progress,
+                f"[minimum_open_search: UCSF exemplar lookup failed: {exc}]",
+            )
+    exemplar_plan = dict(plan)
+    exemplar_plan["doctor_name"] = name
+    try:
+        context, source_label, _errors, _count = _anthem_lookup(
+            exemplar_plan,
+            lambda text: _progress(progress, text),
+            max_results=1,
+        )
+        items = _anthem_provider_items_from_context(
+            context, source_label, institution=institution
+        )
+        if items:
+            return items[0]
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: exemplar doctor lookup failed: {exc}]",
+        )
+    return {}
+
+
 def _doctor_evidence(
     route: dict,
     progress: Callable[[str], None] | None,
@@ -1542,10 +1681,18 @@ def _doctor_evidence(
         _anthem_requested_limit,
         _anthem_requested_modalities,
         _anthem_smart_specialty,
+        _anthem_ucsf_directory_items,
+        _anthem_ucsf_directory_query,
     )
 
     question = str(route.get("question") or "")
     plan = _anthem_fast_plan(question)
+    exemplars = _doctor_exemplars(question, plan)
+    if exemplars and _doctor_list_intent(question):
+        # "doctors like Dr. X should show up" is an inclusion hint, not a
+        # request to search only for Dr. X. Search the requested specialty
+        # list, then ensure each exemplar is included below.
+        plan["doctor_name"] = ""
     _progress(
         progress,
         "[minimum_open_search: provider search parameters "
@@ -1670,8 +1817,75 @@ def _doctor_evidence(
             )
 
     if not items:
-        return []
+        items = []
+
+    # UCSF's directory is condition-aware (for example "lung cancer surgery")
+    # and can surface surgical oncologists such as Johannes Kratz who are not
+    # in the NPPES thoracic-surgery fallback list.
+    if institution and "ucsf" in institution.casefold():
+        directory_term = _doctor_directory_term(question, plan)
+        if directory_term:
+            try:
+                raw_results = _anthem_ucsf_directory_query(
+                    directory_term, limit=50
+                )
+            except Exception as exc:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: UCSF directory search failed: {exc}]",
+                )
+                raw_results = []
+            physician_results = [
+                result
+                for result in raw_results
+                if str(result.get("providerType") or "").casefold()
+                == "physician"
+            ]
+            directory_items = _anthem_ucsf_directory_items(
+                physician_results[:8], "UCSF Health directory", institution
+            )
+            if directory_items:
+                existing = {
+                    str(item.get("npi") or item.get("name") or "").casefold()
+                    for item in items
+                }
+                merged: list[dict] = []
+                for item in directory_items:
+                    identity = str(
+                        item.get("npi") or item.get("name") or ""
+                    ).casefold()
+                    if not identity or identity in existing:
+                        continue
+                    existing.add(identity)
+                    merged.append(item)
+                if merged:
+                    items = merged + items
+                    _progress(
+                        progress,
+                        "[minimum_open_search: added "
+                        f"{len(merged)} UCSF directory specialist(s) "
+                        f"for {directory_term!r}]",
+                    )
+
+    for exemplar in exemplars:
+        exemplar_item = _lookup_exemplar_doctor(
+            exemplar, institution, plan, progress
+        )
+        if not exemplar_item:
+            continue
+        identity = str(
+            exemplar_item.get("npi") or exemplar_item.get("name") or ""
+        ).casefold()
+        existing = {
+            str(item.get("npi") or item.get("name") or "").casefold()
+            for item in items
+        }
+        if identity and identity not in existing:
+            items.insert(0, exemplar_item)
+
     items = items[:requested_limit]
+    if not items:
+        return []
 
     evidence: list[dict] = []
     for item in items[:requested_limit]:
