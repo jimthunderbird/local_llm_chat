@@ -1321,56 +1321,6 @@ def format_envelope_memory(envelope: dict, max_chars: int = 2200) -> str:
         text = text[:max_chars].rsplit(" ", 1)[0].rstrip() + "..."
     return text
 
-def format_envelope_query_context(envelope: dict, max_chars: int = 500) -> str:
-    """Render a very short context hint for a browser/search query.
-
-    Browser automation is sensitive to long query strings.  The resolved
-    question already carries most follow-up references, so this projection
-    intentionally omits prior answers and keeps only topic, entities, explicit
-    constraints, and the previous user question.
-    """
-    lines: list[str] = []
-    topic_entity = " ".join(str(envelope.get("topic_entity") or "").split())
-    if topic_entity:
-        lines.append(f"Topic entity: {topic_entity}")
-    topic = " ".join(str(envelope.get("topic") or "").split())
-    if topic:
-        lines.append(f"Topic: {topic}")
-    entities = [
-        str(item.get("name") or "")
-        for item in (envelope.get("entities") or [])
-        if isinstance(item, dict) and str(item.get("name") or "").strip()
-    ]
-    if entities:
-        lines.append("Entities: " + ", ".join(entities[:6]))
-    constraints = [
-        str(item) for item in (envelope.get("constraints") or []) if str(item).strip()
-    ]
-    if constraints:
-        lines.append("User constraints: " + "; ".join(constraints[:4]))
-    recent = [
-        turn for turn in (envelope.get("recent_turns") or []) if isinstance(turn, dict)
-    ]
-    if recent:
-        previous = recent[-1]
-        previous_question = " ".join(
-            str(
-                previous.get("resolved_question")
-                or previous.get("question")
-                or ""
-            ).split()
-        )
-        current = " ".join(
-            str(envelope.get("resolved_question") or "").split()
-        )
-        if previous_question and previous_question.casefold() != current.casefold():
-            lines.append(f"Previous question: {previous_question}")
-    text = "\n".join(lines).strip()
-    if len(text) > max_chars:
-        text = text[:max_chars].rsplit(" ", 1)[0].rstrip() + "..."
-    return text
-
-
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .config import CONVERSATION_ANSWER_CHARS, CONVERSATION_MODEL, CONVERSATION_SUMMARY_MAX_CHARS

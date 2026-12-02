@@ -959,22 +959,23 @@ def google_ai_search(
     *,
     session_id: str = "",
     allow_native: bool = True,
-    context: str = "",
 ) -> dict:
     """Run the /google_ai_search workflow and return the full AI Mode answer.
 
     ``allow_native`` is the app-owned fence.  When it is false, the caller has
     decided that the stored browser thread no longer belongs to the current
     session/turn/revision, so a fresh thread starts even if Chrome still has an
-    old AI Mode page open.  ``context`` is a compact conversation projection
-    used only when starting a fresh thread.
+    old AI Mode page open.
+
+    The question must already be the short, standalone question produced by the
+    app's context-rewrite layer.  No conversation transcript or context prompt
+    is sent to AI Mode.
     """
     question = " ".join(str(question or "").split())
     if not question:
         raise ValueError("Missing question")
     log = log or (lambda _text: None)
     steps: list[str] = []
-    context = str(context or "").strip()
 
     def add_step(message: str) -> None:
         steps.append(message)
@@ -1018,10 +1019,9 @@ def google_ai_search(
             "Mode thread instead of continuing the previous one."
         )
 
-    # A context-dependent answer must not hit a question-only cache entry.
     cached = (
         None
-        if force_new or native_available or context
+        if force_new or native_available
         else _load_cached_answer(question)
     )
     if cached is not None:
@@ -1043,21 +1043,9 @@ def google_ai_search(
     screenshot_path = storage_root / f"{digest}.png"
     screenshot_path.parent.mkdir(parents=True, exist_ok=True)
 
-    prompt_question = question
-    if context and not native_available:
-        prompt_question = (
-            "Continue this conversation. Use the context below only to "
-            "understand the current question; do not restate it.\n\n"
-            f"{context}\n\nCurrent question: {question}"
-        )
-        add_step(
-            "Included the canonical conversation context in the new AI Mode "
-            "thread."
-        )
-
     add_step("Launching headless Chrome for Google AI Mode.")
     result = _run_node(
-        prompt_question,
+        question,
         screenshot_path,
         log=log,
         mode="new" if force_new or not native_available else "auto",
@@ -1111,7 +1099,7 @@ def google_ai_search(
 
     raw_answer = str(result.get("answer_text") or "")
     add_step(f"Received {len(raw_answer)} characters of raw AI Mode page text.")
-    answer = clean_ai_mode_answer(raw_answer, prompt_question)
+    answer = clean_ai_mode_answer(raw_answer, question)
     if not answer:
         reason = "AI Mode did not return any answer text."
         add_step(f"Stopped without an answer: {reason}")
@@ -1178,10 +1166,6 @@ def google_ai_search(
     elif is_followup:
         add_step(
             "Skipped caching the thread-dependent follow-up answer."
-        )
-    elif context:
-        add_step(
-            "Skipped caching because this answer used conversation context."
         )
     elif cache_enabled:
         _save_cached_answer(question, answer)
@@ -1303,7 +1287,7 @@ def google_ai_image_search(
 
     raw_answer = str(result.get("answer_text") or "")
     add_step(f"Received {len(raw_answer)} characters of raw AI Mode page text.")
-    answer = clean_ai_mode_answer(raw_answer, prompt_question)
+    answer = clean_ai_mode_answer(raw_answer, question)
     if not answer:
         reason = "AI Mode did not return any answer text for the image."
         add_step(f"Stopped without an answer: {reason}")

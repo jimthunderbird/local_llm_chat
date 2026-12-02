@@ -9,7 +9,6 @@ from .conversation import (
     CONTEXT_ONLY_ANSWER_PROMPT,
     build_context_envelope,
     format_envelope_memory,
-    format_envelope_query_context,
     is_context_only_follow_up,
 )
 from .google_ai_search import google_ai_search
@@ -332,7 +331,6 @@ class HandlerExaMixin:
             self._sse_text("log", f"[online: skipping Google AI Mode ({reason})]")
             return False
         allow_native = state.can_continue_native("google_ai_mode")
-        query_context = format_envelope_query_context(envelope)
         self._sse_text(
             "log",
             "[online: trying Google AI Mode"
@@ -345,7 +343,6 @@ class HandlerExaMixin:
                 log=lambda text: self._sse_text("log", text),
                 session_id=state.session_id,
                 allow_native=allow_native,
-                context=query_context,
             )
         except (ValueError, RuntimeError, OSError) as exc:
             attempts.append(
@@ -677,7 +674,6 @@ class HandlerExaMixin:
                 resolved,
                 num_results=PARALLEL_AI_SEARCH_RESULTS,
                 on_progress=lambda text: self._sse_text("log", text),
-                context=memory,
             )
         except ParallelAIMCPError as exc:
             attempts.append(
@@ -883,8 +879,6 @@ class HandlerExaMixin:
             "Find the most authoritative and current pages that "
             f"answer this question: {resolved}"
         )
-        if memory:
-            objective += f"\n\nConversation context: {memory}"
         try:
             cards = exa_answer_search(
                 resolved,
@@ -1119,8 +1113,6 @@ class HandlerExaMixin:
                 "Find the most authoritative and current pages that "
                 f"answer this question: {resolved}"
             )
-            if memory:
-                objective += f"\n\nConversation context: {memory}"
             cards = exa_answer_search(
                 resolved,
                 num_results=EXA_SEARCH_RESULTS,

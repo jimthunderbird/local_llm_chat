@@ -328,7 +328,6 @@ def parallel_ai_web_search(
     question: str,
     num_results: int = PARALLEL_AI_SEARCH_RESULTS,
     on_progress: Callable[[str], None] | None = None,
-    context: str = "",
 ) -> list[dict]:
     """Search the web through Parallel AI's keyless ``web_search`` tool."""
     question = " ".join(str(question or "").split())
@@ -351,11 +350,6 @@ def parallel_ai_web_search(
                 "objective": (
                     "Find the most authoritative and current pages that "
                     f"answer this question: {question}"
-                    + (
-                        f"\n\nConversation context: {context}"
-                        if str(context or "").strip()
-                        else ""
-                    )
                 ),
                 "search_queries": queries,
             },

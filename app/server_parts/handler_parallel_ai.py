@@ -91,7 +91,6 @@ class HandlerParallelAIMixin:
                 resolved,
                 num_results=PARALLEL_AI_SEARCH_RESULTS,
                 on_progress=lambda text: self._sse_text("log", text),
-                context=memory,
             )
         except ParallelAIMCPError as exc:
             message = f"Parallel AI search failed: {exc}"

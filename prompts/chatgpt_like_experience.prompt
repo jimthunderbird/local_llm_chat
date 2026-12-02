@@ -2,6 +2,13 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.no_google_ai_mode_session (completed) {
+  I found that this type of question still exist, example:
+  "Continue this conversation. Use the context below only to understand the current question; do not restate it.Topic entity: BasedTopic: where is the headquater of fireworksEntities: Based, IfPrevious question: where is the headquater of fireworks ..."
+  It brings the previous context to rewrite the question
+  please DO NOT do that anymore, reference task.context_simplified
+}
+
 task.smart_reasoning_from_context (completed) {
   situation {
     question 1: how is jensen huang's congress hearing today?
