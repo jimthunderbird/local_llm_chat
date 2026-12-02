@@ -3269,15 +3269,15 @@
   .news-body .map-source-paragraph { margin: 0 0 8px; }
   .news-body .map-source-paragraph:last-child { margin-bottom: 0; }
   .news-body .map-source-description { color: var(--dim); font-style: italic; }
-  .map-exa-detail { color: #cfdae5; font-size: 13.75px; line-height: 1.6; }
-  .map-exa-images {
+  .map-web-detail { color: #cfdae5; font-size: 13.75px; line-height: 1.6; }
+  .map-web-images {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
     margin: 0 0 10px;
   }
-  .map-exa-images a { display: block; min-width: 0; }
-  .map-exa-images img {
+  .map-web-images a { display: block; min-width: 0; }
+  .map-web-images img {
     display: block;
     width: 100%;
     aspect-ratio: 1 / 1;
@@ -3286,12 +3286,13 @@
     border-radius: 4px;
     background: rgba(127,127,127,.12);
   }
-  .map-exa-detail p { margin: 0 0 8px; }
-  .map-exa-detail h1,
-  .map-exa-detail h2,
-  .map-exa-detail h3 { font-size: 1.08em; margin: 10px 0 6px; }
-  .map-exa-detail ul { margin: 4px 0 8px 18px; padding: 0; }
-  .map-exa-detail li { margin: 2px 0; }
+  .map-web-detail p { margin: 0 0 8px; }
+  .map-web-detail h1,
+  .map-web-detail h2,
+  .map-web-detail h3 { font-size: 1.08em; margin: 10px 0 6px; }
+  .map-web-detail ul { margin: 4px 0 8px 18px; padding: 0; }
+  .map-web-detail li { margin: 2px 0; }
+  .map-web-summary { margin-top: 8px; }
   .map-source-more {
     display: inline-block;
     margin-top: 2px;
@@ -5863,7 +5864,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online primary weights: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%, with the other engines as fallback; Local answers from the local corpus">
+             title="Online primary weights: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%, with the other engines as fallback; Local answers from the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -9904,14 +9905,20 @@ function makeNewsItem(entry, data) {
     localNewsFetched: false,
     localNewsError: "",
     localNewsPlaceName: "",
-    exaSearchResults: [],
-    exaSearchImages: [],
-    exaSearchLoading: false,
-    exaSearchFetched: false,
-    exaSearchError: "",
-    exaSearchQuery: "",
-    exaSearchPlaceName: "",
-    exaSearchLocation: "",
+    webSearchResults: [],
+    webSearchImages: [],
+    webSearchLoading: false,
+    webSearchFetched: false,
+    webSearchError: "",
+    webSearchQuery: "",
+    webSearchPlaceName: "",
+    webSearchLocation: "",
+    webSearchSummary: "",
+    webSearchSummaryLoading: false,
+    webSearchSummaryFetched: false,
+    webSearchSummaryError: "",
+    webSearchSummaryEl: null,
+    webSearchSummaryController: null,
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
@@ -18368,8 +18375,8 @@ function newsPlaceSourceTexts(item) {
   // article, so the Exa result text must be included here as well.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return [];
   const parts = [];
-  const results = Array.isArray(item.exaSearchResults)
-    ? item.exaSearchResults
+  const results = Array.isArray(item.webSearchResults)
+    ? item.webSearchResults
     : [];
   for (const result of results) {
     const title = String(result?.title || "").trim();
@@ -20093,7 +20100,7 @@ function renderNewsModal(item) {
     : [];
   const summary = String(item.summary || "");
   const hasPlaceSources = Boolean(
-    item.website || item.exaSearchLoading || item.exaSearchFetched
+    item.website || item.webSearchLoading || item.webSearchFetched
   );
   if (simplifiedVisible) {
     newsBodyEl.appendChild(buildNewsSimplifiedContent());
@@ -20915,7 +20922,7 @@ function openNewsModal(item, options = {}) {
   if (item.map) ensureMapVideos(item);
   if (String(item.articleApi || "") === "/api/game_place") {
     ensureGamePlaceNews(item);
-    ensureGamePlaceExa(item);
+    ensureGamePlaceWebSearch(item);
     ensureGamePlaceProperties(item);
   }
   if (item.osm) ensureOsmDetails(item);
@@ -21228,11 +21235,11 @@ function ensureGamePlaceNews(item) {
     });
 }
 
-/* The explorer place modal adds a "From EXA" section. It asks the server for
+/* The explorer place modal adds a "From Ornith Web Search" section. It asks the server for
  * /exa search <place name>, <place type>, <location> results. */
-function ensureGamePlaceExa(item) {
+function ensureGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
-  if (item.exaSearchFetched || item.exaSearchLoading) return;
+  if (item.webSearchFetched || item.webSearchLoading) return;
 
   const latitude = Number(item.latitude);
   const longitude = Number(item.longitude);
@@ -21242,10 +21249,10 @@ function ensureGamePlaceExa(item) {
   if (Number.isFinite(latitude)) params.set("lat", String(latitude));
   if (Number.isFinite(longitude)) params.set("lon", String(longitude));
 
-  item.exaSearchLoading = true;
-  item.exaSearchError = "";
+  item.webSearchLoading = true;
+  item.webSearchError = "";
   if (newsItem === item) renderNewsModal(item);
-  fetch(`/api/game_place_exa?${params.toString()}`, { cache: "no-store" })
+  fetch(`/api/game_place_web_search?${params.toString()}`, { cache: "no-store" })
     .then((response) => response.json().then((data) => {
       if (!response.ok) {
         throw new Error(data?.error || `HTTP ${response.status}`);
@@ -21253,15 +21260,15 @@ function ensureGamePlaceExa(item) {
       return data;
     }))
     .then((data) => {
-      item.exaSearchFetched = true;
-      item.exaSearchQuery = String(data?.query || "").trim();
-      item.exaSearchPlaceName = String(data?.place_name || "").trim();
-      item.exaSearchLocation = String(data?.location || "").trim();
-      item.exaSearchImages = (Array.isArray(data?.images) ? data.images : [])
+      item.webSearchFetched = true;
+      item.webSearchQuery = String(data?.query || "").trim();
+      item.webSearchPlaceName = String(data?.place_name || "").trim();
+      item.webSearchLocation = String(data?.location || "").trim();
+      item.webSearchImages = (Array.isArray(data?.images) ? data.images : [])
         .map((url) => String(url || "").trim())
         .filter(Boolean)
         .slice(0, 4);
-      item.exaSearchResults = (Array.isArray(data?.results) ? data.results : [])
+      item.webSearchResults = (Array.isArray(data?.results) ? data.results : [])
         .map((result) => ({
           title: String(result?.title || "").trim(),
           link: String(result?.link || "").trim(),
@@ -21271,23 +21278,90 @@ function ensureGamePlaceExa(item) {
           published: String(result?.published || "").trim(),
         }))
         .filter((result) => result.title || result.summary || result.link);
+      ensureGamePlaceSummary(item);
     })
     .catch((error) => {
-      item.exaSearchError = error?.message || String(error);
+      item.webSearchError = error?.message || String(error);
     })
     .finally(() => {
-      item.exaSearchLoading = false;
+      item.webSearchLoading = false;
       if (newsItem === item) renderNewsModal(item);
     });
 }
 
-function retryGamePlaceExa(item) {
-  item.exaSearchFetched = false;
-  item.exaSearchLoading = false;
-  item.exaSearchError = "";
-  item.exaSearchResults = [];
-  item.exaSearchImages = [];
-  ensureGamePlaceExa(item);
+function retryGamePlaceWebSearch(item) {
+  item.webSearchFetched = false;
+  item.webSearchLoading = false;
+  item.webSearchError = "";
+  item.webSearchResults = [];
+  item.webSearchImages = [];
+  ensureGamePlaceWebSearch(item);
+}
+
+function ensureGamePlaceSummary(item) {
+  if (!item || String(item.articleApi || "") !== "/api/game_place") return;
+  if (item.webSearchSummaryFetched || item.webSearchSummaryLoading) return;
+  if (item.webSearchSummaryController) return;
+
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+  const body = {
+    name: String(item.title || "").trim(),
+    type: String(item.section || "").trim(),
+    location: String(item.webSearchLocation || "").trim(),
+  };
+  if (Number.isFinite(latitude)) body.lat = latitude;
+  if (Number.isFinite(longitude)) body.lon = longitude;
+
+  const controller = new AbortController();
+  item.webSearchSummaryController = controller;
+  item.webSearchSummaryLoading = true;
+  item.webSearchSummaryError = "";
+  item.webSearchSummary = "";
+
+  streamSSE("/api/game_place_summary", body, {
+    delta: (payload) => {
+      const text = String(payload?.text || "");
+      if (!text) return;
+      item.webSearchSummary += text;
+      if (item.webSearchSummaryEl) {
+        item.webSearchSummaryEl.textContent = item.webSearchSummary;
+      }
+    },
+    done: () => {
+      item.webSearchSummaryFetched = true;
+      item.webSearchSummaryLoading = false;
+      item.webSearchSummaryController = null;
+      if (newsItem === item) renderNewsModal(item);
+    },
+    error: (payload) => {
+      item.webSearchSummaryError =
+        String(payload?.message || "summary could not be loaded");
+      item.webSearchSummaryLoading = false;
+      item.webSearchSummaryController = null;
+      if (newsItem === item) renderNewsModal(item);
+    },
+  }, controller.signal).catch((error) => {
+    if (error?.name === "AbortError") return;
+    item.webSearchSummaryError = error?.message || String(error);
+    item.webSearchSummaryLoading = false;
+    item.webSearchSummaryController = null;
+    if (newsItem === item) renderNewsModal(item);
+  });
+}
+
+function retryGamePlaceSummary(item) {
+  if (item.webSearchSummaryController) {
+    item.webSearchSummaryController.abort();
+  }
+  item.webSearchSummaryFetched = false;
+  item.webSearchSummaryLoading = false;
+  item.webSearchSummaryError = "";
+  item.webSearchSummary = "";
+  item.webSearchSummaryEl = null;
+  item.webSearchSummaryController = null;
+  if (newsItem === item) renderNewsModal(item);
+  ensureGamePlaceSummary(item);
 }
 
 /* The explorer place modal also lists nearby for-sale and rental properties.
@@ -21754,32 +21828,32 @@ function loadGameWikiMore(item, section, existingTexts, button) {
     });
 }
 
-function renderGamePlaceExa(item) {
+function renderGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
-  const results = Array.isArray(item.exaSearchResults)
-    ? item.exaSearchResults
+  const results = Array.isArray(item.webSearchResults)
+    ? item.webSearchResults
     : [];
-  const query = String(item.exaSearchQuery || "").trim();
-  const placeName = String(item.exaSearchPlaceName || item.title || "this place")
+  const query = String(item.webSearchQuery || "").trim();
+  const placeName = String(item.webSearchPlaceName || item.title || "this place")
     .trim();
   const searchLabel = query || placeName;
 
   const section = document.createElement("section");
-  section.className = "map-yelp map-source map-exa-search";
+  section.className = "map-yelp map-source map-web-search";
   const head = document.createElement("div");
   head.className = "map-yelp-head";
   const label = document.createElement("span");
-  label.textContent = "From EXA";
+  label.textContent = "From Ornith Web Search";
   head.appendChild(label);
 
   const note = document.createElement("span");
   note.className = "map-yelp-note";
-  if (item.exaSearchError) {
+  if (item.webSearchError) {
     note.textContent = "not loaded";
-  } else if (item.exaSearchLoading) {
+  } else if (item.webSearchLoading) {
     note.textContent = "searching…";
-  } else if (item.exaSearchFetched) {
+  } else if (item.webSearchFetched) {
     const first = results[0];
     if (first?.link) {
       note.appendChild(
@@ -21798,12 +21872,12 @@ function renderGamePlaceExa(item) {
   head.appendChild(note);
   section.appendChild(head);
 
-  const images = Array.isArray(item.exaSearchImages)
-    ? item.exaSearchImages.slice(0, 4)
+  const images = Array.isArray(item.webSearchImages)
+    ? item.webSearchImages.slice(0, 4)
     : [];
   if (images.length) {
     const gallery = document.createElement("div");
-    gallery.className = "map-exa-images";
+    gallery.className = "map-web-images";
     for (const src of images) {
       const link = document.createElement("a");
       link.href = src;
@@ -21822,15 +21896,51 @@ function renderGamePlaceExa(item) {
     section.appendChild(gallery);
   }
 
-  if (item.exaSearchLoading) {
+  if (
+    item.webSearchSummaryLoading
+    || item.webSearchSummary
+    || item.webSearchSummaryError
+  ) {
+    const summary = document.createElement("div");
+    summary.className = "map-web-detail map-web-summary";
+    if (item.webSearchSummaryError) {
+      summary.textContent =
+        `Summary could not be loaded: ${item.webSearchSummaryError}`;
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "news-tab-retry";
+      retry.textContent = "Retry summary";
+      retry.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        retryGamePlaceSummary(item);
+      });
+      summary.appendChild(retry);
+      item.webSearchSummaryEl = null;
+    } else if (item.webSearchSummary) {
+      if (item.webSearchSummaryLoading) {
+        summary.textContent = item.webSearchSummary;
+      } else {
+        summary.appendChild(renderMarkdown(item.webSearchSummary, true));
+      }
+      item.webSearchSummaryEl = summary;
+    } else {
+      summary.classList.add("news-loading");
+      summary.textContent = `Streaming summary for ${searchLabel}…`;
+      item.webSearchSummaryEl = summary;
+    }
+    section.appendChild(summary);
+  }
+
+  if (item.webSearchLoading) {
     const loading = document.createElement("div");
     loading.className = "news-loading";
-    loading.textContent = `Searching Exa for ${searchLabel}…`;
+    loading.textContent = `Searching Ornith web search for ${searchLabel}…`;
     section.appendChild(loading);
-  } else if (item.exaSearchError) {
+  } else if (item.webSearchError) {
     const error = document.createElement("div");
     error.className = "map-yelp-note-body";
-    error.textContent = `Exa search could not be loaded: ${item.exaSearchError}`;
+    error.textContent = `Ornith web search could not be loaded: ${item.webSearchError}`;
     section.appendChild(error);
     const retry = document.createElement("button");
     retry.type = "button";
@@ -21839,12 +21949,13 @@ function renderGamePlaceExa(item) {
     retry.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      retryGamePlaceExa(item);
+      retryGamePlaceWebSearch(item);
     });
     section.appendChild(retry);
   } else if (results.length) {
     // prompts/games/san_francisco_explorer.prompt: show only the first
-    // matching Exa entry, and render its preserved detail text as Markdown so
+    // matching web-search entry, and render its preserved detail text as
+    // Markdown so
     // headings, field lines, bullets, and paragraphs stay readable.
     const result = results[0];
     let detailText = String(result.details || result.summary || "").trim();
@@ -21861,16 +21972,16 @@ function renderGamePlaceExa(item) {
     }
     if (detailText) {
       const detail = document.createElement("div");
-      detail.className = "map-exa-detail";
+      detail.className = "map-web-detail";
       detail.appendChild(renderMarkdown(detailText, true));
       section.appendChild(detail);
     } else if (result.title) {
       appendNewsParagraph(result.title, "map-source-paragraph", section);
     }
-  } else if (item.exaSearchFetched) {
+  } else if (item.webSearchFetched) {
     const empty = document.createElement("div");
     empty.className = "map-yelp-note-body";
-    empty.textContent = `No Exa result was found for ${searchLabel}.`;
+    empty.textContent = `No Ornith web search result was found for ${searchLabel}.`;
     section.appendChild(empty);
   }
 
@@ -21878,11 +21989,11 @@ function renderGamePlaceExa(item) {
 }
 
 function renderGamePlaceSources(item) {
-  // The explorer place modal shows Exa web search results and the place's own
-  // website address. Other /map cards keep their existing layout.
+  // The explorer place modal shows Ornith web search results and the place's
+  // own website address. Other /map cards keep their existing layout.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
-  renderGamePlaceExa(item);
+  renderGamePlaceWebSearch(item);
 
   const website = item.website && typeof item.website === "object"
     ? item.website
@@ -24571,7 +24682,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%"
+    ? "Online: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24580,7 +24691,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions pick Parallel AI 20%, Exa 20%, Google AI Mode 30%, or Keenable 30% first, then fall back through the other engines"
+    ? "Questions pick Ornith web search 70%, Google AI Mode 10%, Keenable 10%, Parallel AI 5%, or Exa 5% first, then fall back through the other engines"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24633,7 +24744,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30% · ${modelLabel} · /help`
+    ? `online · Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5% · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24650,7 +24761,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30%"
+      ? "Online mode: Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5%"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -27534,7 +27645,7 @@ function renderWelcome(state) {
   const model = displayModelName(state?.models?.chat);
   const historyCount = state?.history_count ?? 0;
   const scopeLine = state?.exa_mode
-    ? `online · Parallel AI 20% / Exa 20% / Google AI Mode 30% / Keenable 30% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
+    ? `online · Ornith web search 70% / Google AI Mode 10% / Keenable 10% / Parallel AI 5% / Exa 5% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
     : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
   pre.innerHTML =
     `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +

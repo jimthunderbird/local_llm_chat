@@ -1716,7 +1716,7 @@ def _game_place_query_part(value: str) -> str:
     """Remove distance labels and list separators from a search phrase.
 
     Explorer search results use ``<distance> · <category>`` for display, so a
-    place type can arrive as ``918 m · Place Of Worship``. The Exa query needs
+    place type can arrive as ``918 m · Place Of Worship``. The web-search query needs
     only ``Place Of Worship``; strip the distance token and separator
     generically for every query part.
     """
@@ -1730,9 +1730,9 @@ def _game_place_query_part(value: str) -> str:
     return " ".join(parts).strip()
 
 
-_GAME_EXA_IMAGE_CACHE: dict[str, tuple[float, list[str]]] = {}
-_GAME_EXA_IMAGE_CACHE_LOCK = threading.Lock()
-_GAME_EXA_IMAGE_CACHE_TTL_SECONDS = 3600
+_GAME_WEB_IMAGE_CACHE: dict[str, tuple[float, list[str]]] = {}
+_GAME_WEB_IMAGE_CACHE_LOCK = threading.Lock()
+_GAME_WEB_IMAGE_CACHE_TTL_SECONDS = 3600
 _GAME_IMAGE_BAD_TOKENS = (
     "logo",
     "favicon",
@@ -1949,20 +1949,20 @@ def _game_page_image_urls(url: str, limit: int = 4) -> tuple[str, ...]:
     return parser.results(max(1, int(limit)))
 
 
-def _game_exa_place_images(
+def _game_web_place_images(
     query: str,
     primary_url: str = "",
     limit: int = 4,
 ) -> list[str]:
-    """Return up to four place photos found through Exa result pages."""
+    """Return up to four place photos found through web-search result pages."""
     query = " ".join(str(query or "").split())
     if not query:
         return []
     cache_key = query.casefold()
     now = time.monotonic()
-    with _GAME_EXA_IMAGE_CACHE_LOCK:
-        cached = _GAME_EXA_IMAGE_CACHE.get(cache_key)
-        if cached and now - cached[0] <= _GAME_EXA_IMAGE_CACHE_TTL_SECONDS:
+    with _GAME_WEB_IMAGE_CACHE_LOCK:
+        cached = _GAME_WEB_IMAGE_CACHE.get(cache_key)
+        if cached and now - cached[0] <= _GAME_WEB_IMAGE_CACHE_TTL_SECONDS:
             return list(cached[1])
 
     def unique(urls: list[str], seen: set[str]) -> list[str]:
@@ -1986,15 +1986,15 @@ def _game_exa_place_images(
     else:
         accumulated = list(primary_images)
         try:
-            photo_cards = exa_web_search(
+            photo_cards = ollama_web_search(
                 f"{query} photos",
-                num_results=5,
-                objective=f"Find pages with photos of {query}",
+                ORNITH_WEB_SEARCH_MAX_RESULTS,
+                400,
             )
         except Exception:
             photo_cards = []
         for card in photo_cards:
-            link = str(card.get("link") or "").strip()
+            link = str(card.get("url") or "").strip()
             if not link or link == primary_url:
                 continue
             page_images = unique(
@@ -2012,27 +2012,20 @@ def _game_exa_place_images(
         if not result:
             result = accumulated[:limit]
 
-    with _GAME_EXA_IMAGE_CACHE_LOCK:
-        if len(_GAME_EXA_IMAGE_CACHE) >= 128:
-            _GAME_EXA_IMAGE_CACHE.pop(next(iter(_GAME_EXA_IMAGE_CACHE)), None)
-        _GAME_EXA_IMAGE_CACHE[cache_key] = (now, result)
+    with _GAME_WEB_IMAGE_CACHE_LOCK:
+        if len(_GAME_WEB_IMAGE_CACHE) >= 128:
+            _GAME_WEB_IMAGE_CACHE.pop(next(iter(_GAME_WEB_IMAGE_CACHE)), None)
+        _GAME_WEB_IMAGE_CACHE[cache_key] = (now, result)
     return list(result)
 
 
-def search_game_place_exa(
+def _game_place_web_query(
     name: str,
     place_type: str = "",
     location: str = "",
     latitude: float | None = None,
     longitude: float | None = None,
-    limit: int | None = None,
-) -> dict:
-    """Search Exa for a place-modal query.
-
-    The query follows ``/exa search <place name>, <place type>, <location>``.
-    Location is taken from the caller when it already has one, otherwise it is
-    reverse-geocoded from the marker coordinate.
-    """
+) -> tuple[str, str, str, str]:
     name = _game_place_query_part(name)
     place_type = _game_place_query_part(place_type)
     location = _game_place_query_part(location)
@@ -2049,18 +2042,81 @@ def search_game_place_exa(
         parts.append(place_type)
     if location and location.casefold() not in name.casefold():
         parts.append(location)
-    query = ", ".join(parts)
-    result_limit = EXA_SEARCH_RESULTS if limit is None else int(limit)
-    results = exa_web_search(
-        query,
-        num_results=max(1, min(result_limit, 10)),
-        objective=(
-            "Find authoritative pages about this specific place: "
-            f"{query}"
-        ),
+    return ", ".join(parts), name, place_type, location
+
+
+def search_game_place_summary(
+    name: str,
+    place_type: str = "",
+    location: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    on_delta: Callable[[str], None] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict:
+    """Stream the /ornith_web_search summary for a place-modal query."""
+    query, name, place_type, location = _game_place_web_query(
+        name, place_type, location, latitude, longitude
     )
+    result = ornith_web_search(
+        query,
+        on_progress=on_progress,
+        on_delta=on_delta,
+        include_sources=False,
+    )
+    return {
+        "query": query,
+        "place_name": name,
+        "place_type": place_type,
+        "location": location,
+        "answer": str(result.get("answer") or ""),
+        "results": result.get("results") or [],
+    }
+
+
+def search_game_place_web_search(
+    name: str,
+    place_type: str = "",
+    location: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    limit: int | None = None,
+) -> dict:
+    """Search Ornith web search for a place-modal query.
+
+    The query follows ``/ornith_web_search <place name>, <place type>,
+    <location>``.
+    Location is taken from the caller when it already has one, otherwise it is
+    reverse-geocoded from the marker coordinate.
+    """
+    query, name, place_type, location = _game_place_web_query(
+        name, place_type, location, latitude, longitude
+    )
+    result_limit = 3 if limit is None else int(limit)
+    cards = ollama_web_search(
+        query,
+        max(1, min(result_limit, 10)),
+        ORNITH_WEB_SEARCH_CONTENT_WORDS,
+    )
+    results: list[dict] = []
+    for card in cards:
+        link = str(card.get("url") or "").strip()
+        content = str(card.get("content") or "").strip()
+        title = str(card.get("title") or link or "Result").strip()
+        if not link and not content:
+            continue
+        results.append(
+            {
+                "title": title,
+                "link": link,
+                "site": urlparse(link).netloc if link else "",
+                "summary": content[:400].rstrip(),
+                "details": content,
+                "published": "",
+            }
+        )
     primary_url = str(results[0].get("link") or "") if results else ""
-    images = _game_exa_place_images(query, primary_url=primary_url, limit=4)
+    images = _game_web_place_images(query, primary_url=primary_url, limit=4)
     return {
         "query": query,
         "place_name": name,
@@ -2205,6 +2261,11 @@ def search_game_place_news(
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import _read_news_ndjson
-from .exa import EXA_SEARCH_RESULTS, exa_web_search
+from .ornith_web_search import (
+    ORNITH_WEB_SEARCH_CONTENT_WORDS,
+    ORNITH_WEB_SEARCH_MAX_RESULTS,
+    ollama_web_search,
+    ornith_web_search,
+)
 from .core import SCRIPT_DIR
 from .map import GAMES_DIR, GAME_DATA_DIR, GAME_DATA_LOCK, GAME_NEARBY_CACHE, GAME_NEARBY_CACHE_LOCK, GAME_NEARBY_CACHE_MAX_ITEMS, GAME_NEARBY_CACHE_TTL_SECONDS, GAME_NEWS_CACHE, GAME_NEWS_CACHE_LOCK, GAME_NEWS_CACHE_MAX_ITEMS, GAME_NEWS_CACHE_TTL_SECONDS, GAME_PLACE_CACHE, GAME_PLACE_CACHE_LOCK, GAME_PLACE_CACHE_MAX_ITEMS, GAME_PLACE_CACHE_TTL_SECONDS, GAME_START_LOCATIONS, GAME_WEBSITE_CACHE, GAME_WEBSITE_CACHE_LOCK, GAME_WEBSITE_CACHE_MAX_ITEMS, GAME_WEBSITE_CACHE_TTL_SECONDS, GAME_WEBSITE_MAX_BYTES, GAME_WEBSITE_MAX_CHARS, GAME_WEBSITE_MAX_PARAGRAPHS, MAP_USER_AGENT, NOMINATIM_REVERSE_URL, OSM_RESTAURANT_TYPES, OVERPASS_API_URLS, PHOTON_SEARCH_URL, _geocode_viewbox, _haversine_meters, _map_distance, _map_plain_text, _osm_coordinates, _osm_hours_summary, _osm_tag_text, geocode_locations, search_wikipedia_nearby

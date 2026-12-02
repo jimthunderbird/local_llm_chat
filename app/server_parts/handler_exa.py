@@ -12,6 +12,11 @@ from .conversation import (
     is_context_only_follow_up,
 )
 from .google_ai_search import google_ai_search
+from .ornith_web_search import (
+    ORNITH_WEB_SEARCH_SUMMARY_MODEL,
+    OrnithWebSearchError,
+    ornith_web_search,
+)
 from .exa import (
     EXA_ANSWER_MODEL,
     EXA_SEARCH_RESULTS,
@@ -44,6 +49,7 @@ from .keenable import (
 
 
 ONLINE_SOURCE_LABELS = {
+    "ornith_web_search": "Ornith web search",
     "google_ai_mode": "Google AI Mode",
     "exa": "Exa",
     "parallel_ai": "Parallel AI",
@@ -53,16 +59,18 @@ ONLINE_SOURCE_LABELS = {
 # a primary engine using these weights.  If that engine cannot answer, the
 # source-specific fallback order below is used.
 ONLINE_SOURCE_WEIGHTS = (
-    ("parallel_ai", 0.20),
-    ("exa", 0.20),
-    ("google_ai_mode", 0.30),
-    ("keenable", 0.30),
+    ("ornith_web_search", 0.70),
+    ("google_ai_mode", 0.10),
+    ("keenable", 0.10),
+    ("parallel_ai", 0.05),
+    ("exa", 0.05),
 )
 ONLINE_FALLBACK_ORDER = {
-    "google_ai_mode": ("keenable", "parallel_ai", "exa"),
-    "exa": ("google_ai_mode", "parallel_ai", "keenable"),
-    "parallel_ai": ("google_ai_mode", "exa", "keenable"),
-    "keenable": ("google_ai_mode", "parallel_ai", "exa"),
+    "ornith_web_search": ("google_ai_mode", "keenable", "parallel_ai", "exa"),
+    "google_ai_mode": ("keenable", "parallel_ai", "exa", "ornith_web_search"),
+    "exa": ("google_ai_mode", "parallel_ai", "keenable", "ornith_web_search"),
+    "parallel_ai": ("google_ai_mode", "exa", "keenable", "ornith_web_search"),
+    "keenable": ("google_ai_mode", "parallel_ai", "exa", "ornith_web_search"),
 }
 
 
@@ -137,9 +145,9 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question picks "
-                "Parallel AI 20%, Exa 20%, Google AI Mode 30%, or "
-                "Keenable 30% first, then falls back through the other "
-                "engines. "
+                "Ornith web search 70%, Google AI Mode 10%, Keenable 10%, "
+                "Parallel AI 5%, or Exa 5% first, then falls back through "
+                "the other engines. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
             )
@@ -173,8 +181,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: primary weights 20% Parallel AI / 20% Exa / "
-            "30% Google AI Mode / 30% Keenable]",
+            "[online: primary weights 70% Ornith web search / "
+            "10% Google AI Mode / 10% Keenable / 5% Parallel AI / 5% Exa]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -281,6 +289,89 @@ class HandlerExaMixin:
             self._sse_text(
                 "output", f"\n/exa: no web results matched {keyword!r}.\n"
             )
+
+    def _try_ornith_web_search_answer(
+        self,
+        question: str,
+        resolved: str,
+        envelope: dict,
+        memory: str,
+        attempts: list[dict],
+    ) -> tuple[bool, str]:
+        """Answer with /ornith_web_search's summary and source list."""
+        state = self.state
+        self._sse_text("log", "[online: trying Ornith web search]")
+        source_sent = False
+
+        def emit_answer(text: str) -> None:
+            nonlocal source_sent
+            if not text:
+                return
+            if not source_sent:
+                self._sse_answer_source(
+                    source="ornith_web_search",
+                    label="Ornith web search summary",
+                    model=ORNITH_WEB_SEARCH_SUMMARY_MODEL,
+                    detail=(
+                        "Summary and source list from Ornith's web_search "
+                        "results"
+                    ),
+                )
+                source_sent = True
+            self._sse_text("delta", text)
+
+        try:
+            result = ornith_web_search(
+                resolved,
+                on_progress=lambda text: self._sse_text("log", text),
+                on_delta=emit_answer,
+            )
+        except OrnithWebSearchError as exc:
+            attempts.append(
+                {
+                    "engine": "ornith_web_search",
+                    "outcome": "failed",
+                    "reason": str(exc),
+                }
+            )
+            self._sse_text(
+                "log",
+                f"[online: Ornith web search failed: {exc}; trying the "
+                "other online source]",
+            )
+            return False, f"Ornith web search failed: {exc}"
+
+        answer = str(result.get("answer") or "").strip()
+        if not answer:
+            attempts.append(
+                {
+                    "engine": "ornith_web_search",
+                    "outcome": "empty",
+                    "reason": "empty summary",
+                }
+            )
+            return False, "Ornith web search returned an empty summary."
+        if not source_sent:
+            emit_answer(answer + "\n")
+        state.latest_answer = answer
+        state.latest_sources = []
+        state.latest_benchmark = {
+            "model": ORNITH_WEB_SEARCH_SUMMARY_MODEL,
+            "context_tokens": chat.estimate_tokens(answer),
+            "trunks": len(result.get("results") or []),
+            "candidates": len(result.get("results") or []),
+        }
+        attempts.append(
+            {"engine": "ornith_web_search", "outcome": "answered"}
+        )
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="ornith_web_search",
+            attempts=attempts,
+        )
+        return True, ""
 
     def _google_cooldown_remaining(self) -> float:
         return max(
@@ -448,6 +539,10 @@ class HandlerExaMixin:
         attempts: list[dict],
     ) -> tuple[bool, str]:
         """Try one Online source; return (answered, error_message)."""
+        if source == "ornith_web_search":
+            return self._try_ornith_web_search_answer(
+                question, resolved, envelope, memory, attempts
+            )
         if source == "google_ai_mode":
             if self._try_google_ai_mode_answer(
                 question, resolved, envelope, memory, attempts

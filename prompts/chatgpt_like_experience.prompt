@@ -2,6 +2,15 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.adjust_answer_engine_rebalance.introduce_orith_web_search (completed) {
+  for each question, make the following:
+  70% chance ornith web search (/ornith_web_search) will be used to answer
+  10% chance google ai search will be used to answer
+  10% chance keenable will be used to answer
+  5% change parallel_ai will be used to answer
+  5% chance exa will be used to answer
+}
+
 task.no_google_ai_mode_session (completed) {
   I found that this type of question still exist, example:
   "Continue this conversation. Use the context below only to understand the current question; do not restate it.Topic entity: BasedTopic: where is the headquater of fireworksEntities: Based, IfPrevious question: where is the headquater of fireworks ..."

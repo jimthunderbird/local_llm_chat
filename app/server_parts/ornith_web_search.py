@@ -480,19 +480,22 @@ def format_source_list(results: list[dict]) -> str:
     return "Sources:\n" + "\n".join(f"- {url}" for url in urls)
 
 
-def _cache_key(keyword: str, options: dict) -> str:
+def _cache_key(keyword: str, options: dict, include_sources: bool) -> str:
     return "|".join(
         (
             keyword.casefold(),
             str(options["sources"]),
             str(options["source_words"]),
             str(options["summary_words"]),
+            "sources" if include_sources else "summary-only",
         )
     )
 
 
-def _cached_result(keyword: str, options: dict) -> dict | None:
-    key = _cache_key(keyword, options)
+def _cached_result(
+    keyword: str, options: dict, include_sources: bool
+) -> dict | None:
+    key = _cache_key(keyword, options, include_sources)
     now = time.time()
     with _ORNITH_WEB_SEARCH_CACHE_LOCK:
         cached = _ORNITH_WEB_SEARCH_CACHE.get(key)
@@ -505,8 +508,10 @@ def _cached_result(keyword: str, options: dict) -> dict | None:
         return dict(result)
 
 
-def _save_cached_result(keyword: str, options: dict, result: dict) -> None:
-    key = _cache_key(keyword, options)
+def _save_cached_result(
+    keyword: str, options: dict, include_sources: bool, result: dict
+) -> None:
+    key = _cache_key(keyword, options, include_sources)
     with _ORNITH_WEB_SEARCH_CACHE_LOCK:
         if len(_ORNITH_WEB_SEARCH_CACHE) >= 32:
             oldest = min(
@@ -521,6 +526,8 @@ def ornith_web_search(
     keyword: str,
     on_progress: Callable[[str], None] | None = None,
     on_delta: Callable[[str], None] | None = None,
+    *,
+    include_sources: bool = True,
 ) -> dict:
     """Search Ollama's web_search results and stream a 255-word summary."""
     keyword, options = parse_search_options(keyword)
@@ -528,7 +535,7 @@ def ornith_web_search(
         raise OrnithWebSearchError("Missing search keyword.")
     on_progress = on_progress or (lambda _text: None)
     on_delta = on_delta or (lambda _text: None)
-    cached = _cached_result(keyword, options)
+    cached = _cached_result(keyword, options, include_sources)
     if cached is not None:
         on_progress("[ornith_web_search: returning cached results]")
         on_delta(str(cached.get("answer") or ""))
@@ -585,11 +592,12 @@ def ornith_web_search(
         raise OrnithWebSearchError(
             "The summary model returned an empty summary."
         )
-    sources = format_source_list(results)
-    if sources:
-        block = "\n\n" + sources
-        on_delta(block)
-        answer = answer.rstrip() + block
+    if include_sources:
+        sources = format_source_list(results)
+        if sources:
+            block = "\n\n" + sources
+            on_delta(block)
+            answer = answer.rstrip() + block
     result = {
         "answer": answer,
         "results": results,
@@ -597,7 +605,7 @@ def ornith_web_search(
         "options": dict(options),
         "model": ORNITH_WEB_SEARCH_SUMMARY_MODEL,
     }
-    _save_cached_result(keyword, options, result)
+    _save_cached_result(keyword, options, include_sources, result)
     return result
 
 
