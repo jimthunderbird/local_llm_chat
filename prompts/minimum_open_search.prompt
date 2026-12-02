@@ -1,3 +1,8 @@
+task.contact_info_missing {
+  reference task.more_location_details_when_wiki_is_missing:
+  - can we find a systematic way to get the place's contact info when no direct-related wikipedia pages are found?
+}
+
 task.more_location_details_when_wiki_is_missing (completed) {
   question: Evergreen Baptist Church, Place Of Worship, San Francisco
   - the answer is great except: No nearby Wikipedia pages are provided in the evidence for additional context...
