@@ -59,18 +59,16 @@ ONLINE_SOURCE_LABELS = {
 # a primary engine using these weights.  If that engine cannot answer, the
 # source-specific fallback order below is used.
 ONLINE_SOURCE_WEIGHTS = (
-    ("google_ai_mode", 0.50),
-    ("keenable", 0.20),
+    ("keenable", 0.50),
+    ("ornith_web_search", 0.30),
     ("parallel_ai", 0.10),
     ("exa", 0.10),
-    ("ornith_web_search", 0.10),
 )
 ONLINE_FALLBACK_ORDER = {
-    "ornith_web_search": ("google_ai_mode", "keenable", "parallel_ai", "exa"),
-    "google_ai_mode": ("keenable", "parallel_ai", "exa", "ornith_web_search"),
-    "exa": ("google_ai_mode", "parallel_ai", "keenable", "ornith_web_search"),
-    "parallel_ai": ("google_ai_mode", "exa", "keenable", "ornith_web_search"),
-    "keenable": ("google_ai_mode", "parallel_ai", "exa", "ornith_web_search"),
+    "keenable": ("ornith_web_search", "parallel_ai", "exa"),
+    "ornith_web_search": ("keenable", "parallel_ai", "exa"),
+    "parallel_ai": ("keenable", "ornith_web_search", "exa"),
+    "exa": ("keenable", "ornith_web_search", "parallel_ai"),
 }
 
 
@@ -145,9 +143,9 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Each ordinary question picks "
-                "Google AI Mode 50%, Keenable 20%, Parallel AI 10%, "
-                "Exa 10%, or Ornith web search 10% first, then falls back "
-                "through the other engines. "
+                "Keenable 50%, Ornith web search 30%, Parallel AI 10%, "
+                "or Exa 10% first, then falls back through the remaining "
+                "engines. "
                 "/exa search <keyword> and /exa ask <question> still use "
                 "Exa directly. Use /exa off to return to local chat.\n",
             )
@@ -181,8 +179,8 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: primary weights 50% Google AI Mode / 20% Keenable / "
-            "10% Parallel AI / 10% Exa / 10% Ornith web search]",
+            "[online: primary weights 50% Keenable / 30% Ornith web search / "
+            "10% Parallel AI / 10% Exa]",
         )
 
     def _reset_exa_context(self) -> None:
@@ -734,7 +732,7 @@ class HandlerExaMixin:
         message = (
             errors[-1]
             if errors
-            else "Google AI Mode, Exa, Parallel AI, and Keenable all "
+            else "Keenable, Ornith web search, Parallel AI, and Exa all "
             "failed to return an answer."
         )
 

@@ -171,8 +171,8 @@ class ChatState:
         self.entities: list[dict] = []
         self.constraints: list[str] = []
         self.route = {
-            "primary": "google_ai_mode",
-            "fallback": ["keenable", "parallel_ai", "exa"],
+            "primary": "keenable",
+            "fallback": ["ornith_web_search", "parallel_ai", "exa"],
             "sticky": True,
         }
         # English Corner: corpus band highlighted in article readers. Shared
@@ -372,14 +372,17 @@ class ChatState:
                 self.engine_threads[str(engine)] = record
         route = data.get("route")
         if isinstance(route, dict):
+            primary = str(route.get("primary") or "keenable")
+            if primary == "google_ai_mode":
+                primary = "keenable"
             self.route = {
-                "primary": str(route.get("primary") or "google_ai_mode"),
+                "primary": primary,
                 "fallback": [
                     str(item)
                     for item in (route.get("fallback") or [])
-                    if str(item).strip()
+                    if str(item).strip() and str(item) != "google_ai_mode"
                 ]
-                or ["keenable", "parallel_ai", "exa"],
+                or ["ornith_web_search", "parallel_ai", "exa"],
                 "sticky": bool(route.get("sticky", True)),
             }
         self.conversation_revision += 1
@@ -846,8 +849,8 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
-                "Online: Google AI Mode 50% / Keenable 20% / "
-                "Parallel AI 10% / Exa 10% / Ornith web search 10%"
+                "Online: Keenable 50% / Ornith web search 30% / "
+                "Parallel AI 10% / Exa 10%"
                 if self.exa_mode
                 else (
                 "code meditation (app/chat.html, app/chat_server.py, "

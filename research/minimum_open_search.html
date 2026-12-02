@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minimum Open Search — research and recommended architecture</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f8fa;
+    --panel: #ffffff;
+    --ink: #18212b;
+    --muted: #5d6a78;
+    --line: #d8dee6;
+    --accent: #0b6bcb;
+    --good: #147a3d;
+    --warn: #9a5b00;
+    --bad: #a12626;
+    --code: #eef2f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d141c;
+      --panel: #131c26;
+      --ink: #e7edf4;
+      --muted: #9eacbb;
+      --line: #2a3948;
+      --accent: #63b3ff;
+      --good: #5fd38a;
+      --warn: #f0b35a;
+      --bad: #ff8585;
+      --code: #1b2632;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    line-height: 1.65;
+  }
+  main {
+    max-width: 78rem;
+    margin: 0 auto;
+    padding: 2.2rem 1.3rem 5rem;
+  }
+  header {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 1.3rem;
+    margin-bottom: 2rem;
+  }
+  h1 { font-size: clamp(1.8rem, 3vw, 2.7rem); line-height: 1.15; margin: 0 0 .5rem; }
+  h2 { margin-top: 2.6rem; padding-top: .4rem; border-top: 1px solid var(--line); }
+  h3 { margin-top: 1.7rem; }
+  p, li { max-width: 72rem; }
+  .subtitle { font-size: 1.12rem; color: var(--muted); max-width: 62rem; }
+  .meta { color: var(--muted); font-size: .93rem; }
+  code, pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  code {
+    background: var(--code);
+    padding: .08rem .3rem;
+    border-radius: .28rem;
+    font-size: .92em;
+  }
+  pre {
+    background: var(--code);
+    border: 1px solid var(--line);
+    border-radius: .5rem;
+    padding: 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; padding: 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0 1.4rem;
+    font-size: .95rem;
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: .55rem .65rem;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  tbody tr:nth-child(even) { background: color-mix(in srgb, var(--line) 22%, transparent); }
+  .callout {
+    border-left: 5px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+    padding: .9rem 1rem;
+    margin: 1.2rem 0;
+    border-radius: .35rem;
+  }
+  .callout.good { border-color: var(--good); }
+  .callout.warn { border-color: var(--warn); }
+  .callout.bad { border-color: var(--bad); }
+  .tag {
+    display: inline-block;
+    font-size: .78rem;
+    font-weight: 700;
+    letter-spacing: .03em;
+    padding: .12rem .45rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+  }
+  .good-text { color: var(--good); font-weight: 700; }
+  .warn-text { color: var(--warn); font-weight: 700; }
+  .bad-text { color: var(--bad); font-weight: 700; }
+  .muted { color: var(--muted); }
+  ul, ol { padding-left: 1.35rem; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: 1rem;
+    margin: 1.2rem 0;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: .6rem;
+    padding: 1rem;
+  }
+  .card h3 { margin-top: 0; }
+  .small { font-size: .9rem; }
+  .diagram {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: .6rem;
+    padding: 1rem;
+    overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .86rem;
+    line-height: 1.55;
+    white-space: pre;
+  }
+  footer {
+    margin-top: 3rem;
+    border-top: 1px solid var(--line);
+    padding-top: 1rem;
+    color: var(--muted);
+    font-size: .9rem;
+  }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Minimum Open Search</h1>
+  <p class="subtitle">
+    Research for a new <code>/minimum_open_search &lt;question&gt;</code> command:
+    can Google News RSS be the only backend, or does a useful open search engine
+    need more sources? This document is research only; no command was implemented.
+  </p>
+  <p class="meta">
+    Task: <code>task.initial_research</code> from
+    <code>prompts/minimum_open_search.prompt</code> &nbsp;·&nbsp;
+    Research date: 2026-12-02 &nbsp;·&nbsp;
+    Repository: <code>local_llm_chat</code>
+  </p>
+</header>
+
+<section>
+  <div class="callout bad">
+    <strong>Verdict: Google News RSS alone is not enough.</strong>
+    It is an excellent <em>fresh-news discovery</em> feed, but it is not a general
+    answer engine. It returns headlines, dates, publisher names, and a short
+    anchor-tag “description” — not article bodies. It has a roughly 100-item cap
+    with no pagination, is recency-biased, is not a source of canonical facts,
+    and performs poorly on definition, birthday, opening-hours, and local
+    “where should I work?” questions. A minimum useful open-search stack needs
+    <strong>Google News RSS + Wikipedia + Wikidata + OpenStreetMap</strong>,
+    with the repository’s existing article extractor and, optionally, its
+    existing Exa/Keenable/Parallel/Ornith fallbacks for long-tail questions.
+  </div>
+</section>
+
+<section>
+  <h2>1. What the command must answer</h2>
+  <p>
+    The prompt defines three question families. They require different evidence,
+    so a single RSS feed cannot serve all three well.
+  </p>
+  <table>
+    <thead>
+      <tr><th>Family</th><th>Example</th><th>What a good answer needs</th><th>Best primary source</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>News / current events</strong></td>
+        <td>“Tell me in detail Jensen Huang’s congress hearing.”</td>
+        <td>Recent article headlines and bodies, dates, multiple outlets, event details.</td>
+        <td>Google News RSS, then article-body extraction.</td>
+      </tr>
+      <tr>
+        <td><strong>Knowledge / facts</strong></td>
+        <td>“What is a black hole?”<br>“What is Elon Musk’s birthday?”</td>
+        <td>Stable definition, canonical facts, exact dates, coordinates, identifiers.</td>
+        <td>Wikipedia summary and Wikidata claims.</td>
+      </tr>
+      <tr>
+        <td><strong>Combo / local advice</strong></td>
+        <td>“I want to find a place to work with my laptop in Chase Center, San Francisco, give me suggestions.”</td>
+        <td>Geocoding, nearby places, opening hours, Wi-Fi/outlet signals, subjective quality.</td>
+        <td>OpenStreetMap / Overpass, plus optional web/Yelp signals for subjective “laptop-friendly” judgment.</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>2. Empirical tests</h2>
+  <p>
+    All live tests were run from this machine on 2026-12-02. Queries used the
+    public US-English Google News RSS endpoint:
+    <code>https://news.google.com/rss/search?q=…&amp;hl=en-US&amp;gl=US&amp;ceid=US:en</code>.
+  </p>
+
+  <h3>2.1 Google News RSS: good freshness, weak knowledge coverage</h3>
+  <table>
+    <thead>
+      <tr><th>Test query</th><th>Items</th><th>What came back</th><th>Assessment</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>jensen huang congress hearing</code></td>
+        <td>92</td>
+        <td>NYT, Washington Post, Al Jazeera, Politico, AP, CFR, Democracy Now, Euronews — mostly dated within 48 hours.</td>
+        <td><span class="good-text">Strong.</span> This is exactly the news use case.</td>
+      </tr>
+      <tr>
+        <td><code>what is a blackhole</code></td>
+        <td>100</td>
+        <td>Recent astronomy news: Gaia star map, primordial black holes, quantum probes, Hawking paradox. No basic definition in the top results.</td>
+        <td><span class="warn-text">Weak for definition.</span> It treats “what is” as a news keyword.</td>
+      </tr>
+      <tr>
+        <td><code>black hole</code></td>
+        <td>92</td>
+        <td>Same recent-news bias; top titles were 2026 discovery stories.</td>
+        <td><span class="warn-text">News, not an encyclopedia.</span></td>
+      </tr>
+      <tr>
+        <td><code>black hole definition</code></td>
+        <td>34</td>
+        <td>Mostly explainer/news items, including NASA’s “Black Hole Basics” from 2023.</td>
+        <td><span class="warn-text">Better, but undated relevance and no guarantee of a concise definition.</span></td>
+      </tr>
+      <tr>
+        <td><code>what is elon musk's birthday</code></td>
+        <td>76</td>
+        <td>Articles about Musk’s 55th birthday in June 2026, cakes, celebrity posts.</td>
+        <td><span class="bad-text">Does not answer the factual date.</span></td>
+      </tr>
+      <tr>
+        <td><code>Elon Musk birthday</code><br><code>Elon Musk date of birth</code></td>
+        <td>100 / 86</td>
+        <td>In the top 10 and in all returned titles, <strong>zero</strong> items contained “1971” or “June 28”.</td>
+        <td><span class="bad-text">A canonical-fact lookup must use Wikidata.</span></td>
+      </tr>
+      <tr>
+        <td><code>laptop workspace chase center san francisco</code></td>
+        <td>4</td>
+        <td>Mostly old/unrelated SFGATE and Eater stories; no workspace suggestions.</td>
+        <td><span class="bad-text">Poor.</span> News search is not local discovery.</td>
+      </tr>
+      <tr>
+        <td><code>coworking space near Chase Center San Francisco</code></td>
+        <td>29</td>
+        <td>Dominated by Chase Center events (WNBA, concerts, Ticketmaster), not nearby workspaces.</td>
+        <td><span class="bad-text">Poor.</span> The venue dominates the query.</td>
+      </tr>
+      <tr>
+        <td><code>jensen huang congress hearing when:7d</code></td>
+        <td>100</td>
+        <td>Current hearing coverage, ordered by relevance/recency mix.</td>
+        <td><span class="good-text">The <code>when:</code> operator works.</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>2.2 RSS item shape and limits</h3>
+  <p>
+    A parsed item has these fields:
+    <code>title</code>, <code>link</code>, <code>guid</code>,
+    <code>pubDate</code>, <code>description</code>, <code>source</code>.
+    The <code>description</code> is not a summary; it is usually an anchor tag
+    plus the publisher name. There is no article body, author, image, or word
+    count in the feed.
+  </p>
+  <ul>
+    <li><strong>Typical response:</strong> about 0.9–1.0 s and 130–160 KB for a 100-item feed from this machine.</li>
+    <li><strong>Cap:</strong> roughly 100 items per query; no pagination. Narrower queries or date windows are the only way to get more coverage.</li>
+    <li><strong>Rate limiting is real:</strong> a rapid repeat request returned <code>HTTP 429 Too Many Requests</code>; the same query succeeded after a short wait.</li>
+    <li><strong>Links are opaque:</strong> feed links look like <code>https://news.google.com/rss/articles/CBMi…?oc=5</code>, not publisher URLs. The repository already resolves these in <code>news_fetch.php</code>.</li>
+    <li><strong>No official contract:</strong> Google does not document this RSS search endpoint as a supported API. Operators work today but can change.</li>
+  </ul>
+
+  <div class="callout warn">
+    <strong>Operational implication:</strong> Google News RSS must be cached,
+    rate-limited, retried with backoff, and used with a small number of
+    well-formed queries per user question. It should not be called once per
+    user keystroke or once per RSS result.
+  </div>
+
+  <h3>2.3 Wikipedia and Wikidata: fast, canonical, and exactly what RSS lacks</h3>
+  <table>
+    <thead>
+      <tr><th>Lookup</th><th>Observed result</th><th>Latency / size</th><th>Role</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Wikipedia REST summary, <code>Black hole</code></td>
+        <td>“A black hole is an astronomical body so compact that its gravity prevents anything, including light, from escaping…” plus Wikidata ID <code>Q589</code>.</td>
+        <td>0.06–0.08 s / 2.9 KB</td>
+        <td>Concise definition and encyclopedic context.</td>
+      </tr>
+      <tr>
+        <td>Wikipedia REST summary, <code>Elon Musk</code></td>
+        <td>Description “Industrialist (born 1971)”; Wikidata ID <code>Q317521</code>.</td>
+        <td>Similar</td>
+        <td>Entity resolution and a pointer to structured facts.</td>
+      </tr>
+      <tr>
+        <td>Wikipedia REST summary, <code>Chase Center</code></td>
+        <td>Coordinates <code>37.76805556, -122.3875</code>; Wikidata ID <code>Q15262098</code>.</td>
+        <td>Similar</td>
+        <td>Geocoding seed for local queries.</td>
+      </tr>
+      <tr>
+        <td>Wikidata claim <code>P569</code> for Elon Musk</td>
+        <td><code>+1971-06-28T00:00:00Z</code></td>
+        <td>0.17 s / 6.7 KB</td>
+        <td>Exact date of birth with no news-noise.</td>
+      </tr>
+      <tr>
+        <td>Wikidata full entity JSON</td>
+        <td>Works but is unnecessarily large.</td>
+        <td>0.28–0.61 s / 386 KB</td>
+        <td>Prefer <code>wbgetclaims</code> or SPARQL over full entity dumps.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="small muted">
+    Wikimedia asks for a descriptive User-Agent and enforces per-minute limits
+    in 2026 (roughly 200 requests/minute for an identified unauthenticated
+    client). Wikipedia text is CC BY-SA; Wikidata data is CC0. Cache responses.
+  </p>
+
+  <h3>2.4 OpenStreetMap / Overpass: the missing local layer</h3>
+  <p>
+    Using Chase Center’s coordinates from Wikipedia, an Overpass query within
+    1,600 m returned <strong>88 elements</strong>:
+  </p>
+  <table>
+    <thead>
+      <tr><th>Category</th><th>Count</th><th>Useful tags observed</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Cafes</td><td>57</td><td>name, opening_hours, internet_access, outdoor_seating, address, website</td></tr>
+      <tr><td>Fast food</td><td>26</td><td>name, opening_hours, outdoor_seating</td></tr>
+      <tr><td>Libraries</td><td>3</td><td>Mission Bay Branch Library, Simpson Library; some Wi-Fi and hours</td></tr>
+      <tr><td>Coworking</td><td>2</td><td>Founders Space, SOMAcentral</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Example useful records included Philz Coffee (Wi-Fi: <code>wlan</code>),
+    Mission Bay Branch Library (Wi-Fi: <code>wlan</code>, detailed hours),
+    Bravado (Wi-Fi: <code>wlan</code>), and The Pub (Wi-Fi: <code>yes</code>,
+    outdoor seating). Many cafes had no Wi-Fi or outlet tags, so OSM can
+    discover candidates but cannot fully judge “good for laptop work.”
+  </p>
+  <div class="callout warn">
+    <strong>OSM is a map, not a review site.</strong> It is excellent for
+    “what is near here?”, opening hours, and addresses. It is weak for
+    subjective attributes such as quietness, outlet availability, Wi-Fi
+    reliability, or “good for working.” Use review/web evidence only when the
+    question depends on those qualities.
+  </div>
+  <p class="small muted">
+    Overpass and Nominatim are free but have usage policies. The main Overpass
+    instance returned one <code>504 Gateway Timeout</code> for an 800 m query
+    before a 1,600 m query succeeded; the repository already has multiple
+    Overpass mirrors and caching in <code>app/server_parts/map.py</code>.
+    OSM data is ODbL; attribution is required.
+  </p>
+
+  <h3>2.5 Article-body extraction already exists in the repository</h3>
+  <p>
+    <code>news_fetch.php --article &lt;google-news-link&gt;</code> resolves the
+    opaque Google News link and extracts the publisher article. Live checks:
+  </p>
+  <table>
+    <thead>
+      <tr><th>Test</th><th>Result</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Al Jazeera, “Nvidia’s Huang denies sharing secrets…”</td>
+        <td><span class="good-text">Success:</span> resolved to the publisher URL, 44 paragraphs, 0.65 s.</td>
+      </tr>
+      <tr>
+        <td>New York Times, “Nvidia’s Jensen Huang Tells Congress…”</td>
+        <td><span class="bad-text">HTTP 403:</span> paywall/blocked, no paragraphs after 3.37 s.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    This is the right building block for news answers: RSS provides discovery,
+    <code>news_fetch.php --article</code> provides content, and the answer model
+    synthesizes across sources. Paywalled sources must be skipped or cited only
+    by headline, never treated as if their body was read.
+  </p>
+</section>
+
+<section>
+  <h2>3. Is Google News RSS enough by itself?</h2>
+  <p><strong>No.</strong> The evidence shows five separate failure modes:</p>
+  <ol>
+    <li><strong>No body text.</strong> The feed is a headline feed. A direct answer needs article extraction or another content API.</li>
+    <li><strong>Recency bias.</strong> “What is a black hole?” returns 2026 astronomy news, not a definition. “Elon Musk’s birthday” returns birthday-party coverage, not the date.</li>
+    <li><strong>Question phrasing is harmful.</strong> Function words and possessives (“what is”, “’s”) are treated as news keywords and lower relevance.</li>
+    <li><strong>No local semantics.</strong> “Laptop workspace near Chase Center” returned 4–29 mostly irrelevant stories; it cannot enumerate cafes, libraries, or coworking spaces.</li>
+    <li><strong>Operational fragility.</strong> About 100 items, no pagination, opaque links, no official SLA, observed 429s, publisher paywalls, and duplicate stories across outlets.</li>
+  </ol>
+  <p>
+    Replacing “Google News RSS only” with a small multi-source stack removes
+    all five failure modes without adding a paid dependency.
+  </p>
+</section>
+
+<section>
+  <h2>4. Recommended minimum stack</h2>
+  <table>
+    <thead>
+      <tr><th>Layer</th><th>API / existing code</th><th>Answers</th><th>Cost / key</th><th>Limits to respect</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>News discovery</td>
+        <td>Google News RSS via <code>news_fetch.php --search</code></td>
+        <td>Current events, recent statements, hearings, releases.</td>
+        <td>Free, no key.</td>
+        <td>~100 per query, no pagination, 429s, no official contract.</td>
+      </tr>
+      <tr>
+        <td>Article content</td>
+        <td><code>news_fetch.php --article</code> (already exists)</td>
+        <td>Body paragraphs, images, resolved publisher URL.</td>
+        <td>Free, local process.</td>
+        <td>Paywalls/403s; cache; respect publishers.</td>
+      </tr>
+      <tr>
+        <td>Definitions &amp; context</td>
+        <td>Wikipedia REST <code>/api/rest_v1/page/summary/{title}</code> and Action API extracts</td>
+        <td>“What is X?”, background, entity descriptions.</td>
+        <td>Free, no key.</td>
+        <td>Descriptive User-Agent; ~200 req/min; CC BY-SA.</td>
+      </tr>
+      <tr>
+        <td>Canonical facts</td>
+        <td>Wikidata <code>wbgetclaims</code>, <code>wbsearchentities</code>, SPARQL</td>
+        <td>Birth dates, coordinates, official sites, identifiers.</td>
+        <td>Free, no key.</td>
+        <td>Prefer narrow claims/SPARQL; CC0.</td>
+      </tr>
+      <tr>
+        <td>Places</td>
+        <td><code>app/server_parts/map.py</code>: Nominatim/Photon + Overpass + optional Yelp</td>
+        <td>Nearby cafes, libraries, coworking, restaurants, hours.</td>
+        <td>Free; Yelp optional key.</td>
+        <td>Nominatim 1 req/s; Overpass quotas; ODbL attribution.</td>
+      </tr>
+      <tr>
+        <td>Long-tail / subjective fallback</td>
+        <td>Existing Keenable, Ornith web search, Parallel AI, or Exa</td>
+        <td>Reviews, “best laptop-friendly”, obscure or very recent web context.</td>
+        <td>Existing credentials; Parallel/Ornith keyless paths exist.</td>
+        <td>Use only when the open stack is insufficient.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout good">
+    <strong>Decision:</strong> do not add a new paid search API for v1.
+    Build the command on four free sources (News RSS, Wikipedia, Wikidata, OSM)
+    and reuse the repository’s existing article extractor, map code, and
+    Online-engine fallbacks. Re-evaluate paid sources only after measuring
+    failure rates.
+  </div>
+</section>
+
+<section>
+  <h2>5. Recommended architecture</h2>
+  <div class="diagram">User question
+     │
+     ▼
+┌──────────────────────────────┐
+│ Question understanding       │
+│  intent + entities + place   │
+│  + time window               │
+└──────────────┬───────────────┘
+               │
+     ┌─────────┼──────────────┬────────────────┐
+     ▼         ▼              ▼                ▼
+  NEWS       KNOWLEDGE      PLACES          (optional)
+  Google     Wikipedia      Nominatim /     Keenable / Ornith /
+  News RSS   + Wikidata     Overpass /      Parallel / Exa
+     │         │              Yelp
+     ▼         ▼              ▼
+  article    summary +      candidates +
+  bodies     claims         hours/tags
+     └─────────┴──────────────┴────────────────┘
+               │
+               ▼
+┌──────────────────────────────┐
+│ Evidence pack                │
+│ source type, title, URL,     │
+│ date, extract, confidence    │
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│ Grounded synthesis           │
+│ stream answer + citations    │
+│ skip unsupported claims      │
+└──────────────┬───────────────┘
+               ▼
+     Insufficient evidence?
+        │ yes                 │ no
+        ▼                     ▼
+  Existing Online engine   Return answer + sources
+  (Keenable/Ornith/etc.)</div>
+
+  <h3>5.1 Intent routing</h3>
+  <p>
+    Use rules first and the local model only for ambiguity. A compact classifier
+    can return:
+  </p>
+  <pre><code>{
+  "intent": "news | knowledge | place | combo",
+  "entities": ["Jensen Huang", "congress hearing"],
+  "time_window": "1d | 7d | 30d | none",
+  "location": null | "Chase Center, San Francisco",
+  "needs_subjective_quality": false
+}</code></pre>
+  <ul>
+    <li><strong>News:</strong> time words (“today”, “latest”, “hearing”, “release”), named events, or a recent date → Google News RSS.</li>
+    <li><strong>Knowledge:</strong> “what is”, “who is”, “when was … born”, “where is”, definitions, history → Wikipedia + Wikidata.</li>
+    <li><strong>Place:</strong> “near”, “around”, “in &lt;city&gt;”, “where can I …”, coordinates, venue names → geocode + Overpass.</li>
+    <li><strong>Combo:</strong> place + recommendation, or person/event + “latest” → run two or three layers and merge evidence.</li>
+  </ul>
+
+  <h3>5.2 Query construction</h3>
+  <p>
+    Do not send the raw conversational question to Google News. Normalize it
+    into 2–6 keyword queries and keep at most 3–4 news queries per question.
+  </p>
+  <pre><code>Question: "What is Elon Musk's birthday?"
+  → knowledge query: "Elon Musk"
+  → Wikipedia summary → Wikidata ID
+  → Wikidata claim P569 → 1971-06-28
+
+Question: "Tell me in detail Jensen Huang's congress hearing"
+  → news queries:
+     "jensen huang congress hearing when:7d"
+     "jensen huang testimony congress"
+     "nvidia huang congress hearing"
+  → dedupe by resolved URL/title
+  → fetch top 5 accessible bodies
+
+Question: "Find a place to work with my laptop near Chase Center"
+  → place query: "Chase Center, San Francisco"
+  → Wikipedia coordinates
+  → Overpass around 1,600 m:
+       amenity=cafe, library, coworking_space;
+       office=coworking
+  → rank by distance, open-now, wifi tag, hours
+  → optional web fallback for "laptop-friendly" reviews</code></pre>
+
+  <h3>5.3 Evidence pack</h3>
+  <p>
+    Keep retrieval and synthesis separate. The answer model should receive a
+    small, typed evidence list, not a giant blob of search HTML.
+  </p>
+  <pre><code>{
+  "question": "what is elon musk's birthday",
+  "intent": "knowledge",
+  "evidence": [
+    {
+      "kind": "wikidata_claim",
+      "entity": "Q317521",
+      "property": "P569",
+      "value": "1971-06-28",
+      "source_url": "https://www.wikidata.org/wiki/Q317521",
+      "confidence": "high"
+    },
+    {
+      "kind": "wikipedia_summary",
+      "title": "Elon Musk",
+      "extract": "Elon Reeve Musk is an industrialist...",
+      "source_url": "https://en.wikipedia.org/wiki/Elon_Musk",
+      "confidence": "high"
+    }
+  ]
+}</code></pre>
+
+  <h3>5.4 Synthesis and citation rules</h3>
+  <ul>
+    <li>Answer only from the evidence pack. If a claim is not supported, omit it or say what is missing.</li>
+    <li>Prefer exact structured values (Wikidata dates, OSM hours) over prose paraphrases.</li>
+    <li>For news, cite publisher, title, date, and link; distinguish “read the body” from “headline only.”</li>
+    <li>For local suggestions, say whether hours/tags come from OSM and whether subjective “laptop-friendly” claims come from web reviews.</li>
+    <li>Stream the answer and emit retrieval progress events, matching the existing Online handlers.</li>
+    <li>If evidence is empty or contradictory, fall back to the existing Online engine rather than guessing.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>6. Implementation sketch for the repository</h2>
+  <p>
+    No code was changed for this research task. If approved, the cleanest
+    implementation is a new small module plus a handler, reusing existing
+    services rather than duplicating them.
+  </p>
+  <pre><code>app/server_parts/minimum_open_search.py
+  classify_question(question) -> route
+  search_google_news(question, window) -> list[NewsItem]
+  fetch_article_bodies(items, limit=5) -> list[Article]
+  lookup_wikipedia(question) -> list[WikiEvidence]
+  lookup_wikidata(entity) -> list[Claim]
+  lookup_places(question) -> list[Place]
+  compose_evidence(...) -> EvidencePack
+  synthesize(pack, on_delta) -> answer
+
+app/server_parts/handler_minimum_open_search.py
+  _command_minimum_open_search(argument)
+  stream status/log events
+  call the module and stream the answer
+
+app/server_parts/core.py
+  register:
+  "/minimum_open_search": "answer from open sources: Google News RSS,
+                           Wikipedia, Wikidata, and OpenStreetMap"
+
+app/server_parts/command_config.py
+  add the command to the command list
+
+app/chat.html
+  no new UI required; reuse answer streaming, sources, and link rendering</code></pre>
+
+  <h3>6.1 Reuse map code for the local case</h3>
+  <p>
+    <code>app/server_parts/map.py</code> already has geocoding
+    (<code>geocode_locations</code>), nearby-place discovery
+    (<code>search_map_places</code>), restaurant lookup
+    (<code>search_nearby_restaurants</code>), Overpass mirror fallback, and an
+    optional Yelp path. The local branch of
+    <code>/minimum_open_search</code> should call these instead of writing a
+    second OSM client.
+  </p>
+
+  <h3>6.2 Reuse article extraction</h3>
+  <p>
+    <code>news_fetch.php --article</code> already resolves Google News wrapper
+    links, follows publisher redirects, extracts paragraphs and images, and
+    caches results. The command should call it with a small concurrency limit
+    and skip 403/paywalled sources.
+  </p>
+
+  <h3>6.3 Suggested acceptance tests</h3>
+  <ol>
+    <li><strong>News:</strong> “Tell me in detail Jensen Huang’s congress hearing.” Must return current, cited details from at least two accessible publishers, with dates.</li>
+    <li><strong>Definition:</strong> “What is a black hole?” Must return a concise definition from Wikipedia, not a list of 2026 news headlines.</li>
+    <li><strong>Fact:</strong> “What is Elon Musk’s birthday?” Must return <strong>June 28, 1971</strong> from Wikidata, with a citation.</li>
+    <li><strong>Local combo:</strong> “Find a place to work with my laptop near Chase Center, San Francisco.” Must return geocoded nearby candidates with names, distances, hours, and Wi-Fi evidence where available.</li>
+    <li><strong>Insufficient evidence:</strong> a deliberately obscure question must fall back to the existing Online engine or clearly state that the open sources were insufficient.</li>
+    <li><strong>Resilience:</strong> simulate a Google News 429 and an Overpass 504; the command should retry/fallback and still answer from the other sources.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>7. Risks and mitigations</h2>
+  <table>
+    <thead>
+      <tr><th>Risk</th><th>Evidence</th><th>Mitigation</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Google News RSS rate limits</td>
+        <td>Observed <code>HTTP 429</code> on a rapid repeat.</td>
+        <td>Cache by normalized query + window; at most 1 request/second; exponential backoff; no per-keystroke calls.</td>
+      </tr>
+      <tr>
+        <td>No official RSS API contract</td>
+        <td>Google does not document this endpoint; third-party tests note operators are unofficial.</td>
+        <td>Keep the RSS adapter isolated; log schema changes; retain existing Online-engine fallback.</td>
+      </tr>
+      <tr>
+        <td>Paywalls and 403s</td>
+        <td>NYT article extraction failed with 403; Al Jazeera succeeded.</td>
+        <td>Skip inaccessible bodies; cite headline-only sources separately; prefer accessible publishers.</td>
+      </tr>
+      <tr>
+        <td>Stale/duplicate news</td>
+        <td>Feeds mix 2018–2026 items; multiple outlets cover the same event.</td>
+        <td>Dedupe by title/URL; prefer recent <code>pubDate</code>; cap source count; do not treat old items as current.</td>
+      </tr>
+      <tr>
+        <td>Canonical-fact errors</td>
+        <td>News RSS had no “1971” or “June 28” in Elon Musk results.</td>
+        <td>Use Wikidata claims for dates/coordinates; use Wikipedia for definitions; never infer exact facts from headlines.</td>
+      </tr>
+      <tr>
+        <td>Sparse OSM attributes</td>
+        <td>Many cafes have no Wi-Fi/outlet tags.</td>
+        <td>Use OSM for location and hours; label subjective gaps; optionally use reviews/web fallback.</td>
+      </tr>
+      <tr>
+        <td>Licensing</td>
+        <td>Wikipedia CC BY-SA, OSM ODbL, news copyright.</td>
+        <td>Attribute Wikipedia and OSM; do not republish article bodies; keep extracts short and link to sources.</td>
+      </tr>
+      <tr>
+        <td>Latency</td>
+        <td>RSS ~0.9 s, article extraction ~0.65 s, Wikipedia ~0.08 s, Overpass variable.</td>
+        <td>Run independent lookups in parallel; stream status; cap article fetches; cache aggressively.</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>8. Final recommendation</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Build v1 with four free sources</h3>
+      <p>Google News RSS for discovery, <code>news_fetch.php --article</code> for bodies, Wikipedia + Wikidata for knowledge, and existing OSM/Overpass code for places.</p>
+    </div>
+    <div class="card">
+      <h3>Do not add a paid API yet</h3>
+      <p>The free stack covers the three required question families. Add Exa/Keenable/Parallel/Ornith only as measured fallbacks for subjective or long-tail cases.</p>
+    </div>
+    <div class="card">
+      <h3>Make fallback explicit</h3>
+      <p>If the evidence pack is empty, contradictory, or only headline-level, say so or route to an existing Online engine. Never present a news headline as a verified fact.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>9. Sources and references</h2>
+  <ul>
+    <li>
+      Feedmarkdown, “Which Google News RSS search operators work” (2026-10-26):
+      <a href="https://feedmarkdown.com/blog/google-news-rss-search-operators/">https://feedmarkdown.com/blog/google-news-rss-search-operators/</a>
+      — operator tests, ~100-item cap, no official documentation.
+    </li>
+    <li>
+      SteadyUtil, “How to get a Google News RSS feed” (2026-11-30):
+      <a href="https://dev.to/steadyutil/how-to-get-a-google-news-rss-feed-195p">https://dev.to/steadyutil/how-to-get-a-google-news-rss-feed-195p</a>
+      — endpoint shape, edition parameters, limits.
+    </li>
+    <li>
+      Feedly, “Google News &amp; Alerts”:
+      <a href="https://developers.feedly.com/docs/google-news-alerts">https://developers.feedly.com/docs/google-news-alerts</a>
+      — supported operators and RSS parameters.
+    </li>
+    <li>
+      Apify, “Google News Scraper”:
+      <a href="https://apify.com/superslowsloth/google-news-scraper">https://apify.com/superslowsloth/google-news-scraper</a>
+      — feed is headline-only; opaque redirects; ~100 cap; no body text.
+    </li>
+    <li>
+      Wikimedia REST API, page summary:
+      <a href="https://en.wikipedia.org/api/rest_v1/page/summary/Black_hole">https://en.wikipedia.org/api/rest_v1/page/summary/Black_hole</a>
+    </li>
+    <li>
+      Wikimedia API rate limits and User-Agent policy:
+      <a href="https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits">https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits</a>,
+      <a href="https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy">https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy</a>
+    </li>
+    <li>
+      Wikidata Query Service manual:
+      <a href="https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual">https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual</a>
+    </li>
+    <li>
+      OpenStreetMap Overpass API and usage policy:
+      <a href="https://wiki.openstreetmap.org/wiki/Overpass_API">https://wiki.openstreetmap.org/wiki/Overpass_API</a>,
+      <a href="https://operations.osmfoundation.org/policies/api/">https://operations.osmfoundation.org/policies/api/</a>,
+      <a href="https://operations.osmfoundation.org/policies/nominatim/">https://operations.osmfoundation.org/policies/nominatim/</a>
+    </li>
+    <li>
+      Repository references:
+      <code>news_fetch.php</code> (<code>--search</code>, <code>--article</code>, <code>--lazy</code>),
+      <code>app/server_parts/map.py</code>,
+      <code>app/server_parts/handler_commands_b.py</code>,
+      <code>app/server_parts/handler_exa.py</code>.
+    </li>
+  </ul>
+</section>
+
+<footer>
+  Research only. No command implementation, prompt completion marker, or code
+  change was made as part of this document.
+</footer>
+</main>
+</body>
+</html>

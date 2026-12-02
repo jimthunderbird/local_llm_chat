@@ -1,0 +1,16 @@
+task.initial_research (completed) {
+  research only and save the research result into {directory_of_this_prompt}/../research/minimum_open_search.html {
+    The goal:
+    create a new command /minimum_open_search <question> {
+      - it will do something similar to exa and keenable, it will give direct answer from <question>
+      - ideally, the underlining calls should just use https://news.google.com/rss/search, is that enough? or should we add more apis to help?
+      - we need to consider news related questions and knowledge related questions:
+        - news related question: tell me in details jensen huang's congress hearing
+        - knowledge related questions: 
+          - what is a blackhole?
+          - what is elon musk's birthday?
+        - combo questions:
+          - i want to find a place to work with my laptop in chase center, san francisco, give me some suggestions
+    }
+  }
+}
