@@ -2059,7 +2059,7 @@ def search_game_place_summary(
         name, place_type, location, latitude, longitude
     )
     result = ornith_web_search(
-        query,
+        f"{query} summary_words=200",
         on_progress=on_progress,
         on_delta=on_delta,
         include_sources=False,

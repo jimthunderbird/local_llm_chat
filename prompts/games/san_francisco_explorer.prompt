@@ -3,6 +3,25 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.loading_bar (completed) {
+  in section "From Ornith Web Search", when waiting for the content to finish streaming, show a loading bar
+  do not show images yet, instead, after the streaming is done, show all the images and the content
+}
+
+task.number_of_words_of_summary (completed) {
+  please cap the number of words of the summary at 200 words
+}
+
+task.no_color_change_on_streaming (completed) {
+  when streaming the result from /ornith_web_search, use the normal wording, do not highlight and change the wording color  
+}
+
+task.remove_false_warning (completed) {
+  i found that often times, there is a summary available from /ornith_web_search, but i still see:
+  "No Ornith web search result was found for..."
+  please remove that
+}
+
 task.remove_redundant_section (completed) {
   seems like under the /ornith_web_search result summary, there is another section with duplicate information, please remove it
 }

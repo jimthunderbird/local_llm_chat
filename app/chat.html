@@ -3293,6 +3293,27 @@
   .map-web-detail ul { margin: 4px 0 8px 18px; padding: 0; }
   .map-web-detail li { margin: 2px 0; }
   .map-web-summary { margin-top: 8px; }
+  .map-web-loading-bar {
+    position: relative;
+    height: 4px;
+    margin: 8px 0 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: rgba(127,127,127,.18);
+  }
+  .map-web-loading-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 35%;
+    border-radius: 2px;
+    background: var(--accent-2);
+    animation: map-web-loading-sweep 1.1s ease-in-out infinite;
+  }
+  @keyframes map-web-loading-sweep {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+  }
   .map-source-more {
     display: inline-block;
     margin-top: 2px;
@@ -21863,7 +21884,11 @@ function renderGamePlaceWebSearch(item) {
         )
       );
     } else {
-      note.textContent = results.length ? "1 result" : "no results";
+      note.textContent = results.length
+        ? "1 result"
+        : (item.webSearchSummary || item.webSearchSummaryLoading
+          ? "summary"
+          : "no results");
     }
   } else {
     note.textContent = "not loaded";
@@ -21872,10 +21897,27 @@ function renderGamePlaceWebSearch(item) {
   head.appendChild(note);
   section.appendChild(head);
 
+  // While the Ornith summary is still streaming, show an indeterminate
+  // loading bar instead of the images and the summary text. Once streaming
+  // finishes, reveal all images and the rendered content at once.
+  const summaryPending = Boolean(
+    item.webSearchSummaryLoading
+    || (item.webSearchFetched
+      && !item.webSearchSummaryFetched
+      && !item.webSearchSummaryError)
+  );
+  if (summaryPending) {
+    const bar = document.createElement("div");
+    bar.className = "map-web-loading-bar";
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", "Loading Ornith web search content");
+    section.appendChild(bar);
+  }
+
   const images = Array.isArray(item.webSearchImages)
     ? item.webSearchImages.slice(0, 4)
     : [];
-  if (images.length) {
+  if (images.length && !summaryPending) {
     const gallery = document.createElement("div");
     gallery.className = "map-web-images";
     for (const src of images) {
@@ -21896,9 +21938,11 @@ function renderGamePlaceWebSearch(item) {
     section.appendChild(gallery);
   }
 
-  if (
-    item.webSearchSummaryLoading
-    || item.webSearchSummary
+  if (summaryPending) {
+    // Keep the streamed text hidden until the stream finishes.
+    item.webSearchSummaryEl = null;
+  } else if (
+    item.webSearchSummary
     || item.webSearchSummaryError
   ) {
     const summary = document.createElement("div");
@@ -21917,16 +21961,8 @@ function renderGamePlaceWebSearch(item) {
       });
       summary.appendChild(retry);
       item.webSearchSummaryEl = null;
-    } else if (item.webSearchSummary) {
-      if (item.webSearchSummaryLoading) {
-        summary.textContent = item.webSearchSummary;
-      } else {
-        summary.appendChild(renderMarkdown(item.webSearchSummary, true));
-      }
-      item.webSearchSummaryEl = summary;
     } else {
-      summary.classList.add("news-loading");
-      summary.textContent = `Streaming summary for ${searchLabel}…`;
+      summary.appendChild(renderMarkdown(item.webSearchSummary, true));
       item.webSearchSummaryEl = summary;
     }
     section.appendChild(summary);
@@ -21952,11 +21988,6 @@ function renderGamePlaceWebSearch(item) {
       retryGamePlaceWebSearch(item);
     });
     section.appendChild(retry);
-  } else if (item.webSearchFetched) {
-    const empty = document.createElement("div");
-    empty.className = "map-yelp-note-body";
-    empty.textContent = `No Ornith web search result was found for ${searchLabel}.`;
-    section.appendChild(empty);
   }
 
   newsBodyEl.appendChild(section);
