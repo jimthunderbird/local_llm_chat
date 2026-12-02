@@ -126,10 +126,10 @@ Endpoints:
                                   place modal's Local News section
     GET  /api/game_place_web_search
                                   ?name=<place>&type=<type>&location=<loc>
-                                  return Ornith web-search results for the
+                                  return minimum-open-search evidence for the
                                   explorer place modal
-    POST /api/game_place_summary  SSE: stream the Ornith summary for one
-                                  explorer place
+    POST /api/game_place_summary  SSE: stream the minimum-open-search summary
+                                  for one explorer place
     GET  /api/game_place_properties ?lat=<latitude>&lon=<longitude> list nearby
                                   for-sale and rental properties from the
                                   Zillow MCP server for the place modal

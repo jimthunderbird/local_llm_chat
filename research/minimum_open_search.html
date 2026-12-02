@@ -523,9 +523,11 @@ Condition / treatment filters:
   <p>
     Named-place questions were falling through to the knowledge path, where a
     broad or unrelated Wikipedia result could win. The command now has a
-    <code>location</code> intent for phrases such as “tell me about China
-    Basin, San Francisco” (including the common typo “abut”), “what is the
-    Eiffel Tower”, and “tell me about Chase Center”.
+    <code>location</code> intent for geographic areas and comma-qualified
+    places such as “tell me about China Basin, San Francisco” (including the
+    common typo “abut”), “tell me about China Basin”, and “tell me about
+    Mission Bay”. Landmarks with a direct encyclopedia article — Golden Gate
+    Bridge, the Eiffel Tower, Chase Center — stay in the knowledge route.
   </p>
   <p>
     The location route combines:<br>
@@ -536,6 +538,14 @@ Condition / treatment filters:
     Broad “List of …” pages are filtered out, and if the phrase turns out not to
     be a place the route falls back to the normal knowledge search.
   </p>
+  <p>
+    The provider fast-plan can mistake any “tell me about &lt;Capitalized
+    Words&gt;” phrase for a doctor name. The router now rejects place and
+    landmark phrases there, so “tell me about Golden Gate Bridge” cannot become
+    a provider search. A live test of that question returns the Golden Gate
+    Bridge Wikipedia summary through the knowledge route, not news and not a
+    doctor lookup.
+  </p>
   <p class="small muted">
     Live result for <code>tell me about china basin, san francisco</code>:
     6 evidence items — the OSM place (37.777180, -122.386683), McCovey Cove,
@@ -543,6 +553,150 @@ Condition / treatment filters:
     O’Doul Bridge. The synthesized answer describes China Basin as the bay
     section / neighborhood around Mission Creek, bounded by Oracle Park to the
     north and connecting to Mission Bay and SoMa.
+  </p>
+</section>
+
+<section>
+  <h3>2.8 Detailed knowledge questions: Golden Gate Bridge construction</h3>
+  <p>
+    The Wikipedia lead summary does not always contain the specific fact a
+    follow-up asks for. “When did Golden Gate Bridge start construction?”
+    matched the Golden Gate Bridge article, but the lead paragraph omitted the
+    construction date, so the model correctly said the evidence was
+    insufficient.
+  </p>
+  <p>
+    The knowledge route now detects detail/time/quantity cues
+    (<code>when did</code>, <code>what year</code>, <code>construction</code>,
+    <code>built</code>, <code>completed</code>, <code>opened</code>,
+    <code>height</code>, <code>length</code>, <code>cost</code>,
+    <code>designed</code>, etc.) and fetches the full plain-text Wikipedia
+    article. It removes the article-title words from the scoring tokens, expands
+    query terms with small synonym sets (for example start → began, commenced,
+    construction), and selects the highest-scoring paragraphs. The live result
+    includes the sentence “Construction began on January 5, 1933.”
+  </p>
+  <p class="small muted">
+    Live result for <code>when did Golden Gate Bridge start construction?</code>:
+    the knowledge route returns the Golden Gate Bridge summary plus four
+    relevant article paragraphs, including the construction start date and
+    opening/cost context. Simple definition questions such as “what is a black
+    hole?” still use only the lead summary, so the extra article fetch is paid
+    only when the question needs detail.
+  </p>
+</section>
+
+<section>
+  <h3>2.9 Latest software version questions: PHP</h3>
+  <p>
+    “What is the latest version of PHP?” contains the word “latest”, so it was
+    initially routed to Google News. News coverage did not reliably state the
+    current stable release, and the model correctly reported that the evidence
+    was insufficient.
+  </p>
+  <p>
+    The command now has a <code>latest_version</code> intent. It extracts the
+    product name, maps common aliases (php, python, node.js → nodejs, golang →
+    go, postgres → postgresql, etc.), and queries the free
+    <a href="https://endoflife.date/">endoflife.date</a> API at
+    <code>https://endoflife.date/api/{product}.json</code>. The newest release
+    cycle supplies the exact latest version, release date, support date, and
+    end-of-life date. Unknown products fall back to the normal news/knowledge
+    routes.
+  </p>
+  <p class="small muted">
+    Live result for <code>what is the latest version of php</code>: PHP
+    <strong>8.6.0</strong>, release cycle 8.6, released 2026-11-19, end of life
+    2030-12-31, supported until 2028-12-31; previous versions 8.5.13, 8.4.28,
+    and 8.3.37. The same source also answered Node.js 26.14.0 and PostgreSQL
+    19.0 in live tests.
+  </p>
+</section>
+
+<section>
+  <h3>2.10 Restaurant questions: Sam Wo Restaurant, San Francisco</h3>
+  <p>
+    “Samwo restaurant san francisco” was not treated as a named-place lookup,
+    so it produced no restaurant evidence. The command now has a
+    <code>restaurant</code> intent for a specific restaurant/cafe/bar, while
+    “find restaurants near …” and “best restaurants in …” remain place or combo
+    searches.
+  </p>
+  <p>
+    The route uses fuzzy Photon place search to resolve the restaurant name,
+    scores candidate names against the query while discounting location words,
+    then fetches the exact OSM object with <code>fetch_osm_restaurant()</code>
+    for address, cuisine, hours, phone, and website. It adds a Wikipedia
+    introduction when the restaurant has an article.<br>
+    <strong>Yelp is optional:</strong> if <code>YELP_API_KEY</code> or
+    <code>~/.yelp_api_key</code> is configured, the route also adds Yelp
+    rating, reviews, price, hours, and URL. With no key it silently uses OSM +
+    Wikipedia.
+  </p>
+  <p class="small muted">
+    Live result for <code>samwo restaurant san francisco</code>:
+    Sam Wo Restaurant, Chinese cuisine, 713 Clay Street, San Francisco, CA
+    94108; OpenStreetMap hours “We-Sa 11:00-20:00; Su-Mo 11:00-18:00”; website
+    <code>samworestaurant.com</code>; plus the Wikipedia introduction describing
+    the historic Chinatown restaurant.
+  </p>
+</section>
+
+<section>
+  <h3>2.11 Bare place-name queries: Evergreen Baptist Church</h3>
+  <p>
+    The explorer sends place-modal queries as “&lt;name&gt;, &lt;place
+    type&gt;, &lt;city&gt;”, for example
+    <code>Evergreen Baptist Church, Place Of Worship, San Francisco</code>.
+    Without a “tell me about” prefix, the router treated the whole string as a
+    knowledge query and returned an unrelated Baptist church article.
+  </p>
+  <p>
+    The router now recognizes a bare comma-separated place query, removes
+    generic place-type segments (<code>Place Of Worship</code>,
+    <code>Landmark</code>, <code>Church</code>, <code>Restaurant</code>,
+    <code>Place</code>, etc.), and sends “Evergreen Baptist Church, San
+    Francisco” to the location route. Nominatim resolves the exact OSM object,
+    and the route now enriches the location evidence with the object’s OSM tags:
+    name, amenity/type, religion, denomination, building, address, phone,
+    website, and opening hours when present.
+  </p>
+  <p class="small muted">
+    Live result for
+    <code>Evergreen Baptist Church, Place Of Worship, San Francisco</code>:
+    a Baptist Christian place of worship / church building at 3rd Street,
+    Bayview District, San Francisco, CA 94134, with coordinates and an
+    OpenStreetMap source. No Wikipedia article is required; the answer is
+    grounded in free OSM data.
+  </p>
+</section>
+
+<section>
+  <h3>2.12 Neighborhood context when a place has no Wikipedia page</h3>
+  <p>
+    Small churches, shops, and local landmarks often have an exact
+    OpenStreetMap object but no Wikipedia article. The Evergreen Baptist Church
+    answer previously ended with “no nearby Wikipedia pages are provided.”
+  </p>
+  <p>
+    The location route now falls back to surrounding context when no nearby
+    article mentions the place name:
+  </p>
+  <ol>
+    <li>Read the Nominatim address components (suburb/neighborhood/district,
+        city) from the geocoded place.</li>
+    <li>Search Wikipedia for “&lt;suburb&gt;, &lt;city&gt;” and add the first
+        standard article as <code>wikipedia_context</code>.</li>
+    <li>If that fails, add the nearest two nearby Wikipedia pages as context.</li>
+  </ol>
+  <p class="small muted">
+    Live result for
+    <code>Evergreen Baptist Church, Place Of Worship, San Francisco</code>:
+    the answer keeps the OSM facts (Baptist/Christian place of worship at
+    3rd Street, Bayview District, 94134) and now adds Wikipedia context for
+    <strong>Bayview–Hunters Point, San Francisco</strong> — the surrounding
+    neighborhood — without pretending the neighborhood article is the church’s
+    own page.
   </p>
 </section>
 
@@ -598,11 +752,25 @@ Condition / treatment filters:
         <td>Prefer narrow claims/SPARQL; CC0.</td>
       </tr>
       <tr>
+        <td>Latest software versions</td>
+        <td><a href="https://endoflife.date/">endoflife.date</a> release JSON API</td>
+        <td>Latest stable version, release date, support, and end-of-life dates.</td>
+        <td>Free, no key.</td>
+        <td>Alias product names carefully; fall back to news/knowledge for unknown products.</td>
+      </tr>
+      <tr>
         <td>Places</td>
         <td><code>app/server_parts/map.py</code>: Nominatim/Photon + Overpass + optional Yelp</td>
         <td>Nearby cafes, libraries, coworking, restaurants, hours.</td>
         <td>Free; Yelp optional key.</td>
         <td>Nominatim 1 req/s; Overpass quotas; ODbL attribution.</td>
+      </tr>
+      <tr>
+        <td>Restaurant details</td>
+        <td>Photon fuzzy place search + OSM <code>fetch_osm_restaurant</code> + Wikipedia intro + optional Yelp Fusion</td>
+        <td>Restaurant introduction, address, cuisine, hours, phone, website, rating.</td>
+        <td>OSM/Wikipedia free; Yelp optional key.</td>
+        <td>Yelp quota/key required; confirm hours with the restaurant.</td>
       </tr>
       <tr>
         <td>Doctors / providers</td>
@@ -677,7 +845,7 @@ Condition / treatment filters:
     can return:
   </p>
   <pre><code>{
-  "intent": "news | knowledge | location | place | combo | doctors",
+  "intent": "news | knowledge | location | latest_version | restaurant | place | combo | doctors",
   "entities": ["Jensen Huang", "congress hearing"],
   "time_window": "1d | 7d | 30d | none",
   "location": null | "Chase Center, San Francisco",
@@ -687,7 +855,9 @@ Condition / treatment filters:
     <li><strong>News:</strong> time words (“today”, “latest”, “hearing”, “release”), named events, or a recent date → Google News RSS.</li>
     <li><strong>Knowledge:</strong> “what is”, “who is”, “when was … born”, “where is”, definitions, history → Wikipedia + Wikidata.</li>
     <li><strong>Place:</strong> “near”, “around”, “in &lt;city&gt;”, “where can I …”, coordinates, venue names → geocode + Overpass.</li>
-    <li><strong>Location:</strong> “tell me about &lt;place&gt;”, “what is &lt;place&gt;”, or “where is &lt;place&gt;” when the phrase names a place → Wikipedia + OSM + nearby Wikipedia context.</li>
+    <li><strong>Location:</strong> “tell me about &lt;geographic area&gt;”, “what is &lt;geographic area&gt;”, or a bare/comma-qualified place such as “Evergreen Baptist Church, Place Of Worship, San Francisco” → cleaned place phrase + Wikipedia + OSM tags + neighborhood context when no direct article exists. Landmarks with a direct article stay in the knowledge route.</li>
+    <li><strong>Latest version:</strong> “latest/current version of &lt;software&gt;” → endoflife.date release API, with news/knowledge fallback.</li>
+    <li><strong>Restaurant:</strong> a specific restaurant/cafe/bar name → Photon + OSM details + Wikipedia introduction + optional Yelp.</li>
     <li><strong>Doctors:</strong> doctor/physician/specialist/surgeon wording plus a specialty, condition, or facility → existing NPPES/UCSF provider search.</li>
     <li><strong>Combo:</strong> place + recommendation, or person/event + “latest” → run two or three layers and merge evidence.</li>
   </ul>
@@ -935,6 +1105,17 @@ app/chat.html
       CMS National Plan and Provider Enumeration System (NPPES) API:
       <a href="https://npiregistry.cms.hhs.gov/api/">https://npiregistry.cms.hhs.gov/api/</a>
       — provider identity, specialty taxonomy, address, phone, and NPI records.
+    </li>
+    <li>
+      endoflife.date release API:
+      <a href="https://endoflife.date/api/php.json">https://endoflife.date/api/php.json</a>
+      and <a href="https://endoflife.date/api/all.json">https://endoflife.date/api/all.json</a>
+      — latest software versions, release dates, support, and end-of-life data.
+    </li>
+    <li>
+      Yelp Fusion v3 business search (optional, API key required):
+      <a href="https://docs.developer.yelp.com/reference/v3_business_search">https://docs.developer.yelp.com/reference/v3_business_search</a>
+      — rating, reviews, price, hours, phone, and business URL.
     </li>
     <li>
       Repository references:

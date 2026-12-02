@@ -1953,8 +1953,9 @@ def _game_web_place_images(
     query: str,
     primary_url: str = "",
     limit: int = 4,
+    pages: list[str] | None = None,
 ) -> list[str]:
-    """Return up to four place photos found through web-search result pages."""
+    """Return up to four place photos found through open-search evidence pages."""
     query = " ".join(str(query or "").split())
     if not query:
         return []
@@ -1985,16 +1986,17 @@ def _game_web_place_images(
         result = primary_images[:limit]
     else:
         accumulated = list(primary_images)
-        try:
-            photo_cards = ollama_web_search(
-                f"{query} photos",
-                ORNITH_WEB_SEARCH_MAX_RESULTS,
-                400,
-            )
-        except Exception:
-            photo_cards = []
-        for card in photo_cards:
-            link = str(card.get("url") or "").strip()
+        if pages is None:
+            try:
+                evidence_result = gather_evidence(f"tell me about {query}")
+                pages = [
+                    str(item.get("url") or "").strip()
+                    for item in evidence_result.get("evidence") or []
+                ]
+            except Exception:
+                pages = []
+        for link in pages:
+            link = str(link or "").strip()
             if not link or link == primary_url:
                 continue
             page_images = unique(
@@ -2034,11 +2036,11 @@ def _game_place_web_query(
     if not location:
         location = _game_place_location_name(latitude, longitude)
     parts = [name]
-    if place_type and place_type.casefold() not in {
-        "place",
-        "point",
-        "yes",
-    }:
+    if (
+        place_type
+        and place_type.casefold() not in {"place", "point", "yes"}
+        and place_type.casefold() not in name.casefold()
+    ):
         parts.append(place_type)
     if location and location.casefold() not in name.casefold():
         parts.append(location)
@@ -2074,26 +2076,51 @@ def search_game_place_summary(
     on_delta: Callable[[str], None] | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Stream the /ornith_web_search summary for a place-modal query."""
+    """Stream a minimum-open-search summary for a place-modal query."""
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
-    result = ornith_web_search(
-        f"{query} summary_words=150",
-        on_progress=on_progress,
-        on_delta=on_delta,
-        include_sources=True,
+    try:
+        evidence_result = gather_evidence(
+            f"tell me about {query}",
+            on_progress=on_progress,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"Minimum open search failed: {exc}") from exc
+    evidence = evidence_result.get("evidence") or []
+    if not evidence:
+        raise RuntimeError(
+            "Minimum open search found no evidence for this place."
+        )
+    prompt = (
+        "Write a concise introduction of this place for a map explorer. "
+        "Use only the evidence below and answer in at most 150 words.\n\n"
+        + str(evidence_result.get("prompt") or "")
     )
-    answer = str(result.get("answer") or "")
-    summary, separator, sources = answer.partition("\n\nSources:")
-    answer = _cap_summary_words(summary) + (separator + sources if separator else "")
+    metrics: dict = {}
+    try:
+        answer = chat.stream_answer(
+            prompt,
+            model=MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
+            metrics=metrics,
+            emit=on_delta,
+            think=False,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Minimum open search summary generation failed: {exc}"
+        ) from exc
+    summary = _cap_summary_words(answer)
+    sources = str(evidence_result.get("sources") or "").strip()
+    if sources:
+        summary = summary + "\n\n" + sources
     return {
         "query": query,
         "place_name": name,
         "place_type": place_type,
         "location": location,
-        "answer": answer,
-        "results": result.get("results") or [],
+        "answer": summary,
+        "results": evidence,
     }
 
 
@@ -2105,27 +2132,27 @@ def search_game_place_web_search(
     longitude: float | None = None,
     limit: int | None = None,
 ) -> dict:
-    """Search Ornith web search for a place-modal query.
+    """Search the minimum-open-search evidence for a place-modal query.
 
-    The query follows ``/ornith_web_search <place name>, <place type>,
-    <location>``.
-    Location is taken from the caller when it already has one, otherwise it is
-    reverse-geocoded from the marker coordinate.
+    The query follows ``/minimum_open_search tell me about <place name>,
+    <place type>, <location>``. Location is taken from the caller when it
+    already has one, otherwise it is reverse-geocoded from the marker
+    coordinate.
     """
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
     result_limit = 3 if limit is None else int(limit)
-    cards = ollama_web_search(
-        query,
-        max(1, min(result_limit, 10)),
-        ORNITH_WEB_SEARCH_CONTENT_WORDS,
-    )
+    try:
+        evidence_result = gather_evidence(f"tell me about {query}")
+    except Exception as exc:
+        raise RuntimeError(f"Minimum open search failed: {exc}") from exc
+    evidence = evidence_result.get("evidence") or []
     results: list[dict] = []
-    for card in cards:
-        link = str(card.get("url") or "").strip()
-        content = str(card.get("content") or "").strip()
-        title = str(card.get("title") or link or "Result").strip()
+    for item in evidence:
+        link = str(item.get("url") or "").strip()
+        content = " ".join(str(item.get("text") or "").split())
+        title = str(item.get("title") or link or "Result").strip()
         if not link and not content:
             continue
         results.append(
@@ -2135,17 +2162,22 @@ def search_game_place_web_search(
                 "site": urlparse(link).netloc if link else "",
                 "summary": content[:400].rstrip(),
                 "details": content,
-                "published": "",
+                "published": str(item.get("published") or "").strip(),
             }
         )
+        if len(results) >= max(1, min(result_limit, 10)):
+            break
     primary_url = str(results[0].get("link") or "") if results else ""
-    images = _game_web_place_images(query, primary_url=primary_url, limit=4)
+    pages = [str(item.get("url") or "").strip() for item in evidence]
+    images = _game_web_place_images(
+        query, primary_url=primary_url, limit=4, pages=pages
+    )
     return {
         "query": query,
         "place_name": name,
         "place_type": place_type,
         "location": location,
-        "results": [dict(card) for card in results],
+        "results": results,
         "images": images,
     }
 
@@ -2284,11 +2316,9 @@ def search_game_place_news(
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import _read_news_ndjson
-from .ornith_web_search import (
-    ORNITH_WEB_SEARCH_CONTENT_WORDS,
-    ORNITH_WEB_SEARCH_MAX_RESULTS,
-    ollama_web_search,
-    ornith_web_search,
+from .minimum_open_search import (
+    MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
+    gather_evidence,
 )
 from .core import SCRIPT_DIR
 from .map import GAMES_DIR, GAME_DATA_DIR, GAME_DATA_LOCK, GAME_NEARBY_CACHE, GAME_NEARBY_CACHE_LOCK, GAME_NEARBY_CACHE_MAX_ITEMS, GAME_NEARBY_CACHE_TTL_SECONDS, GAME_NEWS_CACHE, GAME_NEWS_CACHE_LOCK, GAME_NEWS_CACHE_MAX_ITEMS, GAME_NEWS_CACHE_TTL_SECONDS, GAME_PLACE_CACHE, GAME_PLACE_CACHE_LOCK, GAME_PLACE_CACHE_MAX_ITEMS, GAME_PLACE_CACHE_TTL_SECONDS, GAME_START_LOCATIONS, GAME_WEBSITE_CACHE, GAME_WEBSITE_CACHE_LOCK, GAME_WEBSITE_CACHE_MAX_ITEMS, GAME_WEBSITE_CACHE_TTL_SECONDS, GAME_WEBSITE_MAX_BYTES, GAME_WEBSITE_MAX_CHARS, GAME_WEBSITE_MAX_PARAGRAPHS, MAP_USER_AGENT, NOMINATIM_REVERSE_URL, OSM_RESTAURANT_TYPES, OVERPASS_API_URLS, PHOTON_SEARCH_URL, _geocode_viewbox, _haversine_meters, _map_distance, _map_plain_text, _osm_coordinates, _osm_hours_summary, _osm_tag_text, geocode_locations, search_wikipedia_nearby

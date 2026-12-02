@@ -1,3 +1,39 @@
+task.more_location_details_when_wiki_is_missing (completed) {
+  question: Evergreen Baptist Church, Place Of Worship, San Francisco
+  - the answer is great except: No nearby Wikipedia pages are provided in the evidence for additional context...
+  please find a systematic way to gather more details when wiki pages are missing
+}
+
+task.locatoin_question_answer_missing (completed) {
+  question: Evergreen Baptist Church, Place Of Worship, San Francisco
+  output: I cannot provide an answer to this question.
+  please fix it in a systematic way, remember, we must use free tools!
+}
+
+task.restaurant_based_question (completed) {
+  question: samwo restaurant san francisco
+  expect: would like to get the restaurant's introduction, its address and open hour, can we use yelp on this or do you have any recommendations?
+  please fix it in a systematic way
+}
+
+task.latest_version (completed) {
+  question: what is the latest version of php
+  output: Based on the evidence provided, there is no information about the latest version of PHP....
+  please fix it in a systematic way
+}
+
+task.more_detail_question (completed) {
+  question: when did Golden Gate Bridge start construction?
+  output: Based on the evidence provided, I cannot answer when the Golden Gate Bridge started construction. ...
+  please fix it in a systematic way
+}
+
+task.tell_me_about (completed) {
+  question: tell me about Golden Gate Bridge
+  expect: this should be a knowledge type of question and should not be a news related question
+  please fix it in a systematic way
+}
+
 task.support_location (completed) {
   question: tell me abut china basin, san francisco
   output: I don't have any evidence about China Basin, San Francisco in the provided materials. ...

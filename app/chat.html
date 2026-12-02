@@ -21282,8 +21282,8 @@ function ensureGamePlaceNews(item) {
     });
 }
 
-/* The explorer place modal adds a "From Ornith Web Search" section. It asks the server for
- * /exa search <place name>, <place type>, <location> results. */
+/* The explorer place modal adds a "From Minimum Open Search" section. It asks the server for
+ * /minimum_open_search evidence for <place name>, <place type>, <location>. */
 function ensureGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
   if (item.webSearchFetched || item.webSearchLoading) return;
@@ -21928,7 +21928,7 @@ function renderGamePlaceWebSearch(item) {
   const head = document.createElement("div");
   head.className = "map-yelp-head";
   const label = document.createElement("span");
-  label.textContent = "From Ornith Web Search";
+  label.textContent = "From Minimum Open Search";
   head.appendChild(label);
 
   const note = document.createElement("span");
@@ -21960,7 +21960,7 @@ function renderGamePlaceWebSearch(item) {
   head.appendChild(note);
   section.appendChild(head);
 
-  // While the Ornith summary is still streaming, show a battery-style progress
+  // While the minimum open search summary is still streaming, show a battery-style progress
   // bar with a 0-100% readout instead of the images and the summary text. Once
   // streaming finishes, reveal all images and the rendered content at once.
   const summaryPending = Boolean(
@@ -21975,7 +21975,7 @@ function renderGamePlaceWebSearch(item) {
     battery.setAttribute("role", "progressbar");
     battery.setAttribute("aria-valuemin", "0");
     battery.setAttribute("aria-valuemax", "100");
-    battery.setAttribute("aria-label", "Ornith summary progress");
+    battery.setAttribute("aria-label", "Minimum open search summary progress");
 
     const batteryBody = document.createElement("div");
     batteryBody.className = "map-web-battery-body";
@@ -22058,12 +22058,12 @@ function renderGamePlaceWebSearch(item) {
   if (item.webSearchLoading) {
     const loading = document.createElement("div");
     loading.className = "news-loading";
-    loading.textContent = `Searching Ornith web search for ${searchLabel}…`;
+    loading.textContent = `Searching minimum open search for ${searchLabel}…`;
     section.appendChild(loading);
   } else if (item.webSearchError) {
     const error = document.createElement("div");
     error.className = "map-yelp-note-body";
-    error.textContent = `Ornith web search could not be loaded: ${item.webSearchError}`;
+    error.textContent = `Minimum open search could not be loaded: ${item.webSearchError}`;
     section.appendChild(error);
     const retry = document.createElement("button");
     retry.type = "button";
@@ -22081,7 +22081,7 @@ function renderGamePlaceWebSearch(item) {
 }
 
 function renderGamePlaceSources(item) {
-  // The explorer place modal shows Ornith web search results and the place's
+  // The explorer place modal shows minimum open search evidence and the place's
   // own website address. Other /map cards keep their existing layout.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
