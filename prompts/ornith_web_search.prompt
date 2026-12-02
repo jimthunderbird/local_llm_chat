@@ -1,0 +1,45 @@
+search_model: ollama local model ornith-1.5:9b
+summary_model: ollama local model ornith-1.5:35b
+
+task.bug.weird_characters (completed) {
+  question: /ornith_web_search samwo restaurant chinatown sf
+  answer: ...Sam Wo's most-storied dish is the barbecue pork noodle roll, which in 2025 costs just 8andisservedwithasideofspicymustard.Otherrecommendeditemsincludeduckmeatfriedriceat18 ...
+  - why would there be a super long word: 8andisservedwithasideofspicymustard.Otherrecommendeditemsincludeduckmeatfriedriceat18?
+  please fix it in a systematic way
+}
+
+task.list_sources_for_summary (completed) {
+  reference task.return_summary:
+  - at the end of the summary, list all 3 source urls
+}
+
+task.return_summary (completed) {
+  reference task.cap_content_length:
+  - after getting the result text, return a summary of 255 words using {summary_model}
+}
+
+task.cap_content_length (completed) {
+  reference task.do_not_truncate_excerpts:
+  - for each one of the 3 results, cap the content length to 400 words each!
+}
+
+task.do_not_truncate_excerpts (completed) {
+  - do not return summary, just return the result
+  - Limits results to 3 and excerpts, no maximum characters cap!
+}
+
+task.no_summary (completed) {
+  - do not return summary, just return the result
+  - Limits results to 3 and excerpts to 500 characters.
+}
+
+task.speedup (completed) {
+  this command takes a long time: /ornith_web_search jensen huang's scandal 
+  please speed it up in a generic and systematic way
+}
+
+task (completed) {
+  create command: /ornith_web_search <keyword> {
+    use {search_model}'s built-in web_search tool to search <keyword> and return me a summary, thinking mode should be off
+  }  
+}

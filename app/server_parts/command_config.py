@@ -35,6 +35,7 @@ COMMAND_ARGUMENTS = {
     "/keenable",
     "/brightdata_image_search",
     "/brightdata_search",
+    "/ornith_web_search",
     "/google_ai_image_search",
     "/claude_university",
     "/sat",

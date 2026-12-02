@@ -149,6 +149,7 @@ WEB_COMMANDS = {
     "/keenable": "answer a question from fresh Keenable MCP web-search results: /keenable ask <question>",
     "/brightdata_image_search": "reverse-image search a local image through a temporary Cloudflare tunnel, Google Lens, and the Bright Data MCP server: /brightdata_image_search imagedata <local_image_filepath>",
     "/brightdata_search": "summarize the top 3 Bright Data search results for a keyword and show their URLs/excerpts: /brightdata_search <keyword>",
+    "/ornith_web_search": "search the web with Ornith's built-in web_search tool, stream a 255-word summary from ornith-1.5:35b, and list the source URLs: /ornith_web_search <keyword>",
     "/google_ai_image_search": "upload a local image into Google AI Mode in headless Chrome, press Enter in the textbox, and show the result: /google_ai_image_search <local_image_filepath>",
     "/claude_university": "ask about Claude using https://claude.com/ and https://academy.claude.com/ as the source of truth; /claude_university off returns to normal chat",
     "/sat": "ask an SAT math question using the PineSAT question bank and local model; /sat off returns to normal chat",
