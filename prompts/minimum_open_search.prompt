@@ -1,4 +1,24 @@
-task.contact_info_missing {
+task.ollama_search_result_matching (completed) {
+  please come up with comparable and competitive answers with /ornith_web_search <question> for the following testing quetions set:
+  do not use /ornith_web_search
+  questions {
+    - Evergreen Baptist Church, Place Of Worship, San Francisco
+    - samwo restaurant san francisco
+    - where is open ai's office?
+    - i want to find some doctors from ucsf focusing on lung cancer surgery
+    - when did Golden Gate Bridge start construction?
+    - what is the latest version of php
+    - what is elon musk's birthday?
+    - tell me in details jensen huang's congress hearing
+  }
+}
+
+task.speedup (completed) {
+  reference task.contact_info_missing:
+  - the information is fine but takes a long time to load, is it possible to speed it up? ideally by 50%
+}
+
+task.contact_info_missing (completed) {
   reference task.more_location_details_when_wiki_is_missing:
   - can we find a systematic way to get the place's contact info when no direct-related wikipedia pages are found?
 }
@@ -66,12 +86,12 @@ task.initial_research (completed) {
       - it will do something similar to exa and keenable, it will give direct answer from <question>
       - ideally, the underlining calls should just use https://news.google.com/rss/search, is that enough? or should we add more apis to help?
       - we need to consider news related questions and knowledge related questions:
-        - news related question: tell me in details jensen huang's congress hearing
-        - knowledge related questions: 
-          - what is a blackhole?
-          - what is elon musk's birthday?
-        - combo questions:
-          - i want to find a place to work with my laptop in chase center, san francisco, give me some suggestions
+      - news related question: tell me in details jensen huang's congress hearing
+      - knowledge related questions:
+      - what is a blackhole?
+      - what is elon musk's birthday?
+      - combo questions:
+      - i want to find a place to work with my laptop in chase center, san francisco, give me some suggestions
     }
   }
 }

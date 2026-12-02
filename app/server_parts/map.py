@@ -271,6 +271,7 @@ def geocode_locations(
     viewbox: object = None,
     bounded: bool = False,
     countrycodes: object = None,
+    extratags: bool = False,
 ) -> list[dict]:
     """Resolve a place name to a list of OpenStreetMap Nominatim matches.
 
@@ -296,6 +297,7 @@ def geocode_locations(
         normalized_viewbox,
         normalized_bounded,
         normalized_countries,
+        bool(extratags),
     )
     now = time.time()
     with MAP_GEOCODE_CACHE_LOCK:
@@ -316,6 +318,8 @@ def geocode_locations(
         params["bounded"] = 1
     if normalized_countries:
         params["countrycodes"] = normalized_countries
+    if extratags:
+        params["extratags"] = 1
 
     try:
         response = requests.get(
@@ -358,6 +362,11 @@ def geocode_locations(
                 "osm_type": str(match.get("osm_type") or ""),
                 "osm_id": match.get("osm_id"),
                 "address": address if isinstance(address, dict) else {},
+                "extratags": (
+                    match.get("extratags")
+                    if isinstance(match.get("extratags"), dict)
+                    else {}
+                ),
             }
         )
 
@@ -371,12 +380,12 @@ def geocode_locations(
         MAP_GEOCODE_CACHE[cache_key] = (now, [dict(item) for item in results])
     return results
 
-def geocode_location(location: str) -> dict:
+def geocode_location(location: str, *, extratags: bool = False) -> dict:
     """Resolve a place name to coordinates with OpenStreetMap Nominatim."""
     location = " ".join(str(location or "").split())
     if not location:
         raise RuntimeError("Missing location")
-    results = geocode_locations(location, 1)
+    results = geocode_locations(location, 1, extratags=extratags)
     if not results:
         raise RuntimeError(f"No location matched {location!r}.")
     result = results[0]

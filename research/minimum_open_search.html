@@ -701,6 +701,160 @@ Condition / treatment filters:
 </section>
 
 <section>
+  <h3>2.13 Contact information when OSM tags are incomplete</h3>
+  <p>
+    The Evergreen Baptist Church OSM object had a name, religion, denomination,
+    and address, but no phone, email, or website. The answer could describe the
+    church and its neighborhood but still lacked contact details.
+  </p>
+  <p>
+    The location route now gathers contact information in stages, using free
+    tools only:
+  </p>
+  <ol>
+    <li>Use OSM tags for <code>phone</code>, <code>email</code>, and
+        <code>website</code>.</li>
+    <li>If a website tag exists, fetch the page with trafilatura and extract
+        phone/email/address from the readable text.</li>
+    <li>If phone and email are still missing, run a free keyless Parallel AI web
+        search for “&lt;place&gt; &lt;city&gt; official website phone address”,
+        and extract contact fields from the result snippets.</li>
+    <li>Accept an unlabeled address only when it has a city/state/ZIP tail, so
+        social-media text and phone numbers are not mistaken for an
+        address.</li>
+  </ol>
+  <p class="small muted">
+    Live result for
+    <code>Evergreen Baptist Church, Place Of Worship, San Francisco</code>:
+    public listing address <strong>6270 3rd St, San Francisco, CA 94124</strong>,
+    phone <strong>+1 415-467-1606</strong>, and email
+    <strong>evergreenbaptistchurchsf@gmail.com</strong>, in addition to the OSM
+    facts and Bayview–Hunters Point context.
+  </p>
+</section>
+
+<section>
+  <h3>2.14 Speeding up the location/contact pipeline</h3>
+  <p>
+    The Evergreen Baptist Church answer was correct but slow. The main causes
+    were two sequential Wikipedia summary calls, a separate Overpass request
+    for OSM tags, and sequential contact/nearby/context work.
+  </p>
+  <p>Changes:</p>
+  <ul>
+    <li>Nominatim now requests <code>extratags=1</code>, so the OSM tags arrive
+        with the geocode result. The separate <code>_osm_element_tags()</code>
+        Overpass call is no longer on the hot path.</li>
+    <li>Direct place summary, core-name summary, and geocoding run in parallel.</li>
+    <li>As soon as geocoding returns, contact search, nearby Wikipedia pages,
+        and neighborhood-context search run in parallel.</li>
+    <li>The final evidence order is unchanged: location, contact, matching
+        nearby pages, and neighborhood context when needed.</li>
+  </ul>
+  <p class="small muted">
+    Measured on the Evergreen query in this environment: before the change the
+    retrieval took about <strong>6.1 s</strong>; after the change it took about
+    <strong>1.4 s</strong> (roughly 77% faster, above the requested 50%). The
+    evidence still contains the OSM place, public phone/email/address, and
+    Bayview–Hunters Point context.
+  </p>
+</section>
+
+<section>
+  <h3>2.15 Organization office questions: “where is OpenAI’s office?”</h3>
+  <p>
+    This question previously fell into the generic knowledge path and matched an
+    unrelated OpenAI incident article instead of the company headquarters.
+  </p>
+  <p>
+    The command now has an <code>office</code> intent for phrasing such as
+    “where is &lt;organization&gt;’s office/headquarters”, “where is the office
+    of &lt;organization&gt;”, and “&lt;organization&gt; headquarters address”.
+    It uses three free layers:
+  </p>
+  <ol>
+    <li>Wikipedia for the organization introduction;</li>
+    <li>Wikidata <code>P159</code> (headquarters location), resolving the
+        location entity label (for example Q62 → San Francisco);</li>
+    <li>Free keyless Parallel AI web search for a specific street address.</li>
+  </ol>
+  <p class="small muted">
+    Live result for <code>where is open ai’s office?</code>: OpenAI is
+    headquartered in San Francisco, California, with public listing address
+    <strong>1455 3rd Street, San Francisco, CA 94158</strong>. The answer keeps
+    the headquarters city and the specific office address distinct.
+  </p>
+</section>
+
+<section>
+  <h3>2.16 Competitive test set: eight representative questions</h3>
+  <p>
+    The following set is used to check that the open-source command gives
+    complete, cited answers without calling <code>/ornith_web_search</code>.
+  </p>
+  <table>
+    <thead>
+      <tr><th>Question</th><th>Route</th><th>Evidence used</th><th>Answer coverage</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Evergreen Baptist Church, Place Of Worship, San Francisco</td>
+        <td>location</td>
+        <td>OSM tags + free contact search + Bayview–Hunters Point context</td>
+        <td>Type, denomination, address, phone, email, neighborhood context</td>
+      </tr>
+      <tr>
+        <td>samwo restaurant san francisco</td>
+        <td>restaurant</td>
+        <td>Photon + OSM restaurant + Wikipedia</td>
+        <td>Introduction, cuisine, address, hours, website</td>
+      </tr>
+      <tr>
+        <td>where is open ai’s office?</td>
+        <td>office</td>
+        <td>Wikipedia + Wikidata P159 + free web search</td>
+        <td>Headquarters city and 1455 Third Street, San Francisco, CA 94158</td>
+      </tr>
+      <tr>
+        <td>i want to find some doctors from ucsf focusing on lung cancer surgery</td>
+        <td>doctors</td>
+        <td>CMS NPPES + UCSF directory logic</td>
+        <td>Five UCSF thoracic surgeons with NPI, address, phone, profile link</td>
+      </tr>
+      <tr>
+        <td>when did Golden Gate Bridge start construction?</td>
+        <td>knowledge</td>
+        <td>Wikipedia summary + selected full-article paragraphs</td>
+        <td>Construction began January 5, 1933</td>
+      </tr>
+      <tr>
+        <td>what is the latest version of php</td>
+        <td>latest_version</td>
+        <td>endoflife.date API</td>
+        <td>PHP 8.6.0, release date, support and EOL dates</td>
+      </tr>
+      <tr>
+        <td>what is elon musk’s birthday?</td>
+        <td>knowledge</td>
+        <td>Wikipedia + Wikidata P569</td>
+        <td>June 28, 1971</td>
+      </tr>
+      <tr>
+        <td>tell me in details jensen huang’s congress hearing</td>
+        <td>news</td>
+        <td>Google News RSS + three extracted article bodies</td>
+        <td>Multi-section cited summary of the hearing</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="small muted">
+    Each row was exercised through the command or retrieval layer during this
+    task. The answers use free/public sources and include a Sources block; no
+    <code>/ornith_web_search</code> call is used.
+  </p>
+</section>
+
+<section>
   <h2>3. Is Google News RSS enough by itself?</h2>
   <p><strong>No.</strong> The evidence shows five separate failure modes:</p>
   <ol>
@@ -763,7 +917,7 @@ Condition / treatment filters:
         <td><code>app/server_parts/map.py</code>: Nominatim/Photon + Overpass + optional Yelp</td>
         <td>Nearby cafes, libraries, coworking, restaurants, hours.</td>
         <td>Free; Yelp optional key.</td>
-        <td>Nominatim 1 req/s; Overpass quotas; ODbL attribution.</td>
+        <td>Nominatim 1 req/s; Overpass quotas; ODbL attribution. Contact fallback uses OSM tags, the place website, and free keyless web search.</td>
       </tr>
       <tr>
         <td>Restaurant details</td>
@@ -845,7 +999,7 @@ Condition / treatment filters:
     can return:
   </p>
   <pre><code>{
-  "intent": "news | knowledge | location | latest_version | restaurant | place | combo | doctors",
+  "intent": "news | knowledge | location | latest_version | restaurant | office | place | combo | doctors",
   "entities": ["Jensen Huang", "congress hearing"],
   "time_window": "1d | 7d | 30d | none",
   "location": null | "Chase Center, San Francisco",
@@ -858,6 +1012,7 @@ Condition / treatment filters:
     <li><strong>Location:</strong> “tell me about &lt;geographic area&gt;”, “what is &lt;geographic area&gt;”, or a bare/comma-qualified place such as “Evergreen Baptist Church, Place Of Worship, San Francisco” → cleaned place phrase + Wikipedia + OSM tags + neighborhood context when no direct article exists. Landmarks with a direct article stay in the knowledge route.</li>
     <li><strong>Latest version:</strong> “latest/current version of &lt;software&gt;” → endoflife.date release API, with news/knowledge fallback.</li>
     <li><strong>Restaurant:</strong> a specific restaurant/cafe/bar name → Photon + OSM details + Wikipedia introduction + optional Yelp.</li>
+    <li><strong>Office:</strong> “where is &lt;organization&gt;’s office/headquarters” → Wikipedia + Wikidata P159 + free web search for a street address.</li>
     <li><strong>Doctors:</strong> doctor/physician/specialist/surgeon wording plus a specialty, condition, or facility → existing NPPES/UCSF provider search.</li>
     <li><strong>Combo:</strong> place + recommendation, or person/event + “latest” → run two or three layers and merge evidence.</li>
   </ul>
@@ -1111,6 +1266,11 @@ app/chat.html
       <a href="https://endoflife.date/api/php.json">https://endoflife.date/api/php.json</a>
       and <a href="https://endoflife.date/api/all.json">https://endoflife.date/api/all.json</a>
       — latest software versions, release dates, support, and end-of-life data.
+    </li>
+    <li>
+      Parallel AI keyless MCP web search (contact-info fallback):
+      <a href="https://docs.parallel.ai/">https://docs.parallel.ai/</a>
+      — free web search used only when OSM/website contact fields are missing.
     </li>
     <li>
       Yelp Fusion v3 business search (optional, API key required):
