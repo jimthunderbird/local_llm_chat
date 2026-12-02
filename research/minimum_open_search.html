@@ -415,6 +415,135 @@
     synthesizes across sources. Paywalled sources must be skipped or cited only
     by headline, never treated as if their body was read.
   </p>
+
+  <h3>2.6 Doctor search extension: UCSF lung-cancer surgery</h3>
+  <p>
+    The command was extended with a <code>doctors</code> intent that reuses the
+    repository’s existing provider-directory logic. Live test:
+  </p>
+  <pre><code>Question:
+  i want to find some doctors from ucsf focusing on lung cancer surgery
+
+Fast plan:
+  specialty = Surgery
+  facility = UCSF
+  keywords = lung
+
+Smart specialty:
+  Thoracic Surgery
+
+Provider source:
+  CMS NPPES registry
+
+Condition / treatment filters:
+  condition tokens: focusing, lung, cancer
+  modality: surgery</code></pre>
+  <p>
+    The search returned five UCSF thoracic-surgery records. This is the actual
+    result saved from the live <code>/minimum_open_search</code> run:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>Doctor</th>
+        <th>Specialty</th>
+        <th>Address</th>
+        <th>Phone</th>
+        <th>NPI</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>BRITTANY GABRIELLA ABT, MD</strong></td>
+        <td>Transplant Surgery; Thoracic Surgery (Cardiothoracic Vascular Surgery) (primary)</td>
+        <td>400 PARNASSUS AVE STE A-501, SAN FRANCISCO, CA 941432202</td>
+        <td>415-353-1606</td>
+        <td><a href="https://npiregistry.cms.hhs.gov/provider-view/1447754379">1447754379</a></td>
+      </tr>
+      <tr>
+        <td><strong>PALASH AIYER, MD</strong></td>
+        <td>Thoracic Surgery (Cardiothoracic Vascular Surgery) (primary)</td>
+        <td>1825 4TH ST, SAN FRANCISCO, CA 941432350</td>
+        <td>415-476-3501</td>
+        <td><a href="https://npiregistry.cms.hhs.gov/provider-view/1649832213">1649832213</a></td>
+      </tr>
+      <tr>
+        <td><strong>RAMIN E BEYGUI, MD</strong></td>
+        <td>Thoracic Surgery (Cardiothoracic Vascular Surgery) (primary)</td>
+        <td>500 PARNASSUS AVE STE 110, SAN FRANCISCO, CA 941432203</td>
+        <td>415-353-8890</td>
+        <td><a href="https://npiregistry.cms.hhs.gov/provider-view/1750315297">1750315297</a></td>
+      </tr>
+      <tr>
+        <td><strong>MARKO BOSKOVSKI, M.D.</strong></td>
+        <td>Thoracic Surgery (Cardiothoracic Vascular Surgery) (primary)</td>
+        <td>400 PARNASSUS AVE STE 501, SAN FRANCISCO, CA 941432202</td>
+        <td>415-353-1616</td>
+        <td><a href="https://npiregistry.cms.hhs.gov/provider-view/1194084863">1194084863</a></td>
+      </tr>
+      <tr>
+        <td><strong>BIANCA BROMBERGER, M.D.</strong></td>
+        <td>Thoracic Surgery (Cardiothoracic Vascular Surgery); Surgery (primary)</td>
+        <td>400 PARNASSUS AVE, SAN FRANCISCO, CA 941432202</td>
+        <td>415-353-8890</td>
+        <td><a href="https://npiregistry.cms.hhs.gov/provider-view/1720473127">1720473127</a></td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="callout warn">
+    <strong>Important caveat:</strong> the NPPES fallback kept the wider
+    thoracic-surgery list because no record matched every condition token
+    (<code>focusing</code>, <code>lung</code>, <code>cancer</code>) together
+    with the surgery modality. The records confirm thoracic-surgery specialty,
+    not an individually verified lung-cancer subspecialty focus, current
+    network status, or availability. The answer must say so instead of
+    overstating the evidence.
+  </div>
+  <p>
+    The doctor intent must copy names exactly from the evidence. An earlier
+    run rewrote “RAMIN E BEYGUI” as “Rino Beygui”; the prompt and evidence now
+    label the exact provider name explicitly, and the live retest preserved
+    all five names, credentials, NPIs, and profile links.
+  </p>
+  <p>
+    The production implementation is intentionally generic rather than tied to
+    this example. It detects provider-search intent from doctor/physician/
+    specialist/surgeon wording, a named doctor, or a medical specialty plus an
+    explicit search cue and facility/location/condition. Plain definition
+    questions such as “what is a doctor?” or “what is a hospital?” stay in the
+    knowledge route. When the facility is UCSF, the existing UCSF directory
+    supplement can add current specialists who are missing from NPPES or
+    registered under a broader taxonomy; the supplement is a no-op for other
+    facilities and for named-doctor lookups.
+  </p>
+</section>
+
+<section>
+  <h3>2.7 Location questions: “tell me about China Basin, San Francisco”</h3>
+  <p>
+    Named-place questions were falling through to the knowledge path, where a
+    broad or unrelated Wikipedia result could win. The command now has a
+    <code>location</code> intent for phrases such as “tell me about China
+    Basin, San Francisco” (including the common typo “abut”), “what is the
+    Eiffel Tower”, and “tell me about Chase Center”.
+  </p>
+  <p>
+    The location route combines:<br>
+    <strong>Wikipedia summary</strong> (direct place article when one exists) +
+    <strong>Nominatim/OpenStreetMap</strong> (canonical place name and
+    coordinates) + <strong>nearby Wikipedia pages</strong> (context such as
+    China Basin Park, McCovey Cove, Mission Bay, and the Lefty O’Doul Bridge).
+    Broad “List of …” pages are filtered out, and if the phrase turns out not to
+    be a place the route falls back to the normal knowledge search.
+  </p>
+  <p class="small muted">
+    Live result for <code>tell me about china basin, san francisco</code>:
+    6 evidence items — the OSM place (37.777180, -122.386683), McCovey Cove,
+    Mission Bay, 2nd and King station, China Basin Landing, and the Lefty
+    O’Doul Bridge. The synthesized answer describes China Basin as the bay
+    section / neighborhood around Mission Creek, bounded by Oracle Park to the
+    north and connecting to Mission Bay and SoMa.
+  </p>
 </section>
 
 <section>
@@ -476,6 +605,13 @@
         <td>Nominatim 1 req/s; Overpass quotas; ODbL attribution.</td>
       </tr>
       <tr>
+        <td>Doctors / providers</td>
+        <td>Existing provider search in <code>directory_anthem.py</code>: CMS NPPES registry, UCSF directory, condition/modality filters</td>
+        <td>Doctors by specialty, facility, condition, or treatment.</td>
+        <td>Free, no key.</td>
+        <td>NPPES/UCSF data may lag; confirm subspecialty, network, and availability with the provider.</td>
+      </tr>
+      <tr>
         <td>Long-tail / subjective fallback</td>
         <td>Existing Keenable, Ornith web search, Parallel AI, or Exa</td>
         <td>Reviews, “best laptop-friendly”, obscure or very recent web context.</td>
@@ -487,10 +623,10 @@
 
   <div class="callout good">
     <strong>Decision:</strong> do not add a new paid search API for v1.
-    Build the command on four free sources (News RSS, Wikipedia, Wikidata, OSM)
-    and reuse the repository’s existing article extractor, map code, and
-    Online-engine fallbacks. Re-evaluate paid sources only after measuring
-    failure rates.
+    Build the command on free sources (News RSS, Wikipedia, Wikidata, OSM) plus
+    the existing free provider directory (CMS NPPES/UCSF), and reuse the
+    repository’s existing article extractor, map code, and Online-engine
+    fallbacks. Re-evaluate paid sources only after measuring failure rates.
   </div>
 </section>
 
@@ -541,7 +677,7 @@
     can return:
   </p>
   <pre><code>{
-  "intent": "news | knowledge | place | combo",
+  "intent": "news | knowledge | location | place | combo | doctors",
   "entities": ["Jensen Huang", "congress hearing"],
   "time_window": "1d | 7d | 30d | none",
   "location": null | "Chase Center, San Francisco",
@@ -551,6 +687,8 @@
     <li><strong>News:</strong> time words (“today”, “latest”, “hearing”, “release”), named events, or a recent date → Google News RSS.</li>
     <li><strong>Knowledge:</strong> “what is”, “who is”, “when was … born”, “where is”, definitions, history → Wikipedia + Wikidata.</li>
     <li><strong>Place:</strong> “near”, “around”, “in &lt;city&gt;”, “where can I …”, coordinates, venue names → geocode + Overpass.</li>
+    <li><strong>Location:</strong> “tell me about &lt;place&gt;”, “what is &lt;place&gt;”, or “where is &lt;place&gt;” when the phrase names a place → Wikipedia + OSM + nearby Wikipedia context.</li>
+    <li><strong>Doctors:</strong> doctor/physician/specialist/surgeon wording plus a specialty, condition, or facility → existing NPPES/UCSF provider search.</li>
     <li><strong>Combo:</strong> place + recommendation, or person/event + “latest” → run two or three layers and merge evidence.</li>
   </ul>
 
@@ -737,12 +875,12 @@ app/chat.html
   <h2>8. Final recommendation</h2>
   <div class="grid">
     <div class="card">
-      <h3>Build v1 with four free sources</h3>
-      <p>Google News RSS for discovery, <code>news_fetch.php --article</code> for bodies, Wikipedia + Wikidata for knowledge, and existing OSM/Overpass code for places.</p>
+      <h3>Build v1 with free sources</h3>
+      <p>Google News RSS for discovery, <code>news_fetch.php --article</code> for bodies, Wikipedia + Wikidata for knowledge, existing OSM/Overpass code for places, and the existing NPPES/UCSF provider search for doctors.</p>
     </div>
     <div class="card">
       <h3>Do not add a paid API yet</h3>
-      <p>The free stack covers the three required question families. Add Exa/Keenable/Parallel/Ornith only as measured fallbacks for subjective or long-tail cases.</p>
+      <p>The free stack covers the required question families. Add Exa/Keenable/Parallel/Ornith only as measured fallbacks for subjective or long-tail cases.</p>
     </div>
     <div class="card">
       <h3>Make fallback explicit</h3>
@@ -792,6 +930,11 @@ app/chat.html
       <a href="https://wiki.openstreetmap.org/wiki/Overpass_API">https://wiki.openstreetmap.org/wiki/Overpass_API</a>,
       <a href="https://operations.osmfoundation.org/policies/api/">https://operations.osmfoundation.org/policies/api/</a>,
       <a href="https://operations.osmfoundation.org/policies/nominatim/">https://operations.osmfoundation.org/policies/nominatim/</a>
+    </li>
+    <li>
+      CMS National Plan and Provider Enumeration System (NPPES) API:
+      <a href="https://npiregistry.cms.hhs.gov/api/">https://npiregistry.cms.hhs.gov/api/</a>
+      — provider identity, specialty taxonomy, address, phone, and NPI records.
     </li>
     <li>
       Repository references:

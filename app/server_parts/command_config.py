@@ -33,6 +33,7 @@ COMMAND_ARGUMENTS = {
     "/parallel_ai",
     "/caesar_mcp_search",
     "/keenable",
+    "/minimum_open_search",
     "/brightdata_image_search",
     "/brightdata_search",
     "/ornith_web_search",

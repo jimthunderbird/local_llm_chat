@@ -1715,6 +1715,8 @@ class HandlerAskMixin:
             self._command_caesar_mcp_search(argument)
         elif name == "/keenable":
             self._command_keenable(argument)
+        elif name == "/minimum_open_search":
+            self._command_minimum_open_search(argument)
         elif name == "/brightdata_image_search":
             self._command_brightdata_image_search(argument)
         elif name == "/brightdata_search":

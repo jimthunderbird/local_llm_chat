@@ -244,6 +244,7 @@ from server_parts.handler_exa import HandlerExaMixin
 from server_parts.handler_parallel_ai import HandlerParallelAIMixin
 from server_parts.handler_caesar_mcp import HandlerCaesarMCPMixin
 from server_parts.handler_keenable import HandlerKeenableMixin
+from server_parts.handler_minimum_open_search import HandlerMinimumOpenSearchMixin
 from server_parts.handler_brightdata_image_search import HandlerBrightDataImageSearchMixin
 from server_parts.handler_brightdata_search import HandlerBrightDataSearchMixin
 from server_parts.handler_ornith_web_search import HandlerOrnithWebSearchMixin
@@ -272,6 +273,7 @@ class ChatRequestHandler(
     HandlerParallelAIMixin,
     HandlerCaesarMCPMixin,
     HandlerKeenableMixin,
+    HandlerMinimumOpenSearchMixin,
     HandlerBrightDataImageSearchMixin,
     HandlerBrightDataSearchMixin,
     HandlerOrnithWebSearchMixin,

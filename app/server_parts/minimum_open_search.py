@@ -1,0 +1,1594 @@
+"""Minimum open search: free news, knowledge, and nearby-place evidence.
+
+This module implements the retrieval half of ``/minimum_open_search``.  It is
+deliberately free and keyless:
+
+* Google News RSS through ``news_fetch.php`` for fresh headlines;
+* the existing article extractor for up to three news bodies;
+* Wikipedia and Wikidata for definitions and canonical facts;
+* OpenStreetMap Nominatim + Overpass for nearby places.
+
+The handler streams the final answer with the repository's normal answer model.
+Keeping retrieval here makes the command easy to test without opening a browser
+or invoking Ollama.
+"""
+
+from __future__ import annotations
+
+from .core import *
+from .map import (
+    MAP_USER_AGENT,
+    OVERPASS_API_URLS,
+    _haversine_meters,
+    _map_distance,
+    _map_plain_text,
+    geocode_location,
+    search_wikipedia_nearby,
+)
+from .news import fetch_news_article
+
+
+MINIMUM_OPEN_SEARCH_ANSWER_MODEL = chat.EXA_ANSWER_MODEL
+
+MINIMUM_OPEN_SEARCH_USER_AGENT = (
+    "local-llm-chat-minimum-open-search/1.0 "
+    "(+https://github.com/jimthunderbird/local_llm_chat)"
+)
+
+MINIMUM_OPEN_SEARCH_NEWS_FEED_LIMIT = 8
+MINIMUM_OPEN_SEARCH_NEWS_MAX_URLS = 3
+MINIMUM_OPEN_SEARCH_MAX_ARTICLE_CHARS = 3_500
+MINIMUM_OPEN_SEARCH_MAX_EVIDENCE_CHARS = 18_000
+MINIMUM_OPEN_SEARCH_PLACE_RADIUS_METERS = 1_600
+MINIMUM_OPEN_SEARCH_PLACE_LIMIT = 8
+
+WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php"
+WIKIPEDIA_REST_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/"
+WIKIDATA_API_URL = "https://www.wikidata.org/w/api.php"
+WIKIDATA_ENTITY_URL = "https://www.wikidata.org/wiki/"
+
+NEWS_HINTS = (
+    "latest",
+    "today",
+    "tonight",
+    "yesterday",
+    "news",
+    "breaking",
+    "current",
+    "recent",
+    "hearing",
+    "testimony",
+    "testify",
+    "announced",
+    "announcement",
+    "release",
+    "released",
+    "election",
+    "ceasefire",
+    "earnings",
+    "update",
+    "this week",
+    "this month",
+)
+
+KNOWLEDGE_HINTS = (
+    "what is",
+    "what are",
+    "what was",
+    "who is",
+    "who was",
+    "when was",
+    "when did",
+    "where is",
+    "where was",
+    "define",
+    "definition",
+    "meaning",
+    "born",
+    "birthday",
+    "date of birth",
+    "how many",
+    "how much",
+    "capital of",
+    "history of",
+    "explain",
+    "why does",
+    "why is",
+    "how does",
+    "how do",
+)
+
+PLACE_HINTS = (
+    "near",
+    "around",
+    "nearby",
+    "next to",
+    "close to",
+    "inside",
+    "where can i",
+    "place to work",
+    "workspace",
+    "coffee shop",
+    "cafe",
+    "café",
+    "library",
+    "coworking",
+    "restaurant",
+    "hotel",
+    "find a place",
+    "suggestions",
+    "recommend",
+)
+
+DOCTOR_HINTS = (
+    "doctor",
+    "doctors",
+    "physician",
+    "physicians",
+    "specialist",
+    "specialists",
+    "surgeon",
+    "surgeons",
+    "oncologist",
+    "oncologists",
+    "cardiologist",
+    "cardiologists",
+    "dermatologist",
+    "dermatologists",
+    "neurologist",
+    "neurologists",
+    "provider",
+    "providers",
+)
+
+DOCTOR_SEARCH_CUES = (
+    "find",
+    "show",
+    "list",
+    "give me",
+    "recommend",
+    "looking for",
+    "need",
+    "want",
+    "search",
+    "where can i find",
+)
+
+# Location questions such as "tell me about China Basin, San Francisco" are
+# not nearby-place searches and are not encyclopedia definitions either. These
+# suffixes and descriptors let the router recognize a concrete place while
+# keeping "what is a doctor?" or "what is a black hole?" in the knowledge path.
+PLACE_SUFFIXES = (
+    "basin",
+    "bay",
+    "park",
+    "tower",
+    "building",
+    "bridge",
+    "island",
+    "river",
+    "beach",
+    "market",
+    "station",
+    "complex",
+    "landing",
+    "cove",
+    "headland",
+    "peninsula",
+    "square",
+    "street",
+    "avenue",
+    "road",
+    "campus",
+    "port",
+    "harbor",
+    "harbour",
+    "museum",
+    "university",
+    "church",
+    "cemetery",
+    "airport",
+    "lake",
+    "mountain",
+    "valley",
+    "canal",
+    "waterfront",
+    "dock",
+    "pier",
+    "marina",
+    "zoo",
+    "garden",
+    "plaza",
+    "mall",
+    "center",
+    "centre",
+    "district",
+    "neighborhood",
+    "neighbourhood",
+    "city",
+    "town",
+    "village",
+    "county",
+    "state",
+    "country",
+    "region",
+    "capital",
+)
+
+LOCATION_DESCRIPTORS = PLACE_SUFFIXES + (
+    "body of water",
+    "protected area",
+    "historic",
+    "landmark",
+    "stadium",
+    "arena",
+    "office complex",
+    "residential",
+    "commercial",
+    "geographic",
+    "geographical",
+)
+
+LOCATION_STOPWORDS = frozenset(
+    """
+    a an the of in at on and or to for by from with san francisco city county
+    california ca usa us united states near around about more info information
+    tell what where is are was were this that these those
+    """.split()
+)
+
+RECOMMEND_HINTS = (
+    "suggest",
+    "suggestion",
+    "recommend",
+    "best",
+    "good place",
+    "place to work",
+    "laptop",
+    "work with my laptop",
+)
+
+WORK_HINTS = (
+    "laptop",
+    "work",
+    "workspace",
+    "coworking",
+    "wifi",
+    "wi-fi",
+    "outlet",
+    "study",
+)
+
+WIKIDATA_PROPERTY_HINTS = (
+    ("P569", ("birthday", "date of birth", "born")),
+    ("P570", ("date of death", "died", "death")),
+    ("P625", ("where is", "where was", "located", "location", "coordinates")),
+    ("P571", ("founded", "inception")),
+    ("P1082", ("population",)),
+    ("P2048", ("height",)),
+    ("P2218", ("net worth",)),
+)
+
+WIKIDATA_PROPERTY_LABELS = {
+    "P569": "date of birth",
+    "P570": "date of death",
+    "P571": "inception",
+    "P625": "coordinates",
+    "P1082": "population",
+    "P2048": "height",
+    "P2218": "net worth",
+}
+
+MINIMUM_OPEN_SEARCH_PROMPT = """You are a careful research assistant answering only from open public sources.
+
+Use ONLY the evidence below. Do not invent facts that the evidence does not
+support. If the evidence is insufficient, say what is missing.
+
+Rules:
+- News evidence: summarize the current event from the article bodies. Mention
+  the publisher and date when available. If an item is headline-only, do not
+  present its headline as a verified detail.
+- Knowledge evidence: prefer the Wikipedia summary and the exact Wikidata
+  claim for canonical facts such as dates and coordinates.
+- Place evidence: list the most useful nearby candidates with distance,
+  opening hours, and Wi-Fi information when present. OpenStreetMap does not
+  contain subjective review data, so do not claim a place is quiet, has many
+  outlets, or is "best" unless the evidence says so.
+- Location evidence: answer what and where the place is using the Wikipedia
+  article/description, the OpenStreetMap geocoded location, and nearby
+  Wikipedia pages for context. Do not treat nearby attractions as if they are
+  the place itself, and do not reverse or infer exact boundaries/spatial
+  relationships unless the evidence states them.
+- Doctor evidence: copy each doctor's name, credentials, NPI, phone, address,
+  and profile URL exactly as written in the evidence. Start each doctor entry
+  with the exact name from the evidence. Do not paraphrase, "correct",
+  shorten, or invent a name, credential, network status, or availability.
+- Cite evidence inline as [1], [2], etc.
+- Do NOT write a Sources section. The application appends the source list.
+
+<conversation_context>
+{memory}
+</conversation_context>
+
+<evidence>
+{context}
+</evidence>
+
+Question: {question}
+
+Answer:"""
+
+
+def _progress(callback: Callable[[str], None] | None, text: str) -> None:
+    if callback is not None and text:
+        callback(text)
+
+
+def _request_json(
+    url: str,
+    params: dict | None = None,
+    *,
+    timeout: float = 20.0,
+) -> dict:
+    """GET a JSON endpoint with an identifying User-Agent and one retry."""
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            response = requests.get(
+                url,
+                params=params,
+                headers={
+                    **chat.HTTP_HEADERS,
+                    "User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT,
+                },
+                timeout=(8, timeout),
+            )
+            if response.status_code in {429, 500, 502, 503, 504}:
+                if attempt == 0:
+                    time.sleep(1.5)
+                    continue
+            response.raise_for_status()
+            data = response.json()
+            return data if isinstance(data, dict) else {}
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+            if attempt == 0:
+                time.sleep(1.0)
+    raise RuntimeError(f"Open-source request failed: {last_error}")
+
+
+def _normalize_question(question: str) -> str:
+    text = " ".join(str(question or "").split())
+    text = re.sub(
+        r"(?i)^(?:please\s+)?(?:can you\s+|could you\s+)?"
+        r"(?:tell me|give me|show me|find me|i want to find|i want to know|"
+        r"i would like to know)\s+",
+        "",
+        text,
+    )
+    text = re.sub(r"(?i)^(?:in detail|in details)\s+", "", text)
+    text = re.sub(
+        r"(?i)\b(?:in detail|in details|please|thanks|for me)\b", "", text
+    )
+    text = re.sub(r"(?<=[A-Za-z])['’]s\b", "", text)
+    return re.sub(r"\s+", " ", text).strip(" ?.!,")
+
+
+def _strip_leading_question_words(text: str) -> str:
+    value = re.sub(
+        r"(?i)^(?:what|who|when|where|why|how)\s+"
+        r"(?:is|are|was|were|does|do|did|can|could|would|will)\s+",
+        "",
+        text,
+    )
+    value = re.sub(r"(?i)^(?:what|who|when|where|why|how)\s+", "", value)
+    value = re.sub(r"(?i)^(?:a|an|the)\s+", "", value)
+    return re.sub(r"\s+", " ", value).strip(" ?.!,")
+
+
+def _knowledge_query(question: str) -> str:
+    value = _strip_leading_question_words(_normalize_question(question))
+    value = value.replace("’s", " ").replace("'s", " ")
+    value = re.sub(
+        r"(?i)\b(?:birthday|date of birth|born|age|net worth|height)\b",
+        " ",
+        value,
+    )
+    value = re.sub(r"\s+", " ", value).strip(" ?.!,")
+    return value or _normalize_question(question)
+
+
+def _detect_wikidata_property(question: str) -> str:
+    lowered = str(question or "").casefold()
+    for property_id, hints in WIKIDATA_PROPERTY_HINTS:
+        if any(hint in lowered for hint in hints):
+            return property_id
+    return ""
+
+
+def _extract_location_phrase(question: str) -> str:
+    lowered = str(question or "").casefold()
+    if not any(hint in lowered for hint in PLACE_HINTS):
+        return ""
+    patterns = (
+        r"(?i)\b(?:near|around|nearby|next to|close to|inside)\s+(.+)$",
+        r"(?i)\b(?:in|at)\s+(.+)$",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, question)
+        if not match:
+            continue
+        phrase = match.group(1)
+        phrase = re.split(
+            r"(?i)\s+(?:give|suggest|recommend|show|find|tell|and|for|with|"
+            r"to|so|please)\b",
+            phrase,
+            maxsplit=1,
+        )[0]
+        phrase = re.sub(r"(?i)^(?:the|a|an)\s+", "", phrase)
+        phrase = phrase.strip(" ,.;:!?")
+        if phrase:
+            return phrase
+    return ""
+
+
+def _location_query(question: str) -> str:
+    """Return the place phrase in "tell me about <place>" style questions."""
+    text = " ".join(str(question or "").split())
+    match = re.match(
+        r"(?i)^(?:tell me(?:\s+more)?\s+(?:about|abut)|"
+        r"tell me(?!\s+in\s+detail)|what is|what are|where is|where was|"
+        r"describe|info about|information about)\s+(.+)$",
+        text,
+    )
+    if not match:
+        return ""
+    phrase = match.group(1).strip(" ?.!,")
+    phrase = re.sub(r"(?i)^(?:a|an|the)\s+", "", phrase).strip()
+    return phrase
+
+
+def _looks_like_place_phrase(value: str) -> bool:
+    text = " ".join(str(value or "").split())
+    if not text:
+        return False
+    if "," in text and len(text.split()) >= 2:
+        return True
+    lowered = text.casefold()
+    return any(
+        re.search(rf"\b{re.escape(suffix)}\b", lowered)
+        for suffix in PLACE_SUFFIXES
+    )
+
+
+def _summary_is_place(summary: dict) -> bool:
+    if summary.get("coordinates"):
+        return True
+    text = " ".join(
+        str(summary.get(key) or "")
+        for key in ("description", "extract")
+    ).casefold()
+    if not text.strip():
+        return False
+    return any(
+        re.search(rf"\b{re.escape(word)}\b", text)
+        for word in LOCATION_DESCRIPTORS
+    )
+
+
+def _location_tokens(value: str) -> list[str]:
+    return [
+        token
+        for token in re.findall(r"[a-z0-9]+", str(value or "").casefold())
+        if token not in LOCATION_STOPWORDS and len(token) > 2
+    ]
+
+
+def _time_window(question: str) -> str:
+    lowered = str(question or "").casefold()
+    if re.search(r"\b(?:today|tonight|this morning|latest|breaking|now)\b", lowered):
+        return "1d"
+    if re.search(r"\b(?:this week|past week|last week|recent)\b", lowered):
+        return "7d"
+    return "30d"
+
+
+def _is_definition_question(question: str) -> bool:
+    return bool(
+        re.match(
+            r"(?i)^(?:what|who|why|how)\s+"
+            r"(?:is|are|was|were|does|do|did|can|could)\b",
+            str(question or "").strip(),
+        )
+    )
+
+
+def _has_doctor_search_cue(question: str) -> bool:
+    lowered = str(question or "").casefold()
+    return any(re.search(rf"\b{re.escape(cue)}\b", lowered) for cue in DOCTOR_SEARCH_CUES)
+
+
+def _is_doctor_question(question: str) -> bool:
+    """Return whether the question asks for provider search results.
+
+    Strong provider words (doctor, specialist, surgeon, …) are enough unless
+    the question is a plain definition such as "what is a doctor?".  A
+    medical specialty/facility combination is also enough when the user is
+    explicitly searching (for example "find lung cancer surgery in UCSF").
+    """
+    lowered = str(question or "").casefold()
+    try:
+        from .directory_anthem import _anthem_fast_plan
+
+        plan = _anthem_fast_plan(question)
+    except Exception:
+        plan = {}
+    if plan.get("doctor_name"):
+        return True
+    strong_hint = any(
+        re.search(rf"\b{re.escape(hint)}\b", lowered)
+        for hint in DOCTOR_HINTS
+    )
+    search_cue = _has_doctor_search_cue(question)
+    if strong_hint:
+        if _is_definition_question(question) and not search_cue:
+            return False
+        return True
+    if plan.get("specialty") and search_cue:
+        return bool(
+            plan.get("facility")
+            or plan.get("location")
+            or plan.get("keywords")
+        )
+    return False
+
+
+def classify_question(question: str) -> dict:
+    """Return the retrieval route for one question."""
+    raw = " ".join(str(question or "").split())
+    lowered = raw.casefold()
+    location = _extract_location_phrase(raw)
+    location_query = _location_query(raw)
+    work = any(hint in lowered for hint in WORK_HINTS)
+    recommend = any(hint in lowered for hint in RECOMMEND_HINTS)
+    property_id = _detect_wikidata_property(raw)
+
+    if _is_doctor_question(raw):
+        intent = "doctors"
+    elif location:
+        intent = "combo" if recommend or work else "place"
+    elif (
+        location_query
+        and _looks_like_place_phrase(location_query)
+        and not property_id
+    ):
+        intent = "location"
+    elif any(hint in lowered for hint in NEWS_HINTS):
+        intent = "news"
+    elif any(hint in lowered for hint in KNOWLEDGE_HINTS) or property_id:
+        intent = "knowledge"
+    elif re.search(r"\b20\d{2}\b", lowered):
+        intent = "news"
+    else:
+        intent = "knowledge"
+
+    normalized = _normalize_question(raw)
+    return {
+        "intent": intent,
+        "question": raw,
+        "search_query": normalized or raw,
+        "knowledge_query": _knowledge_query(raw),
+        "location": location,
+        "location_query": location_query,
+        "work": work,
+        "recommend": recommend,
+        "wikidata_property": property_id,
+        "time_window": _time_window(raw),
+    }
+
+
+def _run_news_feed(query: str, limit: int) -> list[dict]:
+    """Return Google News RSS list items through the existing PHP fetcher."""
+    script = SCRIPT_DIR / "news_fetch.php"
+    if not script.exists():
+        raise RuntimeError("news_fetch.php is missing")
+    argv = [
+        "php",
+        str(script),
+        "--json",
+        "--lazy",
+        "--source",
+        "googlenews",
+        "--search",
+        query,
+        "--limit",
+        str(limit),
+    ]
+    result = subprocess.run(
+        argv,
+        cwd=SCRIPT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=75,
+    )
+    items: list[dict] = []
+    for line in (result.stdout or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict) and payload.get("type") == "item":
+            items.append(payload)
+    if not items and result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        detail = detail.splitlines()[-1] if detail else "news fetch failed"
+        raise RuntimeError(detail)
+    return items
+
+
+def _dedupe_news_items(items: list[dict]) -> list[dict]:
+    seen: set[str] = set()
+    unique: list[dict] = []
+    for item in items:
+        title = " ".join(str(item.get("title") or "").split())
+        link = str(item.get("link") or "").strip()
+        key = link or title.casefold()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
+
+
+def _news_evidence(
+    route: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    query = str(route.get("search_query") or route.get("question") or "").strip()
+    if not query:
+        return []
+    window = str(route.get("time_window") or "30d")
+    feed_query = f"{query} when:{window}" if window else query
+    _progress(progress, f"[minimum_open_search: Google News RSS {feed_query!r}]")
+    try:
+        items = _run_news_feed(
+            feed_query, MINIMUM_OPEN_SEARCH_NEWS_FEED_LIMIT
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: Google News RSS failed: {exc}]",
+        )
+        items = []
+    if not items and window:
+        _progress(
+            progress,
+            f"[minimum_open_search: retrying Google News RSS without a time window]",
+        )
+        try:
+            items = _run_news_feed(
+                query, MINIMUM_OPEN_SEARCH_NEWS_FEED_LIMIT
+            )
+        except Exception as exc:
+            _progress(
+                progress,
+                f"[minimum_open_search: Google News RSS retry failed: {exc}]",
+            )
+            items = []
+
+    items = _dedupe_news_items(items)
+    if not items:
+        return []
+
+    evidence: list[dict] = []
+    headline_only: list[dict] = []
+    attempts = 0
+    for item in items:
+        if attempts >= MINIMUM_OPEN_SEARCH_NEWS_MAX_URLS:
+            break
+        attempts += 1
+        title = " ".join(str(item.get("title") or "").split())
+        link = str(item.get("link") or "").strip()
+        published = str(item.get("published") or "").strip()
+        _progress(
+            progress,
+            f"[minimum_open_search: loading news article {title[:100]!r}]",
+        )
+        try:
+            article = fetch_news_article(link, title, timeout=60)
+        except Exception as exc:
+            _progress(
+                progress,
+                f"[minimum_open_search: article skipped: {exc}]",
+            )
+            headline_only.append(item)
+            continue
+        paragraphs = [
+            " ".join(str(paragraph).split())
+            for paragraph in (article.get("paragraphs") or [])
+            if str(paragraph).strip()
+        ]
+        body = "\n\n".join(paragraphs)
+        if len(body) > MINIMUM_OPEN_SEARCH_MAX_ARTICLE_CHARS:
+            body = body[:MINIMUM_OPEN_SEARCH_MAX_ARTICLE_CHARS].rstrip() + " …"
+        if not body:
+            headline_only.append(item)
+            continue
+        evidence.append(
+            {
+                "kind": "news",
+                "title": article.get("title") or title,
+                "url": article.get("link") or link,
+                "published": published,
+                "text": body,
+                "body_available": True,
+            }
+        )
+        _progress(
+            progress,
+            f"[minimum_open_search: loaded {len(paragraphs)} paragraph(s)]",
+        )
+
+    if not evidence:
+        for item in items[:MINIMUM_OPEN_SEARCH_NEWS_MAX_URLS]:
+            title = " ".join(str(item.get("title") or "").split())
+            link = str(item.get("link") or "").strip()
+            if not title or not link:
+                continue
+            evidence.append(
+                {
+                    "kind": "news",
+                    "title": title,
+                    "url": link,
+                    "published": str(item.get("published") or "").strip(),
+                    "text": "Headline only; the article body could not be loaded.",
+                    "body_available": False,
+                }
+            )
+    return evidence
+
+
+def _wikipedia_search(query: str, limit: int = 3) -> list[dict]:
+    data = _request_json(
+        WIKIPEDIA_API_URL,
+        {
+            "action": "query",
+            "list": "search",
+            "srsearch": query,
+            "srlimit": max(1, min(int(limit), 10)),
+            "format": "json",
+            "formatversion": 2,
+        },
+    )
+    results = data.get("query", {}).get("search")
+    return [item for item in results if isinstance(item, dict)] if isinstance(results, list) else []
+
+
+def _wikipedia_summary(title: str) -> dict:
+    key = str(title or "").strip().replace(" ", "_")
+    if not key:
+        return {}
+    data = _request_json(WIKIPEDIA_REST_URL + quote(key, safe=""))
+    return data if isinstance(data, dict) else {}
+
+
+def _wikidata_claim(entity_id: str, property_id: str) -> str:
+    data = _request_json(
+        WIKIDATA_API_URL,
+        {
+            "action": "wbgetclaims",
+            "entity": entity_id,
+            "property": property_id,
+            "format": "json",
+        },
+    )
+    claims = data.get("claims", {}).get(property_id)
+    if not isinstance(claims, list) or not claims:
+        return ""
+    claim = claims[0]
+    value = (
+        claim.get("mainsnak", {})
+        .get("datavalue", {})
+        .get("value")
+    )
+    if not isinstance(value, dict):
+        return ""
+    if "time" in value:
+        return str(value.get("time") or "").lstrip("+").split("T")[0]
+    if "latitude" in value and "longitude" in value:
+        return f"{value.get('latitude')}, {value.get('longitude')}"
+    if "amount" in value:
+        return str(value.get("amount") or "").lstrip("+")
+    if "id" in value:
+        return str(value.get("id") or "")
+    return ""
+
+
+def _knowledge_evidence(
+    route: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    question = str(route.get("question") or "")
+    queries = [
+        str(route.get("knowledge_query") or "").strip(),
+        _normalize_question(question),
+    ]
+    queries = list(dict.fromkeys(query for query in queries if query))
+    property_id = str(route.get("wikidata_property") or "")
+    property_label = WIKIDATA_PROPERTY_LABELS.get(property_id, property_id)
+
+    for query in queries:
+        _progress(
+            progress,
+            f"[minimum_open_search: Wikipedia search {query!r}]",
+        )
+        try:
+            hits = _wikipedia_search(query, limit=3)
+        except Exception as exc:
+            _progress(
+                progress,
+                f"[minimum_open_search: Wikipedia search failed: {exc}]",
+            )
+            continue
+        for hit in hits:
+            title = str(hit.get("title") or "").strip()
+            if not title:
+                continue
+            try:
+                summary = _wikipedia_summary(title)
+            except Exception as exc:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: Wikipedia summary failed for "
+                    f"{title!r}: {exc}]",
+                )
+                continue
+            if summary.get("type") != "standard":
+                continue
+            extract = " ".join(str(summary.get("extract") or "").split())
+            if not extract:
+                continue
+            page_url = (
+                summary.get("content_urls", {})
+                .get("desktop", {})
+                .get("page")
+                or f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'), safe='')}"
+            )
+            evidence: list[dict] = [
+                {
+                    "kind": "wikipedia",
+                    "title": str(summary.get("title") or title),
+                    "url": str(page_url),
+                    "text": extract,
+                }
+            ]
+            qid = str(summary.get("wikibase_item") or "").strip()
+            if property_id and qid:
+                try:
+                    value = _wikidata_claim(qid, property_id)
+                except Exception as exc:
+                    _progress(
+                        progress,
+                        f"[minimum_open_search: Wikidata claim failed for "
+                        f"{qid} {property_id}: {exc}]",
+                    )
+                    value = ""
+                if value:
+                    evidence.append(
+                        {
+                            "kind": "wikidata",
+                            "title": (
+                                f"{summary.get('title') or title} — "
+                                f"{property_label} ({property_id})"
+                            ),
+                            "url": WIKIDATA_ENTITY_URL + qid,
+                            "text": value,
+                        }
+                    )
+            _progress(
+                progress,
+                f"[minimum_open_search: Wikipedia matched {title!r}]",
+            )
+            return evidence
+    return []
+
+
+def _doctor_evidence(
+    route: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    """Return doctor candidates through the existing NPPES/UCSF search."""
+    from .directory_anthem import (
+        _anthem_condition_tokens,
+        _anthem_directory_condition_items,
+        _anthem_directory_condition_term,
+        _anthem_fast_plan,
+        _anthem_lookup,
+        _anthem_needs_smart_specialty,
+        _anthem_provider_items_from_context,
+        _anthem_provider_matches_condition,
+        _anthem_requested_limit,
+        _anthem_requested_modalities,
+        _anthem_smart_specialty,
+    )
+
+    question = str(route.get("question") or "")
+    plan = _anthem_fast_plan(question)
+    _progress(
+        progress,
+        "[minimum_open_search: provider search parameters "
+        + (
+            ", ".join(
+                f"{key}={value}" for key, value in plan.items() if value
+            )
+            or "none"
+        )
+        + "]",
+    )
+    if not plan.get("doctor_name") and _anthem_needs_smart_specialty(
+        question, plan
+    ):
+        smart = _anthem_smart_specialty(question, plan)
+        if smart.get("specialty"):
+            plan["specialty"] = smart["specialty"]
+            if smart.get("keywords"):
+                plan["keywords"] = smart["keywords"]
+            _progress(
+                progress,
+                "[minimum_open_search: provider specialty "
+                f"{plan['specialty']!r}]",
+            )
+
+    institution = str(plan.get("facility") or "")
+    condition_term = _anthem_directory_condition_term(
+        question, plan, institution
+    )
+    condition_tokens = _anthem_condition_tokens(condition_term)
+    modalities = _anthem_requested_modalities(question)
+    requested_limit = _anthem_requested_limit(question) or 5
+    requested_limit = max(1, min(requested_limit, 8))
+
+    _progress(
+        progress,
+        "[minimum_open_search: querying CMS NPPES / UCSF provider "
+        f"directory for {requested_limit} doctor(s)]",
+    )
+    try:
+        context, source_label, errors, record_count = _anthem_lookup(
+            plan,
+            lambda text: _progress(progress, text),
+            condition_tokens=condition_tokens,
+            modalities=modalities,
+            max_results=requested_limit,
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: provider search failed: {exc}]",
+        )
+        return []
+    if not context:
+        _progress(
+            progress,
+            "[minimum_open_search: provider search returned no records"
+            + (f": {errors[-1]}" if errors else "")
+            + "]",
+        )
+        return []
+
+    items = _anthem_provider_items_from_context(
+        context, source_label, institution=institution
+    )
+    if condition_tokens and modalities:
+        relevant = [
+            item
+            for item in items
+            if _anthem_provider_matches_condition(
+                item, condition_tokens, modalities
+            )
+        ]
+        if relevant:
+            items = relevant
+
+    # UCSF's own directory can add current specialists who are missing from
+    # NPPES or registered under a broader/stale taxonomy. The helper is a
+    # no-op for non-UCSF facilities and for named-doctor lookups.
+    try:
+        related_items, related_term = _anthem_directory_condition_items(
+            question, plan, institution, source_label
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: facility directory supplement failed: {exc}]",
+        )
+        related_items, related_term = [], ""
+    if related_items:
+        existing = {
+            str(item.get("npi") or item.get("name") or "").casefold()
+            for item in items
+        }
+        added = 0
+        for item in related_items:
+            if (
+                condition_tokens
+                and modalities
+                and not _anthem_provider_matches_condition(
+                    item, condition_tokens, modalities
+                )
+            ):
+                continue
+            identity = str(
+                item.get("npi") or item.get("name") or ""
+            ).casefold()
+            if not identity or identity in existing:
+                continue
+            existing.add(identity)
+            items.append(item)
+            added += 1
+            if len(items) >= requested_limit:
+                break
+        if added:
+            _progress(
+                progress,
+                "[minimum_open_search: added "
+                f"{added} specialist(s) from the facility directory"
+                + (f" for {related_term!r}" if related_term else "")
+                + "]",
+            )
+
+    if not items:
+        return []
+    items = items[:requested_limit]
+
+    evidence: list[dict] = []
+    for item in items[:requested_limit]:
+        name = " ".join(
+            str(item.get("name") or item.get("title") or "").split()
+        )
+        if not name:
+            continue
+        details = [f"Exact name: {name}"]
+        specialty = " ".join(str(item.get("specialty") or "").split())
+        if specialty:
+            details.append(f"Specialty: {specialty}")
+        if item.get("institution"):
+            details.append(f"Institution: {item['institution']}")
+        if item.get("address"):
+            details.append(f"Address: {item['address']}")
+        if item.get("phone"):
+            details.append(f"Phone: {item['phone']}")
+        if item.get("npi"):
+            details.append(f"NPI: {item['npi']}")
+        if item.get("link"):
+            details.append(f"Profile: {item['link']}")
+        evidence.append(
+            {
+                "kind": "doctor",
+                "title": name,
+                "url": str(item.get("link") or ""),
+                "text": " · ".join(details)
+                or "Provider record with no additional details.",
+            }
+        )
+    _progress(
+        progress,
+        "[minimum_open_search: returned "
+        f"{len(evidence)} doctor record(s) from {source_label} "
+        f"({record_count} total)]",
+    )
+    return evidence
+
+
+def _location_evidence(
+    route: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    """Return evidence about a named place, not just places nearby."""
+    query = str(route.get("location_query") or "").strip()
+    if not query:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: locating {query!r}]",
+    )
+    tokens = _location_tokens(query)
+    summary: dict = {}
+    try:
+        summary = _wikipedia_summary(query)
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: Wikipedia summary failed for {query!r}: {exc}]",
+        )
+
+    evidence: list[dict] = []
+    seen_titles: set[str] = set()
+
+    def add_wikipedia(title: str, url: str, text: str) -> None:
+        title = " ".join(str(title or "").split())
+        text = " ".join(str(text or "").split())
+        key = title.casefold()
+        if not title or not text or key in seen_titles:
+            return
+        if key.startswith("list of "):
+            return
+        seen_titles.add(key)
+        evidence.append(
+            {
+                "kind": "wikipedia",
+                "title": title,
+                "url": str(url or "").strip(),
+                "text": text,
+            }
+        )
+
+    summary_type = str(summary.get("type") or "")
+    summary_title = str(summary.get("title") or "").strip()
+    summary_extract = " ".join(str(summary.get("extract") or "").split())
+    title_matches_tokens = bool(
+        tokens
+        and any(token in summary_title.casefold() for token in tokens)
+    )
+    direct_place = (
+        summary_type == "standard"
+        and _summary_is_place(summary)
+        and (not tokens or title_matches_tokens)
+    )
+    if direct_place:
+        page_url = (
+            summary.get("content_urls", {})
+            .get("desktop", {})
+            .get("page")
+            or f"https://en.wikipedia.org/wiki/{quote(summary_title.replace(' ', '_'), safe='')}"
+        )
+        add_wikipedia(summary_title, page_url, summary_extract)
+    elif summary_type == "disambiguation" and summary_extract:
+        page_url = (
+            summary.get("content_urls", {})
+            .get("desktop", {})
+            .get("page")
+            or f"https://en.wikipedia.org/wiki/{quote(summary_title.replace(' ', '_'), safe='')}"
+        )
+        add_wikipedia(summary_title, page_url, summary_extract)
+
+    # A comma-qualified query often resolves to a broad parent article (for
+    # example "China Basin, San Francisco" -> "List of neighborhoods ...").
+    # Also try the core place name so the disambiguation entry can contribute.
+    core_query = query.split(",", 1)[0].strip()
+    if core_query and core_query.casefold() != query.casefold():
+        core_candidates = [core_query]
+        if core_query.islower():
+            titled = core_query.title()
+            if titled.casefold() != core_query.casefold():
+                core_candidates.insert(0, titled)
+        for core_candidate in core_candidates:
+            try:
+                core_summary = _wikipedia_summary(core_candidate)
+            except Exception:
+                continue
+            core_extract = " ".join(
+                str(core_summary.get("extract") or "").split()
+            )
+            if core_extract and str(core_summary.get("type") or "") in {
+                "standard",
+                "disambiguation",
+            }:
+                core_title = str(
+                    core_summary.get("title") or core_candidate
+                ).strip()
+                core_url = (
+                    core_summary.get("content_urls", {})
+                    .get("desktop", {})
+                    .get("page")
+                    or f"https://en.wikipedia.org/wiki/{quote(core_title.replace(' ', '_'), safe='')}"
+                )
+                add_wikipedia(core_title, core_url, core_extract)
+                break
+
+    geo: dict = {}
+    try:
+        geo = geocode_location(query)
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: geocoding failed for {query!r}: {exc}]",
+        )
+
+    if geo:
+        latitude = float(geo["latitude"])
+        longitude = float(geo["longitude"])
+        evidence.append(
+            {
+                "kind": "location",
+                "title": str(geo.get("display_name") or query),
+                "url": (
+                    f"https://www.openstreetmap.org/{geo.get('osm_type')}/"
+                    f"{geo.get('osm_id')}"
+                    if geo.get("osm_type") and geo.get("osm_id")
+                    else "https://www.openstreetmap.org/"
+                ),
+                "text": (
+                    f"Geocoded location: {geo.get('display_name') or query}. "
+                    f"Coordinates: {latitude:.6f}, {longitude:.6f}."
+                ),
+            }
+        )
+        if (
+            not direct_place
+            or summary_type == "disambiguation"
+            or "," in query
+        ):
+            try:
+                pages = search_wikipedia_nearby(
+                    latitude,
+                    longitude,
+                    radius_meters=2_500,
+                    limit=30,
+                )
+            except Exception as exc:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: nearby Wikipedia lookup failed: {exc}]",
+                )
+                pages = []
+            added = 0
+            for page in pages:
+                title = str(page.get("title") or "").strip()
+                description = str(page.get("description") or "")
+                extract = " ".join(str(page.get("extract") or "").split())
+                text = " ".join((title, description, extract)).casefold()
+                if tokens and not any(token in text for token in tokens):
+                    continue
+                if not extract:
+                    continue
+                add_wikipedia(
+                    title,
+                    str(page.get("link") or ""),
+                    extract,
+                )
+                added += 1
+                if added >= 6:
+                    break
+
+    if not evidence:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: location evidence for {query!r}: "
+        f"{len(evidence)} item(s)]",
+    )
+    return evidence
+
+
+def _overpass_places(
+    latitude: float,
+    longitude: float,
+    *,
+    radius_meters: int,
+    work: bool,
+) -> list[dict]:
+    radius = max(200, min(int(radius_meters), 5_000))
+    query = (
+        "[out:json][timeout:25];\n"
+        "(\n"
+        "  nwr[\"amenity\"~\"^(cafe|library|coworking_space)$\"]"
+        f"(around:{radius},{latitude},{longitude});\n"
+        "  nwr[\"office\"=\"coworking\"]"
+        f"(around:{radius},{latitude},{longitude});\n"
+        ");\n"
+        "out center 80;"
+    )
+    data = None
+    last_error: Exception | None = None
+    for endpoint in OVERPASS_API_URLS:
+        try:
+            response = requests.get(
+                endpoint,
+                params={"data": query},
+                headers={
+                    **chat.HTTP_HEADERS,
+                    "User-Agent": MAP_USER_AGENT,
+                },
+                timeout=(8, 35),
+            )
+            response.raise_for_status()
+            data = response.json()
+            break
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"OpenStreetMap Overpass search failed: {last_error}")
+
+    elements = data.get("elements")
+    if not isinstance(elements, list):
+        raise RuntimeError("OpenStreetMap Overpass returned an unexpected response.")
+
+    results: list[dict] = []
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        tags = element.get("tags")
+        if not isinstance(tags, dict):
+            tags = {}
+        name = _map_plain_text(tags.get("name"))
+        if not name:
+            continue
+        element_latitude = element.get("lat")
+        element_longitude = element.get("lon")
+        if not isinstance(element_latitude, (int, float)) or not isinstance(
+            element_longitude, (int, float)
+        ):
+            center = element.get("center")
+            if isinstance(center, dict):
+                element_latitude = center.get("lat")
+                element_longitude = center.get("lon")
+        if not isinstance(element_latitude, (int, float)) or not isinstance(
+            element_longitude, (int, float)
+        ):
+            continue
+        osm_type = str(element.get("type") or "node")
+        osm_id = element.get("id")
+        if osm_id is None:
+            continue
+        amenity = str(tags.get("amenity") or tags.get("office") or "place")
+        kind = amenity.replace("_", " ").title()
+        wifi = _map_plain_text(tags.get("internet_access"))
+        hours = _map_plain_text(tags.get("opening_hours"))
+        address = " ".join(
+            value
+            for value in (
+                _map_plain_text(tags.get("addr:housenumber")),
+                _map_plain_text(tags.get("addr:street")),
+                _map_plain_text(tags.get("addr:city")),
+                _map_plain_text(tags.get("addr:postcode")),
+            )
+            if value
+        ).strip()
+        website = str(
+            tags.get("website") or tags.get("contact:website") or ""
+        ).strip()
+        distance = _haversine_meters(
+            latitude,
+            longitude,
+            float(element_latitude),
+            float(element_longitude),
+        )
+        score = 0
+        if work:
+            if wifi.casefold() in {"wlan", "wifi", "yes"}:
+                score += 3
+            if amenity in {"library", "coworking_space"} or tags.get("office") == "coworking":
+                score += 2
+            if hours:
+                score += 1
+        results.append(
+            {
+                "name": name,
+                "kind": kind,
+                "url": f"https://www.openstreetmap.org/{osm_type}/{osm_id}",
+                "distance_m": distance,
+                "distance_text": _map_distance(distance),
+                "wifi": wifi,
+                "hours": hours,
+                "address": address,
+                "website": website,
+                "score": score,
+            }
+        )
+    results.sort(key=lambda item: (-item["score"], item["distance_m"]))
+    return results
+
+
+def _place_evidence(
+    route: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    location = str(route.get("location") or "").strip()
+    if not location:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: geocoding {location!r}]",
+    )
+    try:
+        geo = geocode_location(location)
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: geocoding failed: {exc}]",
+        )
+        return []
+
+    latitude = float(geo["latitude"])
+    longitude = float(geo["longitude"])
+    evidence: list[dict] = [
+        {
+            "kind": "location",
+            "title": str(geo.get("display_name") or location),
+            "url": (
+                f"https://www.openstreetmap.org/{geo.get('osm_type')}/"
+                f"{geo.get('osm_id')}"
+                if geo.get("osm_type") and geo.get("osm_id")
+                else "https://www.openstreetmap.org/"
+            ),
+            "text": (
+                f"Geocoded location: {geo.get('display_name') or location}. "
+                f"Coordinates: {latitude:.6f}, {longitude:.6f}."
+            ),
+        }
+    ]
+
+    _progress(
+        progress,
+        f"[minimum_open_search: Overpass places within "
+        f"{MINIMUM_OPEN_SEARCH_PLACE_RADIUS_METERS} m]",
+    )
+    try:
+        places = _overpass_places(
+            latitude,
+            longitude,
+            radius_meters=MINIMUM_OPEN_SEARCH_PLACE_RADIUS_METERS,
+            work=bool(route.get("work")),
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: Overpass failed: {exc}]",
+        )
+        places = []
+
+    for place in places[:MINIMUM_OPEN_SEARCH_PLACE_LIMIT]:
+        details = [f"Type: {place['kind']}"]
+        if place["distance_text"]:
+            details.append(f"Distance: {place['distance_text']}")
+        if place["hours"]:
+            details.append(f"Opening hours: {place['hours']}")
+        if place["wifi"]:
+            details.append(f"Wi-Fi: {place['wifi']}")
+        if place["address"]:
+            details.append(f"Address: {place['address']}")
+        if place["website"]:
+            details.append(f"Website: {place['website']}")
+        evidence.append(
+            {
+                "kind": "place",
+                "title": place["name"],
+                "url": place["url"],
+                "text": " · ".join(details),
+            }
+        )
+    return evidence
+
+
+def _format_evidence(evidence: list[dict]) -> str:
+    lines: list[str] = []
+    total = 0
+    for index, item in enumerate(evidence, start=1):
+        kind = str(item.get("kind") or "source").upper()
+        title = " ".join(str(item.get("title") or "").split())
+        url = str(item.get("url") or "").strip()
+        text = " ".join(str(item.get("text") or "").split())
+        published = str(item.get("published") or "").strip()
+        header = f"[{index}] {kind}: {title}"
+        if published:
+            header += f" ({published})"
+        block = f"{header}\nURL: {url}\n{text}".strip()
+        if total + len(block) > MINIMUM_OPEN_SEARCH_MAX_EVIDENCE_CHARS:
+            remaining = max(0, MINIMUM_OPEN_SEARCH_MAX_EVIDENCE_CHARS - total)
+            if remaining > 200:
+                lines.append(block[:remaining])
+            break
+        lines.append(block)
+        total += len(block)
+    return "\n\n".join(lines)
+
+
+def format_sources(evidence: list[dict]) -> str:
+    """Return the numbered source list appended to the answer."""
+    if not evidence:
+        return ""
+    lines = ["Sources:"]
+    for index, item in enumerate(evidence, start=1):
+        title = " ".join(str(item.get("title") or "").split()) or "source"
+        url = str(item.get("url") or "").strip()
+        lines.append(f"{index}. {title} — {url}")
+    return "\n".join(lines)
+
+
+def gather_evidence(
+    question: str,
+    *,
+    memory: str = "",
+    on_progress: Callable[[str], None] | None = None,
+) -> dict:
+    """Retrieve evidence and build the grounded answer prompt."""
+    route = classify_question(question)
+    _progress(
+        on_progress,
+        "[minimum_open_search: route "
+        f"{route['intent']} · query {route['search_query']!r}"
+        + (
+            f" · location {route['location']!r}"
+            if route.get("location")
+            else ""
+        )
+        + (
+            f" · named place {route['location_query']!r}"
+            if route.get("location_query")
+            and route["intent"] == "location"
+            else ""
+        )
+        + "]",
+    )
+
+    evidence: list[dict] = []
+    if route["intent"] == "news":
+        evidence = _news_evidence(route, on_progress)
+    elif route["intent"] == "knowledge":
+        evidence = _knowledge_evidence(route, on_progress)
+    elif route["intent"] == "doctors":
+        evidence = _doctor_evidence(route, on_progress)
+    elif route["intent"] == "location":
+        evidence = _location_evidence(route, on_progress)
+    else:
+        evidence = _place_evidence(route, on_progress)
+
+    if not evidence and route["intent"] == "location":
+        knowledge_route = dict(route)
+        knowledge_route["knowledge_query"] = (
+            str(route.get("location_query") or "")
+            or str(route.get("knowledge_query") or "")
+        )
+        _progress(
+            on_progress,
+            "[minimum_open_search: location lookup found nothing; trying "
+            "a general Wikipedia/Wikidata lookup]",
+        )
+        evidence = _knowledge_evidence(knowledge_route, on_progress)
+        if not evidence:
+            evidence = _news_evidence(route, on_progress)
+    elif not evidence and route["intent"] in {"place", "combo"}:
+        location_route = dict(route)
+        location_route["knowledge_query"] = str(route.get("location") or "")
+        _progress(
+            on_progress,
+            "[minimum_open_search: place lookup failed; trying Wikipedia "
+            "for the location]",
+        )
+        evidence = _knowledge_evidence(location_route, on_progress)
+        if not evidence:
+            _progress(
+                on_progress,
+                "[minimum_open_search: trying Google News as a fallback]",
+            )
+            evidence = _news_evidence(route, on_progress)
+    elif not evidence and route["intent"] != "news":
+        _progress(
+            on_progress,
+            "[minimum_open_search: no evidence from the primary route; "
+            "trying Google News as a fallback]",
+        )
+        evidence = _news_evidence(route, on_progress)
+    if not evidence and route["intent"] != "knowledge":
+        _progress(
+            on_progress,
+            "[minimum_open_search: trying Wikipedia/Wikidata as a fallback]",
+        )
+        evidence = _knowledge_evidence(route, on_progress)
+
+    context = _format_evidence(evidence)
+    prompt = MINIMUM_OPEN_SEARCH_PROMPT.format(
+        memory=memory or "(no prior conversation context)",
+        context=context or "(no evidence was found)",
+        question=question,
+    )
+    return {
+        "route": route,
+        "evidence": evidence,
+        "prompt": prompt,
+        "sources": format_sources(evidence),
+    }

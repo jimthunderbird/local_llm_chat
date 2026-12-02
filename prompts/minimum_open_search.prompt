@@ -1,3 +1,23 @@
+task.support_location (completed) {
+  question: tell me abut china basin, san francisco
+  output: I don't have any evidence about China Basin, San Francisco in the provided materials. ...
+  please fix it in a systematic way
+}
+
+task.implmentation.support_doctors_search (completed) {
+  implement 2.6 Doctor search extension in a generic and systematic way based on the research doc
+}
+
+task.research.support_doctors_search (completed) {
+  please add support for this type of question:
+  "i want to find some doctors from ucsf focusing on lung cancer surgery"
+}
+
+task.initial_implementation (completed) {
+  reference task.initial_research:
+  - start the implementation based on "Build v1 with four free sources" section in the research doc, for news and current events, just fetch maximum 3 urls is ok
+}
+
 task.initial_research (completed) {
   research only and save the research result into {directory_of_this_prompt}/../research/minimum_open_search.html {
     The goal:
