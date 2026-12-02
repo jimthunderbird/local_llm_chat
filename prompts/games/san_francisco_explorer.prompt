@@ -3,6 +3,10 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.remove_redundant_section (completed) {
+  seems like under the /ornith_web_search result summary, there is another section with duplicate information, please remove it
+}
+
 task.ornith_web_search_summary (completed) {
   in the "From Ornith Web Search" section:
   - after the images, stream the summary of /ornith_web_search

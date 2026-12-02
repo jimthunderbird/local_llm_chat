@@ -21952,32 +21952,6 @@ function renderGamePlaceWebSearch(item) {
       retryGamePlaceWebSearch(item);
     });
     section.appendChild(retry);
-  } else if (results.length) {
-    // prompts/games/san_francisco_explorer.prompt: show only the first
-    // matching web-search entry, and render its preserved detail text as
-    // Markdown so
-    // headings, field lines, bullets, and paragraphs stay readable.
-    const result = results[0];
-    let detailText = String(result.details || result.summary || "").trim();
-    const firstLine = detailText.split("\n", 1)[0].trim();
-    if (
-      firstLine
-      && result.title
-      && firstLine.toLowerCase() === result.title.trim().toLowerCase()
-    ) {
-      detailText = detailText.slice(firstLine.length).trimStart();
-    }
-    if (detailText && result.title && !/^#\s/.test(detailText)) {
-      detailText = `### ${result.title}\n\n${detailText}`;
-    }
-    if (detailText) {
-      const detail = document.createElement("div");
-      detail.className = "map-web-detail";
-      detail.appendChild(renderMarkdown(detailText, true));
-      section.appendChild(detail);
-    } else if (result.title) {
-      appendNewsParagraph(result.title, "map-source-paragraph", section);
-    }
   } else if (item.webSearchFetched) {
     const empty = document.createElement("div");
     empty.className = "map-yelp-note-body";
