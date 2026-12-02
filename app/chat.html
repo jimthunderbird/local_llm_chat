@@ -3293,6 +3293,13 @@
   .map-web-detail ul { margin: 4px 0 8px 18px; padding: 0; }
   .map-web-detail li { margin: 2px 0; }
   .map-web-summary { margin-top: 8px; }
+  .map-web-summary a,
+  .map-web-summary .email-link {
+    color: var(--accent-2);
+    text-decoration: none;
+  }
+  .map-web-summary a:hover,
+  .map-web-summary .email-link:hover { text-decoration: underline; }
   .map-web-battery {
     display: flex;
     align-items: center;
@@ -8382,7 +8389,7 @@ function appendInline(parent, text, clickable, highlight = false) {
   // Keep an escaped dollar (\$) as literal currency instead of treating it as
   // a math delimiter. The placeholder is restored by wordNodes().
   text = String(text || "").replace(/\\\$/g, ESCAPED_DOLLAR);
-  const inlineRe = /(`[^`\n]+`|\$\$[^$\n]+\$\$|\\\[.+?\\\]|\\\(.+?\\\)|\$[^$\n]+\$|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\)|\b(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\w@.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|io|ai|co|dev|app|xyz|info|biz|me|tv|fm|cc|ly|so|sh|gg|to|store|shop|online|site|tech|news|blog|us|uk|ca|au|de|fr|jp|cn|in|br|ru|es|it|nl|se|no|fi|dk|ch|at|be|nz|sg|hk|tw|kr|mx|ar|za)(?::\d{1,5})?(?:\/[^\s<>"'`]*)?)/gi;
+  const inlineRe = /(`[^`\n]+`|\$\$[^$\n]+\$\$|\\\[.+?\\\]|\\\(.+?\\\)|\$[^$\n]+\$|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\s]+\)|(?<![\w.@/:-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|\b(?:https?:\/\/|www\.)[^\s<>"'`]+|(?<![\w@.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|io|ai|co|dev|app|xyz|info|biz|me|tv|fm|cc|ly|so|sh|gg|to|store|shop|online|site|tech|news|blog|us|uk|ca|au|de|fr|jp|cn|in|br|ru|es|it|nl|se|no|fi|dk|ch|at|be|nz|sg|hk|tw|kr|mx|ar|za)(?::\d{1,5})?(?:\/[^\s<>"'`]*)?)/gi;
   let last = 0;
   let match;
   while ((match = inlineRe.exec(text)) !== null) {
@@ -8431,6 +8438,14 @@ function appendInline(parent, text, clickable, highlight = false) {
           parent.appendChild(wordNodes(token, clickable, highlight));
         }
       }
+    } else if (/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(token)) {
+      const link = document.createElement("a");
+      link.href = `mailto:${token}`;
+      link.className = "email-link";
+      link.textContent = token;
+      link.title = `Email ${token}`;
+      link.addEventListener("click", (event) => event.stopPropagation());
+      parent.appendChild(link);
     } else if (/^(?:https?:\/\/|www\.)/i.test(token) || /^(?<![\w@.-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|edu|gov|mil|int|io|ai|co|dev|app|xyz|info|biz|me|tv|fm|cc|ly|so|sh|gg|to|store|shop|online|site|tech|news|blog|us|uk|ca|au|de|fr|jp|cn|in|br|ru|es|it|nl|se|no|fi|dk|ch|at|be|nz|sg|hk|tw|kr|mx|ar|za)(?::\d{1,5})?(?:\/[^\s<>"'`]*)?$/i.test(token)) {
       appendAutoLink(parent, token, clickable, highlight);
     } else {
@@ -21375,6 +21390,42 @@ function updateGamePlaceSummaryBattery(item) {
   }
 }
 
+function gamePlaceSummaryFirstBlock(text) {
+  const value = String(text || "");
+  if (!/\n\s*\n/.test(value)) return "";
+  const parts = value.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  if (!parts.length) return "";
+  if (
+    parts.length === 1
+    && (
+      /^#{1,6}\s/.test(parts[0])
+      || /^\*\*[^*\n]+\*\*:?$/.test(parts[0])
+    )
+  ) {
+    return "";
+  }
+  let first = parts[0];
+  if (parts.length > 1) {
+    const firstText = first.trim();
+    if (
+      /^#{1,6}\s/.test(firstText)
+      || /^\*\*[^*\n]+\*\*:?$/.test(firstText)
+    ) {
+      first = `${first}\n\n${parts[1]}`;
+    }
+  }
+  return first;
+}
+
+function updateGamePlaceSummaryPreview(item) {
+  if (!item || item.webSearchSummaryFetched) return;
+  const first = gamePlaceSummaryFirstBlock(item.webSearchSummary);
+  if (!first || !item.webSearchSummaryEl) return;
+  if (item.webSearchSummaryPreviewText === first) return;
+  item.webSearchSummaryPreviewText = first;
+  item.webSearchSummaryEl.replaceChildren(renderMarkdown(first, true));
+}
+
 function ensureGamePlaceSummary(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
   if (item.webSearchSummaryFetched || item.webSearchSummaryLoading) return;
@@ -21400,9 +21451,7 @@ function ensureGamePlaceSummary(item) {
       const text = String(payload?.text || "");
       if (!text) return;
       item.webSearchSummary += text;
-      if (item.webSearchSummaryEl) {
-        item.webSearchSummaryEl.textContent = item.webSearchSummary;
-      }
+      updateGamePlaceSummaryPreview(item);
       updateGamePlaceSummaryBattery(item);
     },
     done: (payload) => {
@@ -21411,6 +21460,7 @@ function ensureGamePlaceSummary(item) {
       item.webSearchSummaryFetched = true;
       item.webSearchSummaryLoading = false;
       item.webSearchSummaryController = null;
+      item.webSearchSummaryPreviewText = "";
       updateGamePlaceSummaryBattery(item);
       if (newsItem === item) renderNewsModal(item);
     },
@@ -21439,6 +21489,7 @@ function retryGamePlaceSummary(item) {
   item.webSearchSummaryError = "";
   item.webSearchSummary = "";
   item.webSearchSummaryEl = null;
+  item.webSearchSummaryPreviewText = "";
   item.webSearchSummaryController = null;
   item.webSearchBatteryEl = null;
   item.webSearchBatteryFillEl = null;
@@ -21960,17 +22011,19 @@ function renderGamePlaceWebSearch(item) {
   head.appendChild(note);
   section.appendChild(head);
 
-  // While the minimum open search summary is still streaming, show a battery-style progress
-  // bar with a 0-100% readout instead of the images and the summary text. Once
-  // streaming finishes, reveal all images and the rendered content at once.
+  // Images and results load before the streamed summary. Show the images as
+  // soon as they arrive; while the summary streams, show the first completed
+  // paragraph and use the battery bar for the remaining paragraphs.
   const summaryPending = Boolean(
     item.webSearchSummaryLoading
     || (item.webSearchFetched
       && !item.webSearchSummaryFetched
       && !item.webSearchSummaryError)
   );
+
+  let battery = null;
   if (summaryPending) {
-    const battery = document.createElement("div");
+    battery = document.createElement("div");
     battery.className = "map-web-battery";
     battery.setAttribute("role", "progressbar");
     battery.setAttribute("aria-valuemin", "0");
@@ -21989,8 +22042,6 @@ function renderGamePlaceWebSearch(item) {
     batteryTip.className = "map-web-battery-tip";
 
     battery.append(batteryBody, batteryTip);
-    section.appendChild(battery);
-
     item.webSearchBatteryEl = battery;
     item.webSearchBatteryFillEl = batteryFill;
     item.webSearchBatteryLabelEl = batteryLabel;
@@ -22004,7 +22055,7 @@ function renderGamePlaceWebSearch(item) {
   const images = Array.isArray(item.webSearchImages)
     ? item.webSearchImages.slice(0, 4)
     : [];
-  if (images.length && !summaryPending) {
+  if (images.length) {
     const gallery = document.createElement("div");
     gallery.className = "map-web-images";
     for (const src of images) {
@@ -22026,8 +22077,18 @@ function renderGamePlaceWebSearch(item) {
   }
 
   if (summaryPending) {
-    // Keep the streamed text hidden until the stream finishes.
-    item.webSearchSummaryEl = null;
+    const preview = document.createElement("div");
+    preview.className = "map-web-detail map-web-summary";
+    const firstBlock = gamePlaceSummaryFirstBlock(item.webSearchSummary);
+    if (firstBlock) {
+      preview.appendChild(renderMarkdown(firstBlock, true));
+      item.webSearchSummaryPreviewText = firstBlock;
+    } else {
+      item.webSearchSummaryPreviewText = "";
+    }
+    section.appendChild(preview);
+    item.webSearchSummaryEl = preview;
+    if (battery) section.appendChild(battery);
   } else if (
     item.webSearchSummary
     || item.webSearchSummaryError

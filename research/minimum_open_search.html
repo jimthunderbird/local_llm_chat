@@ -672,9 +672,10 @@ Condition / treatment filters:
     <code>Church</code>, <code>Restaurant</code>, <code>Place</code>, etc.),
     and sends “Evergreen Baptist Church, San Francisco” to the location route.
     A comma is helpful but not required: “China Basin San Francisco” is also
-    recognized because “basin” is a geographic descriptor, while landmark
-    words such as “bridge” or “tower” keep Golden Gate Bridge and the Eiffel
-    Tower in the knowledge route. Nominatim resolves the exact OSM object,
+    recognized because “basin” is a geographic descriptor, and a named POI
+    followed by a capitalized city such as “Cumberland Chinese School San
+    Francisco” is recognized too. Landmark words without a city such as
+    “Golden Gate Bridge” or “Eiffel Tower” stay in the knowledge route. Nominatim resolves the exact OSM object,
     and the route now enriches the location evidence with the object’s OSM tags:
     name, amenity/type, religion, denomination, building, address, phone,
     website, and opening hours when present.
@@ -875,6 +876,66 @@ Condition / treatment filters:
     Each row was exercised through the command or retrieval layer during this
     task. The answers use free/public sources and include a Sources block; no
     <code>/ornith_web_search</code> call is used.
+  </p>
+</section>
+
+<section>
+  <h3>2.17 Named POI + city without a comma: Cumberland Chinese School</h3>
+  <p>
+    <code>The Cumberland Chinese School San Francisco</code> previously fell
+    into the knowledge route and matched a broad “Chinese Americans in San
+    Francisco” article. The phrase is a named place, but it has no comma and
+    “school” is not a geographic-area suffix.
+  </p>
+  <p>
+    Bare place detection now also accepts a named POI word followed by a
+    capitalized city: school, church, restaurant, library, museum, hospital,
+    center, station, hotel, and similar words. A landmark without a city, such
+    as “Golden Gate Bridge”, still stays in the knowledge route.
+  </p>
+  <p class="small muted">
+    Live result for <code>The Cumberland Chinese School San Francisco</code>:
+    the OSM object at Jackson Street/Chinatown, public contact information
+    (865 Jackson St, phone (415) 421-1626), and nearby Wikipedia context about
+    Chinatown and the surrounding community. This is substantially more
+    detailed than the previous generic Chinese-American population article.
+  </p>
+</section>
+
+<section>
+  <h3>2.18 School leadership information: Cumberland Chinese School</h3>
+  <p>
+    <code>/ornith_web_search</code> returned leadership details for the
+    Cumberland Chinese School that the open-search answer did not. The school’s
+    current principal and historical principal list are published as images on
+    the CHCAUSA/CCHSIA site, and the page is archived because the original site
+    is no longer available.
+  </p>
+  <p>
+    The location route now runs a free leadership pipeline for schools:
+  </p>
+  <ol>
+    <li>Search the web for “&lt;school&gt; principal leadership staff
+        committee” with the keyless Parallel AI MCP search.</li>
+    <li>Fetch leadership/principal/committee pages. If the live page is gone,
+        try the Wayback Machine (availability API and CDX).</li>
+    <li>Follow principal/committee links one level deep, unwrapping archived
+        Google redirects.</li>
+    <li>If the page has principal portraits but no text, OCR up to six images
+        with the local Vision OCR helper. The OCR helper now recognizes
+        Simplified Chinese, Traditional Chinese, and English.</li>
+    <li>Cache the extracted leadership lines under
+        <code>.chat/leadership_cache.json</code> so the same school does not pay
+        the archive/OCR cost again.</li>
+  </ol>
+  <p class="small muted">
+    Extracted leadership for Cumberland Chinese School: current (11th)
+    principal <strong>蔡炳樂</strong> since 2015; previous principals
+    李樹邦 (1996–2015), 吳鴻順 (1992–1996), and 黎美勤 (1988–1992). The same
+    response also includes the school profile: established 2003, 66 students,
+    Presbyterian orientation, and a 7:1 student–teacher ratio. Names are
+    reported as OCR-extracted and should be verified with the school for
+    official correspondence.
   </p>
 </section>
 

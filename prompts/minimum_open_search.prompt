@@ -1,3 +1,14 @@
+task.school_information.2 (completed) {
+  question: The Cumberland Chinese School San Francisco
+  in /ornith_web_search, it even returns the school leadership information, can we do that as well?
+  fix it in a systematic way
+}
+
+task.school_information (completed) {
+  question: The Cumberland Chinese School San Francisco
+  /ornith_web_search returns a much more detailed answer, can we do that as well?
+}
+
 task.training_set_doctor (completed) {
   for question:
   "i want to find some doctors from ucsf focusing on lung cancer surgery"

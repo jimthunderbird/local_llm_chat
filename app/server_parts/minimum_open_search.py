@@ -15,6 +15,8 @@ or invoking Ollama.
 
 from __future__ import annotations
 
+from urllib.parse import urljoin
+
 from .core import *
 from .map import (
     MAP_USER_AGENT,
@@ -177,6 +179,34 @@ RESTAURANT_GENERIC_WORDS = frozenset(
     """.split()
 )
 
+LEADERSHIP_SCHOOL_WORDS = (
+    "school",
+    "academy",
+    "college",
+    "university",
+    "institute",
+    "kindergarten",
+)
+LEADERSHIP_CACHE_PATH = SCRIPT_DIR / ".chat" / "leadership_cache.json"
+LEADERSHIP_CACHE_LOCK = threading.Lock()
+
+LEADERSHIP_KEYWORDS = (
+    "principal",
+    "head of school",
+    "director",
+    "president",
+    "chair",
+    "chairman",
+    "leadership",
+    "staff",
+    "committee",
+    "faculty",
+    "administration",
+    "校長",
+    "校監",
+    "校董",
+)
+
 OFFICE_QUERY_HINTS = (
     "office",
     "offices",
@@ -276,6 +306,50 @@ LOCATION_AREA_SUFFIXES = (
     "region",
     "harbor",
     "harbour",
+)
+
+LOCATION_POI_WORDS = (
+    "school",
+    "academy",
+    "institute",
+    "university",
+    "college",
+    "kindergarten",
+    "preschool",
+    "church",
+    "temple",
+    "mosque",
+    "synagogue",
+    "restaurant",
+    "cafe",
+    "café",
+    "bistro",
+    "diner",
+    "library",
+    "museum",
+    "hospital",
+    "clinic",
+    "center",
+    "centre",
+    "station",
+    "market",
+    "store",
+    "shop",
+    "hotel",
+    "hostel",
+    "theater",
+    "theatre",
+    "gallery",
+    "park",
+    "bridge",
+    "tower",
+    "building",
+)
+
+LOCATION_POI_CITY_RE = re.compile(
+    r"(?i)\b(?:"
+    + "|".join(re.escape(word) for word in LOCATION_POI_WORDS)
+    + r")\b\s+(?:[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*)"
 )
 
 LOCATION_DESCRIPTORS = PLACE_SUFFIXES + (
@@ -418,6 +492,9 @@ Rules:
 - Contact evidence: use the public listing's phone, email, address, and
   website. If public sources disagree with OpenStreetMap, mention the
   discrepancy instead of silently choosing one.
+- Leadership evidence: copy names and titles exactly as found. Include tenure
+  dates when present, and say when the names are historical rather than
+  current. Do not infer a leader who is not in the evidence.
 - Office evidence: distinguish the headquarters city/location from any local
   office. Prefer a specific street address from the public listing, and say
   which source supports it.
@@ -684,6 +761,10 @@ def _clean_location_query(value: str) -> str:
         for part in str(value or "").split(",")
         if " ".join(part.split())
     ]
+    if parts:
+        parts[0] = re.sub(
+            r"(?i)^(?:the|a|an)\s+", "", parts[0]
+        ).strip()
     if len(parts) <= 1:
         return ", ".join(parts)
     cleaned = [
@@ -706,10 +787,15 @@ def _bare_location_query(question: str) -> str:
         return ""
     cleaned = _clean_location_query(text)
     # A comma helps, but it is not required: "China Basin San Francisco" is a
-    # bare place phrase because "basin" is a geographic descriptor. Landmark
-    # words such as "bridge" or "tower" are not in LOCATION_AREA_SUFFIXES, so
-    # "Golden Gate Bridge" stays in the knowledge route.
-    return cleaned if _looks_like_location_phrase(cleaned) else ""
+    # bare place phrase because "basin" is a geographic descriptor. A named
+    # POI followed by a capitalized city is also a place query, for example
+    # "The Cumberland Chinese School San Francisco". A landmark without a
+    # city, such as "Golden Gate Bridge", stays in the knowledge route.
+    if _looks_like_location_phrase(cleaned):
+        return cleaned
+    if LOCATION_POI_CITY_RE.search(cleaned):
+        return cleaned
+    return ""
 
 
 def _location_query(question: str) -> str:
@@ -998,8 +1084,11 @@ def classify_question(question: str) -> dict:
         intent = "office"
     elif (
         location_query
-        and _looks_like_location_phrase(location_query)
         and not property_id
+        and (
+            _looks_like_location_phrase(location_query)
+            or LOCATION_POI_CITY_RE.search(location_query)
+        )
     ):
         intent = "location"
     elif version_product:
@@ -2160,6 +2249,533 @@ def _contact_info_evidence(
     ]
 
 
+
+def _leadership_cache_get(key: str) -> dict:
+    key = str(key or "").casefold().strip()
+    if not key:
+        return {}
+    with LEADERSHIP_CACHE_LOCK:
+        try:
+            data = json.loads(LEADERSHIP_CACHE_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+    entry = data.get(key)
+    return entry if isinstance(entry, dict) else {}
+
+
+def _leadership_cache_store(
+    key: str,
+    title: str,
+    url: str,
+    text: str,
+    school_text: str = "",
+) -> None:
+    key = str(key or "").casefold().strip()
+    if not key or not text.strip():
+        return
+    with LEADERSHIP_CACHE_LOCK:
+        try:
+            data = json.loads(LEADERSHIP_CACHE_PATH.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, ValueError):
+            data = {}
+        data[key] = {
+            "title": str(title or "").strip(),
+            "url": str(url or "").strip(),
+            "text": str(text or "").strip(),
+            "school_text": str(school_text or "").strip(),
+        }
+        try:
+            LEADERSHIP_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            LEADERSHIP_CACHE_PATH.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+
+def _leadership_keyword(value: str) -> bool:
+    lowered = str(value or "").casefold()
+    for keyword in LEADERSHIP_KEYWORDS:
+        folded = keyword.casefold()
+        if any(ord(char) > 127 for char in folded):
+            if folded in lowered:
+                return True
+        elif re.search(rf"\b{re.escape(folded)}\b", lowered):
+            return True
+    return False
+
+
+def _leadership_lines(text: str) -> list[str]:
+    lines: list[str] = []
+    seen: set[str] = set()
+    for raw_line in str(text or "").splitlines():
+        line = " ".join(raw_line.split())
+        if not line or len(line) > 220 or not _leadership_keyword(line):
+            continue
+        lowered = line.casefold()
+        if any(
+            noise in lowered
+            for noise in (
+                ">>>>>",
+                "skip to content",
+                "search this site",
+                "embedded files",
+                "page updated",
+                "report abuse",
+            )
+        ):
+            continue
+        if lowered in seen:
+            continue
+        seen.add(lowered)
+        lines.append(line)
+    # English forms embedded in prose: "Name — Principal".
+    for match in re.finditer(
+        r"(?i)\b([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,3})\s*"
+        r"[-–—,]\s*(Principal|Head of School|Director|President|Chair(?:man)?)\b",
+        str(text or ""),
+    ):
+        line = " ".join(
+            (match.group(1).strip() + " — " + match.group(2).strip()).split()
+        )
+        if line.casefold() not in seen:
+            seen.add(line.casefold())
+            lines.append(line)
+    return lines[:10]
+
+
+def _leadership_page_invalid(html_text: str) -> bool:
+    lowered = str(html_text or "").casefold()
+    return any(
+        marker in lowered
+        for marker in (
+            "site not found",
+            "does not have a domain assigned",
+            "this site is not published",
+        )
+    )
+
+
+def _fetch_html_with_wayback(
+    url: str, progress: Callable[[str], None] | None = None
+) -> tuple[str, str]:
+    url = str(url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return "", url
+
+    def direct(fetch_url: str) -> str:
+        try:
+            response = requests.get(
+                fetch_url,
+                headers={
+                    **chat.HTTP_HEADERS,
+                    "User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml",
+                },
+                timeout=(8, 25),
+                allow_redirects=True,
+            )
+            response.raise_for_status()
+            content_type = str(
+                response.headers.get("Content-Type") or ""
+            ).split(";", 1)[0].strip().lower()
+            if content_type and not (
+                content_type.startswith("text/")
+                or content_type in {"application/xhtml+xml", "application/xml"}
+            ):
+                return ""
+            text = response.text
+            return "" if _leadership_page_invalid(text) else text
+        except requests.RequestException:
+            return ""
+
+    html_text = direct(url)
+    if html_text:
+        return html_text, url
+
+    _progress(progress, f"[minimum_open_search: trying Wayback for {url}]")
+    archived_url = ""
+    try:
+        available = requests.get(
+            "https://archive.org/wayback/available",
+            params={"url": url},
+            headers={"User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT},
+            timeout=(8, 25),
+        )
+        available.raise_for_status()
+        data = available.json()
+        snapshot = data.get("archived_snapshots", {}).get("closest", {})
+        if snapshot.get("available") and snapshot.get("url"):
+            archived_url = str(snapshot["url"])
+    except (requests.RequestException, ValueError):
+        archived_url = ""
+
+    if not archived_url:
+        try:
+            cdx = requests.get(
+                "https://web.archive.org/cdx/search/cdx",
+                params={
+                    "url": url,
+                    "output": "json",
+                    "filter": "statuscode:200",
+                    "limit": "1",
+                    "fl": "timestamp,original",
+                },
+                headers={"User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT},
+                timeout=(8, 25),
+            )
+            cdx.raise_for_status()
+            rows = cdx.json()
+            if isinstance(rows, list) and len(rows) > 1:
+                timestamp, original = rows[1][0], rows[1][1]
+                archived_url = (
+                    f"https://web.archive.org/web/{timestamp}/{original}"
+                )
+        except (requests.RequestException, ValueError):
+            archived_url = ""
+
+    if not archived_url:
+        return "", url
+    variants = [archived_url]
+    match = re.match(
+        r"https?://web\.archive\.org/web/(\d+)/(.+)$", archived_url
+    )
+    if match:
+        variants.insert(
+            0,
+            f"https://web.archive.org/web/{match.group(1)}id_/{match.group(2)}",
+        )
+    for variant in variants:
+        archived_html = direct(variant)
+        if archived_html:
+            return archived_html, archived_url
+        time.sleep(0.4)
+    return "", archived_url
+
+
+def _resolve_leadership_href(href: str, base_url: str) -> str:
+    raw = html.unescape(str(href or "").strip())
+    if not raw:
+        return ""
+    # A Wayback URL can wrap a Google redirect; unwrap that first so the
+    # real principal page is resolved to its own archived copy.
+    decoded = unquote(raw)
+    redirect = re.search(
+        r"https?://(?:www\.)?google\.com/url\?[^#]*?q=([^&]+)",
+        decoded,
+    )
+    if redirect:
+        return unquote(redirect.group(1))
+    if raw.startswith("/web/"):
+        return urljoin("https://web.archive.org", raw)
+    parsed = urlparse(raw)
+    if "google.com" in parsed.netloc and parsed.path == "/url":
+        target = parse_qs(parsed.query).get("q", [""])[0]
+        if target:
+            return unquote(target)
+    return urljoin(base_url, raw)
+
+
+def _page_image_urls(html_text: str, base_url: str) -> list[str]:
+    urls: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(
+        r'(?is)<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']',
+        str(html_text or ""),
+    ):
+        url = urljoin(base_url, match.group(1).strip())
+        if not url.startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        urls.append(url)
+    return urls
+
+
+def _ocr_leadership_images(
+    image_urls: list[str],
+    progress: Callable[[str], None] | None = None,
+) -> list[str]:
+    candidates = [
+        url
+        for url in image_urls
+        if re.search(r"principal|leader|staff|committee|校長", url, re.I)
+    ]
+    if not candidates:
+        candidates = image_urls[:4]
+
+    def principal_order(url: str) -> int:
+        match = re.search(r"principal[_-]?(\d+)", url, re.I)
+        return int(match.group(1)) if match else 0
+
+    candidates = sorted(candidates, key=principal_order, reverse=True)[:6]
+    script = Path(__file__).with_name("ocr_image.swift")
+    if not script.is_file():
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: OCR leadership images: {len(candidates)}]",
+    )
+    lines: list[str] = []
+    seen: set[str] = set()
+    for image_url in candidates:
+        try:
+            response = requests.get(
+                image_url,
+                headers={"User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT},
+                timeout=(8, 25),
+            )
+            response.raise_for_status()
+        except requests.RequestException:
+            continue
+        suffix = Path(urlparse(image_url).path).suffix or ".jpg"
+        temp_path = ""
+        try:
+            with tempfile.NamedTemporaryFile(
+                suffix=suffix, delete=False
+            ) as temp:
+                temp.write(response.content)
+                temp_path = temp.name
+            completed = subprocess.run(
+                ["swift", str(script), temp_path],
+                capture_output=True,
+                text=True,
+                timeout=40,
+            )
+        except (OSError, subprocess.SubprocessError):
+            completed = None
+        finally:
+            if temp_path:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
+        if completed is None or completed.returncode != 0:
+            continue
+        raw_lines = [
+            " ".join(line.split())
+            for line in completed.stdout.splitlines()
+            if line.strip()
+        ]
+        for index, line in enumerate(raw_lines):
+            if not _leadership_keyword(line):
+                continue
+            combined = line
+            if index + 1 < len(raw_lines) and re.fullmatch(
+                r"\d{4}\s*[-–—]\s*\d{0,4}", raw_lines[index + 1]
+            ):
+                combined += " " + raw_lines[index + 1]
+            key = combined.casefold()
+            if key not in seen:
+                seen.add(key)
+                lines.append(combined)
+    _progress(
+        progress,
+        f"[minimum_open_search: OCR produced {len(lines)} leadership line(s)]",
+    )
+    return lines[:10]
+
+
+def _leadership_evidence(
+    place_name: str,
+    question: str,
+    tags: dict,
+    geo: dict,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    lowered = str(question or "").casefold()
+    amenity = str(tags.get("amenity") or "").casefold()
+    if not (
+        any(word in lowered for word in LEADERSHIP_SCHOOL_WORDS)
+        or amenity in {"school", "university", "college", "kindergarten"}
+    ):
+        return []
+
+    cache_key = place_name.casefold().strip()
+    cached = _leadership_cache_get(cache_key)
+    if cached.get("text"):
+        _progress(
+            progress,
+            f"[minimum_open_search: cached leadership for {place_name!r}]",
+        )
+        result = [
+            {
+                "kind": "leadership",
+                "title": str(
+                    cached.get("title") or f"{place_name} leadership"
+                ),
+                "url": str(cached.get("url") or ""),
+                "text": str(cached.get("text") or ""),
+            }
+        ]
+        if cached.get("school_text"):
+            result.append(
+                {
+                    "kind": "school",
+                    "title": f"{place_name} school profile",
+                    "url": str(cached.get("url") or ""),
+                    "text": str(cached.get("school_text") or ""),
+                }
+            )
+        return result
+
+    search_query = (
+        f"{place_name} principal leadership staff committee"
+    ).strip()
+    _progress(
+        progress,
+        f"[minimum_open_search: free leadership search {search_query!r}]",
+    )
+    try:
+        from .parallel_ai import parallel_ai_web_search
+
+        cards = parallel_ai_web_search(
+            search_query,
+            num_results=8,
+            on_progress=lambda text: _progress(progress, text),
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: leadership search failed: {exc}]",
+        )
+        cards = []
+
+    school_facts: list[str] = []
+    for card in cards:
+        text = " ".join(
+            str(card.get(key) or "")
+            for key in ("title", "summary", "details")
+        )
+        for pattern in (
+            r"(?i)\bEstablished\s+\d{4}\b[^.]{0,80}",
+            r"(?i)\bserves\s+\d+\s+(?:co[–-]ed\s+)?students\b[^.]{0,80}",
+            r"(?i)\bstudent[–-]teacher\s+ratio\s+\d+:\d+\b",
+            r"(?i)\b(?:Presbyterian|Christian|Catholic|Jewish|Islamic)\s+orientation\b",
+            r"(?i)\bgrades?\s+(?:Kindergarten|K)[^.]{0,40}",
+        ):
+            for match in re.finditer(pattern, text):
+                value = " ".join(match.group(0).split())
+                if value and value.casefold() not in {
+                    item.casefold() for item in school_facts
+                }:
+                    school_facts.append(value)
+
+    for card in cards:
+        text = " ".join(
+            str(card.get(key) or "")
+            for key in ("title", "summary", "details")
+        )
+        card_link = str(card.get("link") or "").strip()
+        if not _leadership_keyword(text) and not _leadership_keyword(card_link):
+            continue
+        html_text, final_url = _fetch_html_with_wayback(card_link, progress)
+        if not html_text:
+            continue
+        lines = _leadership_lines(_map_plain_text(html_text))
+        if not lines:
+            images = _page_image_urls(html_text, final_url)
+            lines.extend(_ocr_leadership_images(images, progress))
+        # Follow one principal/leadership/committee link when the page itself
+        # only contains a menu entry (for example CHCAUSA's image gallery).
+        if not lines:
+            candidates: list[tuple[int, str, str]] = []
+            for anchor in re.finditer(
+                r'(?is)<a[^>]+href=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+                html_text,
+            ):
+                href = _resolve_leadership_href(anchor.group(1), final_url)
+                label = _map_plain_text(anchor.group(2))
+                if not href or not _leadership_keyword(label):
+                    continue
+                if re.search(r"(?i)principal|head of school|校長", label):
+                    priority = 3
+                elif re.search(
+                    r"(?i)committee|staff|leadership|faculty|administrat|"
+                    r"校董|校監",
+                    label,
+                ):
+                    priority = 2
+                else:
+                    priority = 1
+                candidates.append((priority, href, label))
+            candidates.sort(key=lambda item: -item[0])
+            followed = 0
+            seen_links: set[str] = set()
+            for _priority, href, _label in candidates:
+                if href in seen_links:
+                    continue
+                seen_links.add(href)
+                followed += 1
+                if followed > 3:
+                    break
+                child_html, child_url = _fetch_html_with_wayback(
+                    href, progress
+                )
+                if not child_html:
+                    continue
+                lines.extend(
+                    _leadership_lines(_map_plain_text(child_html))
+                )
+                if not lines:
+                    lines.extend(
+                        _ocr_leadership_images(
+                            _page_image_urls(child_html, child_url),
+                            progress,
+                        )
+                    )
+                if lines:
+                    final_url = child_url
+                    break
+        if lines:
+            leadership_text = " · ".join(lines)
+            school_text = " · ".join(school_facts)
+            _leadership_cache_store(
+                cache_key,
+                f"{place_name} leadership",
+                final_url or card_link,
+                leadership_text,
+                school_text,
+            )
+            _progress(
+                progress,
+                f"[minimum_open_search: leadership evidence for "
+                f"{place_name!r}: {len(lines)} line(s)]",
+            )
+            return [
+                {
+                    "kind": "leadership",
+                    "title": f"{place_name} leadership",
+                    "url": final_url or card_link,
+                    "text": leadership_text,
+                }
+            ] + (
+                [
+                    {
+                        "kind": "school",
+                        "title": f"{place_name} school profile",
+                        "url": card_link,
+                        "text": school_text,
+                    }
+                ]
+                if school_text
+                else []
+            )
+
+    if school_facts:
+        return [
+            {
+                "kind": "school",
+                "title": f"{place_name} school profile",
+                "url": str(cards[0].get("link") or "") if cards else "",
+                "text": " · ".join(school_facts),
+            }
+        ]
+    return []
+
+
 def _osm_element_tags(osm_type: str, osm_id: object) -> dict:
     osm_type = str(osm_type or "").strip().lower()
     if osm_type not in {"node", "way", "relation"} or osm_id is None:
@@ -2326,6 +2942,7 @@ def _location_evidence(
             )
 
         contact_future = None
+        leadership_future = None
         nearby_future = None
         context_future = None
         place_name = query.split(",", 1)[0].strip()
@@ -2420,6 +3037,14 @@ def _location_evidence(
                 geo,
                 progress,
             )
+            leadership_future = pool.submit(
+                _leadership_evidence,
+                place_name,
+                query,
+                tags,
+                geo,
+                progress,
+            )
             nearby_future = pool.submit(
                 search_wikipedia_nearby,
                 latitude,
@@ -2496,6 +3121,15 @@ def _location_evidence(
                 _progress(
                     progress,
                     f"[minimum_open_search: contact lookup failed: {exc}]",
+                )
+
+        if leadership_future is not None:
+            try:
+                evidence.extend(leadership_future.result(timeout=45))
+            except Exception as exc:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: leadership lookup failed: {exc}]",
                 )
 
         pages: list[dict] = []

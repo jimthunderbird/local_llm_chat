@@ -3,6 +3,19 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.phrase_by_phrase_streaming (completed) {
+  for the section "From Minimum Open Search":
+  - load the related images immediately
+  - load the first pagraph of the answer once ready
+  - for the rest parts of the answer, show the loading bar while they are loading
+}
+
+task.render_nicely (completed) {
+  in the section "From Minimum Open Search":
+  - the urls in the answer should be same color as the links in the local news
+  - email addresses need to be rendered like url
+}
+
 task.replace_ornith_web_search (completed) {
   STOP using Ornith Web Search, use /minimum_open_search instead
 }
