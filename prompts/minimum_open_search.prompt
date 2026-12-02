@@ -1,3 +1,7 @@
+task.school_related_question_enhancement (completed) {
+  for any school related questions, please learn from task.school_information.2 the way we gather information
+}
+
 task.school_information.2 (completed) {
   question: The Cumberland Chinese School San Francisco
   in /ornith_web_search, it even returns the school leadership information, can we do that as well?

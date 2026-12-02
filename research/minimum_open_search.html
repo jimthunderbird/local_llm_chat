@@ -940,6 +940,36 @@ Condition / treatment filters:
 </section>
 
 <section>
+  <h3>2.19 Generic school questions</h3>
+  <p>
+    The leadership pipeline is now used for school questions generally, not
+    only for Cumberland Chinese School.
+  </p>
+  <ul>
+    <li>Bare named-school phrases such as <code>Lowell High School</code> or
+        <code>Harvard University</code> route to the location path.</li>
+    <li>Phrases such as “who is the principal of &lt;school&gt;” and
+        “&lt;school&gt; principal” extract the school name and also route to
+        the location path.</li>
+    <li>If the primary route is still knowledge (for example “what is Lowell
+        High School known for”), a school-name leadership fallback runs after
+        the main retrieval.</li>
+    <li>The same free pipeline is reused: OSM/geocode, contact search,
+        Parallel AI leadership search, Wayback fallback, principal/committee
+        link following, OCR, and leadership caching.</li>
+    <li>Definition questions such as “what is a school?” remain knowledge;
+        they do not trigger the school-name pipeline.</li>
+  </ul>
+  <p class="small muted">
+    Live check for <code>who is the principal of Lowell High School</code>:
+    the answer includes the geocoded Lowell High School in San Francisco, its
+    phone/website, and leadership evidence naming <strong>Principal Jan
+    Bautista</strong> plus assistant principals. The school leadership cache
+    prevents repeated archive/OCR work for the same school.
+  </p>
+</section>
+
+<section>
   <h2>3. Is Google News RSS enough by itself?</h2>
   <p><strong>No.</strong> The evidence shows five separate failure modes:</p>
   <ol>

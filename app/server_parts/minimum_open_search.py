@@ -352,6 +352,11 @@ LOCATION_POI_CITY_RE = re.compile(
     + r")\b\s+(?:[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*)"
 )
 
+LOCATION_NAMED_SCHOOL_RE = re.compile(
+    r"\b(?:[A-Z][A-Za-z.'-]+\s+){1,5}"
+    r"(?:School|Academy|College|University|Institute)\b"
+)
+
 LOCATION_DESCRIPTORS = PLACE_SUFFIXES + (
     "body of water",
     "protected area",
@@ -795,7 +800,43 @@ def _bare_location_query(question: str) -> str:
         return cleaned
     if LOCATION_POI_CITY_RE.search(cleaned):
         return cleaned
+    if _looks_like_named_school(cleaned):
+        return cleaned
     return ""
+
+
+def _looks_like_named_school(value: str) -> bool:
+    return bool(LOCATION_NAMED_SCHOOL_RE.search(str(value or "")))
+
+
+def _school_query(question: str) -> str:
+    text = " ".join(str(question or "").split())
+    patterns = (
+        r"(?i)^(?:who is|who's|tell me|what is)\s+(?:the\s+)?"
+        r"(?:principal|head of school|director|president)\s+of\s+(.+)$",
+        r"(?i)^(?:the\s+)?(?:principal|head of school|director|president)"
+        r"\s+of\s+(.+)$",
+        r"(?i)^(.+?)\s+(?:principal|leadership|staff|faculty|"
+        r"administration)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if not match:
+            continue
+        candidate = _clean_location_query(match.group(1).strip(" ?.!,"))
+        if _looks_like_named_school(candidate):
+            return candidate
+    return ""
+
+
+def _school_name_for_question(question: str) -> str:
+    query = _school_query(question)
+    if query:
+        return query
+    match = LOCATION_NAMED_SCHOOL_RE.search(str(question or ""))
+    if not match:
+        return ""
+    return _clean_location_query(match.group(0).strip(" ?.!,"))
 
 
 def _location_query(question: str) -> str:
@@ -920,6 +961,8 @@ def _is_doctor_question(question: str) -> bool:
             hint in plan["doctor_name"].casefold()
             for hint in RESTAURANT_HINTS
         ):
+            return False
+        if _looks_like_named_school(plan["doctor_name"]):
             return False
         location_phrase = _location_query(question)
         if location_phrase and _looks_like_place_phrase(location_phrase):
@@ -1067,7 +1110,11 @@ def classify_question(question: str) -> dict:
     raw = " ".join(str(question or "").split())
     lowered = raw.casefold()
     location = _extract_location_phrase(raw)
-    location_query = _location_query(raw) or _bare_location_query(raw)
+    location_query = (
+        _location_query(raw)
+        or _bare_location_query(raw)
+        or _school_query(raw)
+    )
     office_entity = _office_entity(raw)
     version_product = _latest_version_product(raw)
     work = any(hint in lowered for hint in WORK_HINTS)
@@ -1088,6 +1135,7 @@ def classify_question(question: str) -> dict:
         and (
             _looks_like_location_phrase(location_query)
             or LOCATION_POI_CITY_RE.search(location_query)
+            or _looks_like_named_school(location_query)
         )
     ):
         intent = "location"
@@ -3971,6 +4019,26 @@ def gather_evidence(
             "[minimum_open_search: trying Wikipedia/Wikidata as a fallback]",
         )
         evidence = _knowledge_evidence(route, on_progress)
+
+    if not any(item.get("kind") == "leadership" for item in evidence):
+        school_name = _school_name_for_question(question)
+        if school_name:
+            _progress(
+                on_progress,
+                f"[minimum_open_search: school leadership fallback for "
+                f"{school_name!r}]",
+            )
+            try:
+                evidence.extend(
+                    _leadership_evidence(
+                        school_name, question, {}, {}, on_progress
+                    )
+                )
+            except Exception as exc:
+                _progress(
+                    on_progress,
+                    f"[minimum_open_search: school leadership fallback failed: {exc}]",
+                )
 
     context = _format_evidence(evidence)
     prompt = MINIMUM_OPEN_SEARCH_PROMPT.format(
