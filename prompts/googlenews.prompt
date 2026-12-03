@@ -1,0 +1,8 @@
+task (completed) {
+  in /googlenews <keyword>:
+  - please first search the "whole keyword":
+  example: "funnel analytics"
+  1. search the whole word "funnel analytics" and pick top matching urls
+  2. search the word "funnel * analytics" and pick the top matching urls
+  3. merge and duplicate the urls from 1 and 2
+}

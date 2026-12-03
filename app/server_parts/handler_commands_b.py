@@ -161,10 +161,122 @@ class HandlerCommandsBMixin:
                 "Example: /googlenews open source llm\n",
             )
             return
-        self._stream_news_events(
-            "news_fetch.php",
-            "/googlenews",
-            ["--source", "googlenews", "--search", keywords],
+        self._stream_merged_googlenews(keywords)
+
+    def _collect_googlenews_items(
+        self, query: str
+    ) -> tuple[dict | None, list[dict]]:
+        """Run one Google News search and return its start event and items."""
+        script = SCRIPT_DIR / "news_fetch.php"
+        argv = [
+            "php",
+            str(script),
+            "--json",
+            "--lazy",
+            "--source",
+            "googlenews",
+            "--search",
+            query,
+        ]
+        try:
+            completed = subprocess.run(
+                argv,
+                cwd=SCRIPT_DIR,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._sse_text(
+                "log", f"[googlenews: search {query!r} failed: {exc}]"
+            )
+            return None, []
+        start: dict | None = None
+        items: list[dict] = []
+        for line in (completed.stdout or "").splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("type") == "start" and start is None:
+                start = payload
+            elif payload.get("type") == "item":
+                items.append(payload)
+        if completed.returncode != 0 and not items:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            detail = detail.splitlines()[-1] if detail else "news fetch failed"
+            self._sse_text(
+                "log", f"[googlenews: search {query!r} failed: {detail}]"
+            )
+        return start, items
+
+    def _stream_merged_googlenews(self, keywords: str) -> None:
+        """Search the full phrase and a wildcard variant, then merge URLs."""
+        words = keywords.split()
+        queries = [keywords]
+        if len(words) > 1:
+            queries.append(f"{words[0]} * {' '.join(words[1:])}")
+        start_payload: dict | None = None
+        merged: list[dict] = []
+        seen_links: set[str] = set()
+        seen_titles: set[str] = set()
+        for query in queries:
+            self._sse_text(
+                "log", f"[googlenews: searching whole keyword {query!r}]"
+            )
+            start, items = self._collect_googlenews_items(query)
+            if start_payload is None and start is not None:
+                start_payload = start
+            for item in items:
+                link = str(item.get("link") or "").strip()
+                title = " ".join(str(item.get("title") or "").split())
+                key = link.rstrip("/") if link else title.casefold()
+                title_key = re.sub(r"\W+", "", title.casefold())
+                if (
+                    not key
+                    or key in seen_links
+                    or (title_key and title_key in seen_titles)
+                ):
+                    continue
+                seen_links.add(key)
+                if title_key:
+                    seen_titles.add(title_key)
+                merged.append(item)
+        if not merged:
+            self._sse_text(
+                "output",
+                f"\n/googlenews: no stories were found for {keywords!r}.\n",
+            )
+            return
+        start_payload = start_payload or {
+            "type": "start",
+            "source": "Google News",
+            "sources": ["Google News"],
+            "limit": None,
+        }
+        self._sse("news", start_payload)
+        for index, item in enumerate(merged, 1):
+            payload = dict(item)
+            payload["index"] = index
+            try:
+                news_id = news_id_for_item(payload)
+            except ValueError:
+                news_id = ""
+            payload["news_id"] = news_id
+            payload["learned"] = bool(news_id and news_is_learned(news_id))
+            self._sse("news", payload)
+            self._sse("news", {"type": "item_end", "index": index})
+        self._sse("news", {"type": "done", "count": len(merged)})
+        self._sse_text(
+            "log",
+            f"[googlenews: merged {len(merged)} unique stor"
+            f"{'y' if len(merged) == 1 else 'ies'} from {len(queries)} "
+            "search(es)]",
         )
 
     def _command_gkg(self, argument: str) -> None:
