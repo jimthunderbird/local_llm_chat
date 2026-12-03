@@ -666,6 +666,12 @@ Rules:
 - Contact evidence: use the public listing's phone, email, address, and
   website. If public sources disagree with OpenStreetMap, mention the
   discrepancy instead of silently choosing one.
+- Framework/library evidence: when the user asks whether a language has
+  frameworks or libraries of a kind (micro, web, CLI, etc.) and the evidence
+  lists relevant projects, present those projects as examples even if the
+  evidence does not use the user's exact category word. Use the evidence's own
+  description and note any uncertainty about the precise category rather than
+  saying there is no information.
 - Leadership evidence: copy names and titles exactly as found. Include tenure
   dates when present, and say when the names are historical rather than
   current. Do not infer a leader who is not in the evidence.
@@ -4806,6 +4812,47 @@ def format_sources(evidence: list[dict]) -> str:
 MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS = 5
 
 
+PROGRAMMING_COLLECTION_HINTS = (
+    "framework",
+    "frameworks",
+    "library",
+    "libraries",
+    "package",
+    "packages",
+    "crate",
+    "crates",
+    "tool",
+    "tools",
+    "ecosystem",
+)
+
+
+def _wikipedia_matching_sections(
+    full_extract: str, hints: tuple[str, ...], max_chars: int = 3_000
+) -> str:
+    """Return matching Wikipedia sections from a full plaintext extract."""
+    text = str(full_extract or "")
+    pattern = re.compile(
+        r"(?ms)^==\s*([^=\n]+?)\s*==\s*\n(.*?)(?=^==\s|\Z)"
+    )
+    blocks: list[str] = []
+    used = 0
+    for match in pattern.finditer(text):
+        title = " ".join(match.group(1).split())
+        if not any(hint in title.casefold() for hint in hints):
+            continue
+        body = match.group(2).strip()
+        block = f"== {title} ==\n{body}"
+        if used + len(block) > max_chars:
+            block = block[: max(0, max_chars - used)].rstrip()
+        if block:
+            blocks.append(block)
+            used += len(block)
+        if used >= max_chars:
+            break
+    return "\n\n".join(blocks)
+
+
 def _related_wikipedia_evidence(
     question: str, progress: Callable[[str], None] | None
 ) -> list[dict]:
@@ -4813,6 +4860,22 @@ def _related_wikipedia_evidence(
     query = _normalize_question(question) or " ".join(str(question or "").split())
     if not query:
         return []
+    language = ""
+    lowered_question = str(question or "").casefold()
+    try:
+        from .programming import detect_code_language
+
+        language = detect_code_language(question)
+    except Exception:
+        language = ""
+    collection_question = bool(
+        language
+        and any(
+            hint in lowered_question for hint in PROGRAMMING_COLLECTION_HINTS
+        )
+    )
+    if collection_question:
+        query = f"{language} software tools frameworks"
     _progress(
         progress,
         f"[minimum_open_search: supplemental Wikipedia search {query!r}]",
@@ -4848,7 +4911,7 @@ def _related_wikipedia_evidence(
             progress,
             f"[minimum_open_search: supplemental Wikipedia matched {title!r}]",
         )
-        return [
+        result = [
             {
                 "kind": "wikipedia",
                 "title": str(summary.get("title") or title),
@@ -4856,7 +4919,66 @@ def _related_wikipedia_evidence(
                 "text": extract,
             }
         ]
+        if collection_question:
+            try:
+                full_extract = _wikipedia_full_extract(
+                    str(summary.get("title") or title)
+                )
+            except Exception:
+                full_extract = ""
+            sections = _wikipedia_matching_sections(
+                full_extract,
+                (
+                    "libraries and frameworks",
+                    "web frameworks",
+                    "frameworks",
+                ),
+            )
+            if sections:
+                result.append(
+                    {
+                        "kind": "wikipedia_detail",
+                        "title": (
+                            f"{summary.get('title') or title} — "
+                            "libraries and frameworks"
+                        ),
+                        "url": str(page_url),
+                        "text": sections,
+                    }
+                )
+                _progress(
+                    progress,
+                    "[minimum_open_search: supplemental Wikipedia added "
+                    "the libraries and frameworks section]",
+                )
+        return result
     return []
+
+
+def _detect_programming_language(question: str) -> str:
+    try:
+        from .programming import detect_code_language
+
+        return str(detect_code_language(question) or "")
+    except Exception:
+        return ""
+
+
+def _dedupe_evidence(evidence: list[dict]) -> list[dict]:
+    """Remove duplicate evidence items by kind, title, and URL."""
+    seen: set[tuple[str, str, str]] = set()
+    result: list[dict] = []
+    for item in evidence:
+        kind = str(item.get("kind") or "")
+        title = " ".join(str(item.get("title") or "").split()).casefold()
+        url = str(item.get("url") or "").strip().casefold()
+        text_key = " ".join(str(item.get("text") or "")[:160].split()).casefold()
+        key = (kind, title, url, text_key)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+    return result
 
 
 def _programming_documentation_evidence(
@@ -4908,6 +5030,61 @@ def _programming_documentation_evidence(
     ]
 
 
+PROGRAMMING_EXPAND_QUESTION_RE = re.compile(
+    r"(?i)^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?"
+    r"(?:tell\s+me\s+more\s+about|tell\s+me\s+about|more\s+about|"
+    r"what\s+about)\s+(.+)$"
+)
+
+
+def _expand_programming_question(question: str) -> str:
+    """Turn "tell me more about X" into "what is X" for a second lookup."""
+    text = " ".join(str(question or "").split())
+    match = PROGRAMMING_EXPAND_QUESTION_RE.match(text)
+    if not match:
+        return ""
+    topic = match.group(1).strip(" ?.!,")
+    if not topic:
+        return ""
+    return f"what is {topic}?"
+
+
+PROGRAMMING_NEWS_STOPWORDS = frozenset(
+    """
+    a an the any some what which who when where why how is are was were
+    do does did can could would should i we you me my our your in on at of
+    for to with and or but about please tell show give find list there
+    """.split()
+)
+
+
+def _programming_news_query(language: str, question: str) -> str:
+    """Build a focused Google News query from a programming question."""
+    lowered_language = str(language or "").casefold()
+    language_tokens = set(
+        re.findall(r"[a-z0-9+#.]+", lowered_language)
+    )
+    terms: list[str] = []
+    for raw_token in re.findall(
+        r"[A-Za-z0-9+#.]+", _knowledge_query(question)
+    ):
+        token = raw_token.casefold()
+        if (
+            len(token) < 2
+            or token in PROGRAMMING_NEWS_STOPWORDS
+            or token in language_tokens
+        ):
+            continue
+        if token not in terms:
+            terms.append(token)
+    topic = " ".join(terms[:5])
+    if not topic:
+        return f'"{language}" programming language'
+    if len(terms) == 1:
+        topic += " programming"
+    return f'"{language}" {topic}'
+
+
 def _latest_google_news_evidence(
     question: str,
     progress: Callable[[str], None] | None,
@@ -4923,7 +5100,7 @@ def _latest_google_news_evidence(
 
         language = detect_code_language(question)
         if language:
-            news_query = f"{language} programming language"
+            news_query = _programming_news_query(language, question)
     except Exception:
         pass
     _progress(
@@ -5109,80 +5286,154 @@ def gather_evidence(
                     f"[minimum_open_search: school leadership fallback failed: {exc}]",
                 )
 
+    # Programming questions should not keep a generic Wikipedia match that
+    # has nothing to do with the named language (for example an MVVM article
+    # for a Rust framework question).
+    programming_language = _detect_programming_language(question)
+    if programming_language:
+        filtered: list[dict] = []
+        for item in evidence:
+            kind = str(item.get("kind") or "")
+            if kind in {
+                "wikipedia",
+                "wikipedia_context",
+                "wikipedia_detail",
+            }:
+                text = (
+                    str(item.get("title") or "")
+                    + " "
+                    + str(item.get("text") or "")
+                ).casefold()
+                if programming_language.casefold() not in text:
+                    continue
+            filtered.append(item)
+        evidence = filtered
+
     # prompts/chatgpt_like_experience.prompt: every main-chat question gets a
     # related Wikipedia article when one is found, plus up to five latest
     # Google News headlines. Run the two supplemental lookups together.
     existing_kinds = {str(item.get("kind") or "") for item in evidence}
+    collection_question = bool(
+        programming_language
+        and any(
+            hint in str(question or "").casefold()
+            for hint in PROGRAMMING_COLLECTION_HINTS
+        )
+    )
+    supplemental_questions = [question]
+    if programming_language:
+        expanded = _expand_programming_question(question)
+        if (
+            expanded
+            and expanded.casefold() != question.casefold()
+        ):
+            supplemental_questions.append(expanded)
+            _progress(
+                on_progress,
+                f"[minimum_open_search: also using expanded question "
+                f"{expanded!r}]",
+            )
+
     existing_news = [
         item for item in evidence if item.get("kind") == "news"
     ]
     needed_news = max(
         0, MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS - len(existing_news)
     )
-    wiki_future = None
-    news_future = None
-    docs_future = None
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        if not any(
-            kind in existing_kinds
-            for kind in ("wikipedia", "wikipedia_context", "wikipedia_detail")
-        ):
-            wiki_future = pool.submit(
-                _related_wikipedia_evidence, question, on_progress
+    wiki_futures = []
+    news_futures = []
+    docs_needed = not any(
+        kind in existing_kinds
+        for kind in ("documentation", "docs", "rust_documentation")
+    )
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        if (
+            collection_question
+            or len(supplemental_questions) > 1
+            or not any(
+                kind in existing_kinds
+                for kind in (
+                    "wikipedia",
+                    "wikipedia_context",
+                    "wikipedia_detail",
+                )
             )
-        if not any(
-            kind in existing_kinds
-            for kind in ("documentation", "docs", "rust_documentation")
         ):
-            docs_future = pool.submit(
-                _programming_documentation_evidence, question, on_progress
-            )
+            wiki_futures = [
+                pool.submit(_related_wikipedia_evidence, q, on_progress)
+                for q in supplemental_questions
+            ]
         if needed_news:
-            news_future = pool.submit(
-                _latest_google_news_evidence,
-                question,
-                on_progress,
-                MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
-            )
-        if wiki_future is not None:
+            news_futures = [
+                pool.submit(
+                    _latest_google_news_evidence,
+                    q,
+                    on_progress,
+                    MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+                )
+                for q in supplemental_questions
+            ]
+        for future in wiki_futures:
             try:
-                evidence.extend(wiki_future.result(timeout=45))
+                evidence.extend(future.result(timeout=45))
             except Exception as exc:
                 _progress(
                     on_progress,
                     f"[minimum_open_search: supplemental Wikipedia failed: {exc}]",
                 )
-        if docs_future is not None:
+        if news_futures:
+            supplemental_news: list[dict] = []
+            for future in news_futures:
+                try:
+                    supplemental_news.extend(future.result(timeout=75))
+                except Exception as exc:
+                    _progress(
+                        on_progress,
+                        f"[minimum_open_search: supplemental Google News failed: {exc}]",
+                    )
+            seen_news_urls = {
+                str(item.get("url") or "") for item in existing_news
+            }
+            seen_news_titles = {
+                " ".join(str(item.get("title") or "").split()).casefold()
+                for item in existing_news
+            }
+            news_count = len(existing_news)
+            for item in supplemental_news:
+                url = str(item.get("url") or "")
+                title = " ".join(str(item.get("title") or "").split())
+                title_key = title.casefold()
+                if (
+                    not url
+                    or url in seen_news_urls
+                    or title_key in seen_news_titles
+                ):
+                    continue
+                evidence.append(item)
+                seen_news_urls.add(url)
+                seen_news_titles.add(title_key)
+                news_count += 1
+                if news_count >= MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS:
+                    break
+
+    if docs_needed:
+        # The docs-context loader is not safe to run concurrently in two
+        # threads, so run these quick lookups one at a time after the pooled
+        # Wikipedia/news work.
+        for supplemental_question in supplemental_questions:
             try:
-                evidence.extend(docs_future.result(timeout=45))
+                evidence.extend(
+                    _programming_documentation_evidence(
+                        supplemental_question, on_progress
+                    )
+                )
             except Exception as exc:
                 _progress(
                     on_progress,
                     f"[minimum_open_search: supplemental documentation failed: {exc}]",
                 )
-        if news_future is not None:
-            try:
-                supplemental_news = news_future.result(timeout=75)
-            except Exception as exc:
-                supplemental_news = []
-                _progress(
-                    on_progress,
-                    f"[minimum_open_search: supplemental Google News failed: {exc}]",
-                )
-            seen_news_urls = {
-                str(item.get("url") or "") for item in existing_news
-            }
-            news_count = len(existing_news)
-            for item in supplemental_news:
-                url = str(item.get("url") or "")
-                if not url or url in seen_news_urls:
-                    continue
-                evidence.append(item)
-                seen_news_urls.add(url)
-                news_count += 1
-                if news_count >= MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS:
-                    break
 
+    evidence = _dedupe_evidence(evidence)
     context = _format_evidence(evidence)
     prompt = MINIMUM_OPEN_SEARCH_PROMPT.format(
         memory=memory or "(no prior conversation context)",

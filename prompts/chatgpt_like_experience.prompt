@@ -3,6 +3,20 @@ main_chat_model: ollama local model ornith-1.5:35b
 session_dir: {directory_of_this_prompt}/../.chat/session
 
 task (completed) {
+  for questions like "tell me more about tokio in rust", add one more question "what is tokio in rust", merge the results and try to generate the answer
+}
+
+task (completed) {
+  for programming languange related questions:
+  - pull the language docs, pull 5 latest related news, based on all of them, give the best answer
+}
+
+task (completed) {
+  question: any micro frameworks in rust?
+  requirement: please come up with a way to use /googlenews to find out the answer to this question, there should be plenty of information
+}
+
+task (completed) {
   for programming languange related questions:
   - 1. pull related language docs into context
   - 2. pull 5 latest related news into context

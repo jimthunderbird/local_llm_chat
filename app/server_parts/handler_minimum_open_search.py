@@ -18,11 +18,16 @@ from .conversation import build_context_envelope, format_envelope_memory
 from .minimum_open_search import (
     MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
     MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+    PROGRAMMING_COLLECTION_HINTS,
     _latest_google_news_evidence,
     gather_evidence,
 )
 from .config import PROGRAMMING_MODEL
-from .programming import detect_code_language, programming_tutorial_request
+from .programming import (
+    detect_code_language,
+    explicit_code_request,
+    programming_tutorial_request,
+)
 from .programming_docs import (
     documentation_code_request,
     documentation_descriptor,
@@ -64,10 +69,29 @@ class HandlerMinimumOpenSearchMixin:
         descriptor = documentation_descriptor(language)
         if descriptor is None:
             return None
-        if documentation_code_request(language, question) or (
-            programming_tutorial_request(question)
-        ):
+        tutorial = programming_tutorial_request(question)
+        explicit_code = explicit_code_request(question)
+        collection_question = any(
+            hint in str(question or "").casefold()
+            for hint in PROGRAMMING_COLLECTION_HINTS
+        )
+        if collection_question and not tutorial and not explicit_code:
+            # Framework/library overview questions are better answered by the
+            # full open-search context (official docs excerpts + Wikipedia +
+            # news), not by a docs-only response.
+            return None
+        codeish = bool(
+            re.search(
+                r"(?i)(?:\b(?:code|snippet|examples?|sample|implement|"
+                r"implementation|demo|usage|write|cli|script|program|"
+                r"function|class|api|query)\b|how\s+do\s+i\s+use)",
+                question,
+            )
+        )
+        if tutorial or (codeish and documentation_code_request(language, question)):
             return descriptor
+        # General programming questions are answered from the full
+        # docs + news + Wikipedia context instead of a docs-only response.
         return None
 
     def _run_open_search_documentation(
