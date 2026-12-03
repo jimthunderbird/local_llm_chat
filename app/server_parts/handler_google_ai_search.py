@@ -24,6 +24,10 @@ class HandlerGoogleAISearchMixin:
             re.match(r"(?i)^(?:--new|new)(?:[:\s]+|$)", question)
         )
         reset_only = question.casefold() in {"new", "reset"}
+        if force_new and not reset_only:
+            question = re.sub(
+                r"(?i)^(?:--new|new)(?:[:\s]+|$)", "", question
+            ).strip()
         resolved = question
         if not force_new and not reset_only and state.conversation:
             resolution = state.resolve_question(question)
@@ -68,9 +72,11 @@ class HandlerGoogleAISearchMixin:
                 or "AI Mode did not return any answer text"
             )
             self._sse_text(
-                "output",
-                f"\nGoogle AI Mode: {reason}\n",
+                "log",
+                f"[google_ai_search: {reason}; falling back to Keenable "
+                "web search]",
             )
+            self._run_keenable_ask(question)
             return
         self._sse_text("delta", answer + "\n")
         images = result.get("images")

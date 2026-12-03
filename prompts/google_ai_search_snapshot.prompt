@@ -1,3 +1,9 @@
+task (completed) {
+  question: laravel in rust
+  expect: a valid answer
+  actual: AI Mode is not available because Google returned a robot/unusual-traffic page on every attempted route.
+}
+
 task.cleanup_screenshots (completed) {
   do we clean up the screenshots that capture the answer in google ai search?
   if not, please make sure to clean them up after the answer is completely displayed in the chat
