@@ -1988,9 +1988,8 @@ def _game_web_place_images(
         accumulated = list(primary_images)
         if pages is None:
             try:
-                cards = keenable_web_search(
+                cards = _game_place_keenable_search(
                     f"tell me about {query}",
-                    num_results=GAME_PLACE_KEENABLE_RESULTS,
                 )
                 pages = [
                     str(card.get("link") or "").strip() for card in cards
@@ -2052,6 +2051,57 @@ def _game_place_web_query(
 GAME_PLACE_SUMMARY_WORDS = 150
 GAME_PLACE_KEENABLE_RESULTS = 5
 GAME_PLACE_KEENABLE_CONTEXT_CHARS = 24_000
+GAME_PLACE_KEENABLE_CACHE_TTL_SECONDS = 300.0
+GAME_PLACE_KEENABLE_CACHE_MAX_ITEMS = 128
+_GAME_PLACE_KEENABLE_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
+_GAME_PLACE_KEENABLE_CACHE_LOCK = threading.Lock()
+
+
+def _game_place_keenable_search(
+    query: str,
+    *,
+    limit: int | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> list[dict]:
+    """Return Keenable cards, reusing one search per place-modal load.
+
+    The explorer modal first asks for result cards and images, then asks the
+    server to stream a summary. Both requests use the same place query, so a
+    short-lived cache keeps that flow to a single Keenable MCP search.
+    """
+    value = " ".join(str(query or "").split())
+    if not value:
+        return []
+    result_limit = (
+        GAME_PLACE_KEENABLE_RESULTS
+        if limit is None
+        else max(1, min(int(limit), 10))
+    )
+    cache_key = (value.casefold(), result_limit)
+    with _GAME_PLACE_KEENABLE_CACHE_LOCK:
+        now = time.monotonic()
+        cached = _GAME_PLACE_KEENABLE_CACHE.get(cache_key)
+        if cached and now - cached[0] <= GAME_PLACE_KEENABLE_CACHE_TTL_SECONDS:
+            if on_progress is not None:
+                on_progress(
+                    f"[keenable: reusing {len(cached[1])} cached source(s)]"
+                )
+            return [dict(card) for card in cached[1]]
+        cards = keenable_web_search(
+            value,
+            num_results=result_limit,
+            on_progress=on_progress,
+        )
+        if len(_GAME_PLACE_KEENABLE_CACHE) >= GAME_PLACE_KEENABLE_CACHE_MAX_ITEMS:
+            _GAME_PLACE_KEENABLE_CACHE.pop(
+                next(iter(_GAME_PLACE_KEENABLE_CACHE)), None
+            )
+        _GAME_PLACE_KEENABLE_CACHE[cache_key] = (
+            now,
+            [dict(card) for card in cards],
+        )
+        return cards
+
 
 GAME_PLACE_SUMMARY_PROMPT = """Write a concise introduction of this place for a map explorer.
 
@@ -2130,9 +2180,8 @@ def search_game_place_summary(
         name, place_type, location, latitude, longitude
     )
     try:
-        cards = keenable_web_search(
+        cards = _game_place_keenable_search(
             f"tell me about {query}",
-            num_results=GAME_PLACE_KEENABLE_RESULTS,
             on_progress=on_progress,
         )
     except Exception as exc:
@@ -2188,9 +2237,8 @@ def search_game_place_web_search(
     )
     result_limit = 3 if limit is None else int(limit)
     try:
-        cards = keenable_web_search(
+        cards = _game_place_keenable_search(
             f"tell me about {query}",
-            num_results=GAME_PLACE_KEENABLE_RESULTS,
         )
     except Exception as exc:
         raise RuntimeError(f"Keenable search failed: {exc}") from exc
