@@ -2,6 +2,22 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.show_smart_question_analyzing_process (completed) {
+  reference task.smart_question_analyzing_and_routing:
+  - please stream the analyzing process of the related question asking before the answer is generated, so user knows what's going on
+}
+
+task.smart_question_analyzing_and_routing (completed) {
+  when a <question> comes in: use {main_chat_model} to ask a question:
+  try for 5 times {
+    if the answer does not contain good information, generate another related question and ask again
+  }
+}
+
+task (completed) {
+  for questions on organization (school/church/park/hospital... etc), if they have websites, pull information from the website into context to generate the answer
+}
+
 task (completed) {
   for questions like "tell me more about tokio in rust", add one more question "what is tokio in rust", merge the results and try to generate the answer
 }
@@ -121,9 +137,9 @@ task (completed) {
 task.research_use_main_chat_model (completed) {
   research only, save the result to {directory_of_this_prompt}/../research/multi_answer_engine_context.html {
     - can we have a new idea and see if this idea is good or not:
-      - we maintain a chat session context
-      - when we ask question 1, after getting answer 1, we add it to session context
-      - when we ask question 2, based on session context, use {main_chat_model} to rewrite question 2 and get answer 2
+    - we maintain a chat session context
+    - when we ask question 1, after getting answer 1, we add it to session context
+    - when we ask question 2, based on session context, use {main_chat_model} to rewrite question 2 and get answer 2
   }
 }
 

@@ -497,6 +497,15 @@ LOCATION_NAMED_SCHOOL_RE = re.compile(
     r"(?:School|Academy|College|University|Institute)\b"
 )
 
+ORGANIZATION_TYPE_WORDS = frozenset(LOCATION_POI_WORDS) | frozenset(
+    """
+    park hospital clinic school church cathedral chapel abbey monastery
+    temple mosque synagogue library museum university college institute
+    academy kindergarten preschool foundation association organization
+    office center centre zoo aquarium stadium arena
+    """.split()
+)
+
 LOCATION_DESCRIPTORS = PLACE_SUFFIXES + (
     "body of water",
     "protected area",
@@ -984,6 +993,18 @@ def _looks_like_named_school(value: str) -> bool:
     return bool(LOCATION_NAMED_SCHOOL_RE.search(str(value or "")))
 
 
+def _looks_like_organization_phrase(value: str) -> bool:
+    """Return True for a named organization such as a school or church."""
+    text = " ".join(str(value or "").split())
+    if not text or _is_generic_place_type_segment(text):
+        return False
+    lowered = text.casefold()
+    return any(
+        re.search(rf"\b{re.escape(word)}\b", lowered)
+        for word in ORGANIZATION_TYPE_WORDS
+    )
+
+
 def _school_query(question: str) -> str:
     text = " ".join(str(question or "").split())
     patterns = (
@@ -1150,6 +1171,9 @@ def _is_doctor_question(question: str) -> bool:
     """
     lowered = str(question or "").casefold()
     if _is_restaurant_question(question):
+        return False
+    location_phrase = _location_query(question) or _bare_location_query(question)
+    if location_phrase and _looks_like_organization_phrase(location_phrase):
         return False
     try:
         from .directory_anthem import _anthem_fast_plan
@@ -1347,6 +1371,7 @@ def classify_question(question: str) -> dict:
             _looks_like_location_phrase(location_query)
             or LOCATION_POI_CITY_RE.search(location_query)
             or _looks_like_named_school(location_query)
+            or _looks_like_organization_phrase(location_query)
             or _asks_for_location_list(raw)
         )
     ):
@@ -2835,6 +2860,102 @@ def _match_place_name(match: dict, place_name: str) -> bool:
     return any(token in text for token in tokens)
 
 
+WEBSITE_BRAND_STOPWORDS = frozenset(
+    """
+    the and of for at in on to a an
+    medical health center centre hospital clinic school church cathedral
+    chapel abbey monastery temple mosque synagogue library museum university
+    college institute academy foundation association organization office
+    park garden zoo aquarium stadium arena
+    """.split()
+)
+OFFICIAL_WEBSITE_BLOCKED_HOSTS = (
+    "facebook.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "youtube.com",
+    "yelp.com",
+    "google.com",
+    "wikipedia.org",
+    "linkedin.com",
+    "tiktok.com",
+    "pinterest.com",
+    "tripadvisor.com",
+    "mapquest.com",
+)
+
+
+def _official_website_from_cards(cards: list[dict], place_name: str) -> str:
+    """Pick an official website from search cards that match the brand name."""
+    tokens = [
+        token
+        for token in re.findall(r"[a-z0-9]+", str(place_name or "").casefold())
+        if len(token) > 2 and token not in WEBSITE_BRAND_STOPWORDS
+    ]
+    if not tokens:
+        return ""
+    best = ""
+    for card in cards or []:
+        link = str(card.get("link") or "").strip()
+        if not link.startswith(("http://", "https://")):
+            continue
+        parsed = urlparse(link)
+        host = parsed.netloc.casefold().removeprefix("www.")
+        if any(blocked in host for blocked in OFFICIAL_WEBSITE_BLOCKED_HOSTS):
+            continue
+        host_haystack = re.sub(r"[^a-z0-9]+", "", host)
+        path_haystack = re.sub(r"[^a-z0-9]+", "", parsed.path.casefold())
+        host_match = all(token in host_haystack for token in tokens)
+        # A government/education site may keep the brand only in the path
+        # (for example recpark.sf.gov/parks/golden-gate-park). Commercial
+        # directory links often do the same, so only allow .gov/.edu paths.
+        path_match = (
+            all(token in path_haystack for token in tokens)
+            and host.endswith((".gov", ".edu"))
+        )
+        if not host_match and not path_match:
+            continue
+        root = f"{parsed.scheme}://{parsed.netloc}/"
+        if not best or len(link) < len(best):
+            best = root
+    return best
+
+
+def _find_official_website_by_search(
+    place_name: str, city: str, progress: Callable[[str], None] | None
+) -> str:
+    """Search the web for an organization's official website."""
+    query = " ".join(
+        part for part in (place_name, city, "official website") if part
+    )
+    _progress(
+        progress,
+        f"[minimum_open_search: searching for official website {query!r}]",
+    )
+    try:
+        from .parallel_ai import parallel_ai_web_search
+
+        cards = parallel_ai_web_search(
+            query,
+            num_results=5,
+            on_progress=lambda text: _progress(progress, text),
+        )
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: official website search failed: {exc}]",
+        )
+        return ""
+    website = _official_website_from_cards(cards, place_name)
+    if website:
+        _progress(
+            progress,
+            f"[minimum_open_search: found official website {website}]",
+        )
+    return website
+
+
 def _find_place_website(
     place_name: str, city: str, progress: Callable[[str], None] | None
 ) -> tuple[str, dict]:
@@ -3846,6 +3967,13 @@ def _location_evidence(
                         tags.get("name")
                         or str(geo.get("display_name") or query).split(",", 1)[0]
                     ).strip()
+            if not website and _looks_like_organization_phrase(query):
+                website = _find_official_website_by_search(
+                    place_name, city, progress
+                )
+            if website:
+                tags = dict(tags)
+                tags["website"] = website
 
             details = [
                 f"Geocoded location: {geo.get('display_name') or query}",
@@ -4017,9 +4145,7 @@ def _location_evidence(
                     f"[minimum_open_search: contact lookup failed: {exc}]",
                 )
 
-        if website_future is not None and _is_school_context(
-            str(route.get("question") or ""), place_name, tags
-        ):
+        if website_future is not None:
             try:
                 page_text = website_future.result()
             except Exception:

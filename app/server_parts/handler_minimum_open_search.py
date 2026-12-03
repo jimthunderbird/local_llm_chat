@@ -14,7 +14,11 @@ streaming and conversation bookkeeping.
 from __future__ import annotations
 
 from .core import *
-from .conversation import build_context_envelope, format_envelope_memory
+from .conversation import (
+    build_context_envelope,
+    clean_standalone_question,
+    format_envelope_memory,
+)
 from .minimum_open_search import (
     MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
     MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
@@ -29,6 +33,7 @@ from .programming import (
     programming_tutorial_request,
 )
 from .programming_docs import (
+    answer_is_insufficient,
     documentation_code_request,
     documentation_descriptor,
 )
@@ -173,6 +178,136 @@ class HandlerMinimumOpenSearchMixin:
         )
         return True
 
+    def _minimum_open_search_answer_attempt(
+        self,
+        query: str,
+        memory: str,
+        on_progress: Callable[[str], None],
+    ) -> dict | None:
+        """Gather evidence and generate one buffered answer attempt."""
+        result = gather_evidence(
+            query,
+            memory=memory,
+            on_progress=on_progress,
+        )
+        evidence = result.get("evidence") or []
+        if not evidence:
+            return None
+        metrics: dict = {}
+        answer = chat.stream_answer(
+            result["prompt"],
+            model=MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
+            metrics=metrics,
+            emit=None,
+            think=False,
+        )
+        answer = _strip_sources_block(answer)
+        sources_block = str(result.get("sources") or "").strip()
+        if sources_block:
+            answer = (answer + "\n\n" + sources_block).strip()
+        metrics["model"] = MINIMUM_OPEN_SEARCH_ANSWER_MODEL
+        metrics["context_tokens"] = chat.estimate_tokens(result["prompt"])
+        metrics["trunks"] = len(evidence)
+        metrics["candidates"] = len(evidence)
+        return {
+            "query": query,
+            "answer": answer,
+            "result": result,
+            "evidence": evidence,
+            "metrics": metrics,
+        }
+
+    @staticmethod
+    def _answer_has_good_information(answer: str) -> bool:
+        """Return True when a buffered answer looks substantive."""
+        text = str(answer or "").strip()
+        if len(text) < 160 or answer_is_insufficient(text):
+            return False
+        lowered = text.casefold()
+        opening = lowered[:600]
+        if any(
+            phrase in opening
+            for phrase in (
+                "does not contain",
+                "does not identify",
+                "does not clearly identify",
+                "does not clearly state",
+                "does not specify",
+                "does not support",
+                "not supported by the evidence",
+                "no relevant information",
+                "no information",
+                "cannot answer",
+                "cannot definitively answer",
+                "cannot give a definitive answer",
+                "cannot determine",
+                "unable to determine",
+                "not possible to determine",
+                "cannot give a verified answer",
+                "cannot provide a verified answer",
+                "cannot confirm",
+                "unable to confirm",
+                "no verified answer",
+                "insufficient evidence",
+                "not enough information",
+                "unable to answer",
+            )
+        ):
+            return False
+        if re.search(r"\[\d+\]", text) or "\nSources:" in text:
+            return True
+        return len(text) >= 500
+
+    def _generate_related_search_question(
+        self, original_question: str, query: str, answer: str
+    ) -> str:
+        """Ask the main chat model for a better follow-up search question."""
+        prompt = (
+            "A web search did not produce a good answer. Generate one "
+            "alternative search question that is more specific and likely to "
+            "find the missing information. Output only the question.\n\n"
+            f"Original question: {original_question}\n"
+            f"Previous search question: {query}\n"
+            f"Previous answer: {str(answer or '')[:700]}\n\n"
+            "Alternative search question:"
+        )
+        self._sse_text(
+            "log",
+            "[minimum_open_search: analyzing the insufficient answer and "
+            "generating a related question...]",
+        )
+        streamed: list[str] = []
+        last_logged = 0
+
+        def stream_draft(text: str) -> None:
+            nonlocal last_logged
+            streamed.append(str(text))
+            partial = " ".join("".join(streamed).split())
+            if partial and len(partial) - last_logged >= 24:
+                self._sse_text(
+                    "log",
+                    f"[minimum_open_search: related-question draft: {partial}]",
+                )
+                last_logged = len(partial)
+
+        try:
+            response = chat.stream_answer(
+                prompt,
+                model=chat.ANSWER_MODEL,
+                emit=stream_draft,
+                think=False,
+            )
+        except Exception:
+            return ""
+        cleaned = clean_standalone_question(response) or ""
+        if not cleaned or len(cleaned) > 300:
+            return ""
+        self._sse_text(
+            "log",
+            f"[minimum_open_search: related question: {cleaned}]",
+        )
+        return cleaned
+
     def _run_minimum_open_search(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -209,31 +344,68 @@ class HandlerMinimumOpenSearchMixin:
         )
         memory = format_envelope_memory(envelope)
 
-        try:
-            result = gather_evidence(
-                resolved,
-                memory=memory,
-                on_progress=lambda text: self._sse_text("log", text),
+        attempts: list[dict] = []
+        seen_queries = {resolved.casefold()}
+        current_query = resolved
+        best_attempt: dict | None = None
+        for attempt_index in range(1, 6):
+            self._sse_text(
+                "log",
+                "[minimum_open_search: smart attempt "
+                f"{attempt_index}/5 using query {current_query!r}]",
             )
-        except Exception as exc:
-            message = f"Minimum open search failed: {exc}"
-            self._sse_text("output", f"\n{message}\n")
-            state.latest_answer = message
-            state.latest_sources = []
-            state.latest_benchmark = None
-            state.record_turn(
-                question,
-                resolved,
-                message,
-                engine="minimum_open_search",
+            try:
+                attempt = self._minimum_open_search_answer_attempt(
+                    current_query,
+                    memory,
+                    lambda text: self._sse_text("log", text),
+                )
+            except Exception as exc:
+                attempt = None
+                self._sse_text(
+                    "log",
+                    f"[minimum_open_search: attempt {attempt_index} failed: {exc}]",
+                )
+            if attempt is not None:
+                attempts.append(
+                    {
+                        "query": current_query,
+                        "good": self._answer_has_good_information(
+                            attempt["answer"]
+                        ),
+                        "chars": len(attempt["answer"]),
+                    }
+                )
+                if (
+                    best_attempt is None
+                    or len(attempt["answer"]) > len(best_attempt["answer"])
+                ):
+                    best_attempt = attempt
+                if self._answer_has_good_information(attempt["answer"]):
+                    best_attempt = attempt
+                    break
+                self._sse_text(
+                    "log",
+                    "[minimum_open_search: answer did not contain good "
+                    "information; generating a related question]",
+                )
+                previous_answer = attempt["answer"]
+            else:
+                previous_answer = ""
+            next_query = self._generate_related_search_question(
+                resolved, current_query, previous_answer
             )
-            return
+            if not next_query or next_query.casefold() in seen_queries:
+                next_query = f"{resolved} details"
+                if next_query.casefold() in seen_queries:
+                    break
+            seen_queries.add(next_query.casefold())
+            current_query = next_query
 
-        evidence = result.get("evidence") or []
-        if not evidence:
+        if best_attempt is None:
             message = (
                 "Minimum open search found no usable evidence for this "
-                "question. Try rephrasing it."
+                "question after 5 attempts. Try rephrasing it."
             )
             self._sse_text("output", f"\n{message}\n")
             state.latest_answer = message
@@ -247,12 +419,11 @@ class HandlerMinimumOpenSearchMixin:
             )
             return
 
-        route = result.get("route") or {}
+        answer = best_attempt["answer"]
         self._sse_text(
             "log",
-            "[minimum_open_search: "
-            f"{len(evidence)} evidence item(s) · intent "
-            f"{route.get('intent', 'unknown')}]",
+            "[minimum_open_search: using answer from query "
+            f"{best_attempt['query']!r} after {len(attempts)} attempt(s)]",
         )
         self._sse_answer_source(
             source="minimum_open_search",
@@ -263,46 +434,18 @@ class HandlerMinimumOpenSearchMixin:
                 "Wikipedia/Wikidata, and OpenStreetMap"
             ),
         )
-
-        metrics: dict = {}
-        try:
-            answer = chat.stream_answer(
-                result["prompt"],
-                model=MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
-                metrics=metrics,
-                emit=lambda text: self._sse_text("delta", text),
-                think=False,
-            )
-        except Exception as exc:
-            message = f"Minimum open search answer generation failed: {exc}"
-            self._sse_text("output", f"\n{message}\n")
-            state.latest_answer = message
-            state.latest_sources = []
-            state.latest_benchmark = None
-            state.record_turn(
-                question,
-                resolved,
-                message,
-                engine="minimum_open_search",
-            )
-            return
-
-        answer = _strip_sources_block(answer)
-        sources_block = str(result.get("sources") or "").strip()
-        if sources_block:
-            self._sse_text("delta", "\n\n" + sources_block + "\n")
-            answer = (answer + "\n\n" + sources_block).strip()
+        for block in re.split(r"(\n\n+)", answer):
+            if block:
+                self._sse_text("delta", block)
+        self._sse_text("delta", "\n")
 
         state.latest_answer = answer
         state.latest_sources = []
-        metrics["model"] = MINIMUM_OPEN_SEARCH_ANSWER_MODEL
-        metrics["context_tokens"] = chat.estimate_tokens(result["prompt"])
-        metrics["trunks"] = len(evidence)
-        metrics["candidates"] = len(evidence)
-        state.latest_benchmark = metrics
+        state.latest_benchmark = best_attempt["metrics"]
         state.record_turn(
             question,
-            resolved,
+            best_attempt["query"],
             answer,
             engine="minimum_open_search",
+            attempts=attempts,
         )
