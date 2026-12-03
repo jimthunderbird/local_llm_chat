@@ -2,6 +2,14 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.only_use_minimum_open_search (completed) {
+  now answers for all questions should be provided by /minimum_open_search
+}
+
+task.remove_session_information (completed) {
+  - in the main chat session window, we have a section "SESSION", please remove it completely
+}
+
 task.adjust_answer_engine_rebalance.no_google_ai_search (completed) {
   - DO NOT include google ai search
   - new answer engines rebalance:

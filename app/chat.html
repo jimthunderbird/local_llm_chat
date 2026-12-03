@@ -898,17 +898,6 @@
   .choice .choice-id { color: var(--accent-2); flex: 0 0 auto; }
   .choice .choice-title { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .banner {
-    border: 1px solid var(--border);
-    background: linear-gradient(180deg, #101822, #0d141d);
-    border-radius: 8px;
-    padding: 12px 15px;
-    margin-bottom: 18px;
-  }
-  .banner pre { margin: 0; color: #bfd0df; white-space: pre-wrap; font-size: 13px; }
-  .banner .accent { color: var(--accent); }
-  .banner .dim { color: var(--dim); }
-
   #composer { flex: 0 0 auto; border-top: 1px solid var(--border); background: #0b1118; position: relative; }
 
   #completion-box {
@@ -5914,7 +5903,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online primary weights: Keenable 50% / Ornith web search 30% / Parallel AI 10% / Exa 10%, with the remaining engines as fallback; Local answers from the local corpus">
+             title="Online answers use /minimum_open_search; Local answers use the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -7083,7 +7072,6 @@ async function hydrateTab(tab, { initial = false } = {}) {
           renderTabs();
         }
       }
-      renderWelcome(state);
       scrollToBottom();
       tab.loaded = true;
       tab.nodes = Array.from(outputEl.childNodes);
@@ -24835,7 +24823,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: Keenable 50% / Ornith web search 30% / Parallel AI 10% / Exa 10%"
+    ? "Online: minimum open search"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24844,7 +24832,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Questions pick Keenable 50%, Ornith web search 30%, Parallel AI 10%, or Exa 10% first, then fall back through the remaining engines"
+    ? "Every ordinary Online question is answered by /minimum_open_search"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24897,7 +24885,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · Keenable 50% / Ornith web search 30% / Parallel AI 10% / Exa 10% · ${modelLabel} · /help`
+    ? `online · minimum open search · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24914,7 +24902,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: Keenable 50% / Ornith web search 30% / Parallel AI 10% / Exa 10%"
+      ? "Online mode: /minimum_open_search answers every ordinary question"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -27784,35 +27772,6 @@ helpPanel.addEventListener("click", (event) => {
 /* ------------------------------------------------------------------ *
  *  Startup
  * ------------------------------------------------------------------ */
-function renderWelcome(state) {
-  const entry = makeEntry("system", { label: "Session" });
-  const banner = document.createElement("div");
-  banner.className = "banner";
-  const pre = document.createElement("pre");
-  const chunks = state?.chunks ?? "?";
-  const videos = state?.videos ?? "?";
-  const news = Number(state?.news ?? 0);
-  const sources = news
-    ? `${videos} videos + ${news} article${news === 1 ? "" : "s"}`
-    : `${videos} videos`;
-  const model = displayModelName(state?.models?.chat);
-  const historyCount = state?.history_count ?? 0;
-  const scopeLine = state?.exa_mode
-    ? `online · Keenable 50% / Ornith web search 30% / Parallel AI 10% / Exa 10% · model <span class="accent">${escapeText(displayModelName(state?.models?.exa || model))}</span>`
-    : `global corpus · ${escapeText(String(chunks))} trunks from ${escapeText(sources)} · model <span class="accent">${escapeText(model)}</span>`;
-  pre.innerHTML =
-    `<span class="accent">Personal Chatbot</span>  <span class="dim">— lexical BM25 RAG over transcript trunks</span>\n` +
-    `${scopeLine}\n` +
-    `session <span class="accent">${escapeText(String(state?.session_id || ""))}</span> · history ${escapeText(String(historyCount))} entries · depth ${escapeText(String(state?.depth_label ?? "—"))} · scope ${escapeText(state?.scope ?? "—")}\n\n` +
-    `<span class="dim">Type a question and press ⌘/Ctrl+Enter (or click Send) to send. Enter adds a newline, so questions and code blocks can span several lines. Type /help for commands and vim shortcuts.\n` +
-    `Ctrl+T opens a new chat tab; each tab keeps its own context. Click × to close a tab and clear its context.\n` +
-    `Follow-up questions keep conversation context (for example, "what does he think?").\n` +
-    `Click any word in an answer for a streaming /dict popup. Ctrl+C cancels a stream.</span>`;
-  banner.appendChild(pre);
-  entry.bodyEl.insertBefore(banner, entry.bodyEl.firstChild);
-  appendEntry(entry);
-}
-
 function escapeText(text) {
   return String(text)
     .replace(/&/g, "&amp;")

@@ -142,12 +142,10 @@ class HandlerExaMixin:
             self._sse("meta", state.snapshot())
             self._sse_text(
                 "output",
-                "\nOnline mode is on. Each ordinary question picks "
-                "Keenable 50%, Ornith web search 30%, Parallel AI 10%, "
-                "or Exa 10% first, then falls back through the remaining "
-                "engines. "
-                "/exa search <keyword> and /exa ask <question> still use "
-                "Exa directly. Use /exa off to return to local chat.\n",
+                "\nOnline mode is on. Ordinary questions use "
+                "/minimum_open_search. /exa search <keyword> and "
+                "/exa ask <question> still use Exa directly. Use /exa off "
+                "to return to local chat.\n",
             )
             return
 
@@ -179,8 +177,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: primary weights 50% Keenable / 30% Ornith web search / "
-            "10% Parallel AI / 10% Exa]",
+            "[online: ordinary questions use /minimum_open_search]",
         )
 
     def _reset_exa_context(self) -> None:
