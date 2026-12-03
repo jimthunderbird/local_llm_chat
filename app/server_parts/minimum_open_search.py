@@ -4859,6 +4859,55 @@ def _related_wikipedia_evidence(
     return []
 
 
+def _programming_documentation_evidence(
+    question: str, progress: Callable[[str], None] | None
+) -> list[dict]:
+    """Return official documentation excerpts for a programming question."""
+    try:
+        from .programming import detect_code_language
+        from .programming_docs import (
+            documentation_descriptor,
+            programming_docs_context,
+        )
+
+        language = detect_code_language(question)
+        descriptor = documentation_descriptor(language)
+        if not language or descriptor is None:
+            return []
+        context, stats = programming_docs_context(language, question)
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: programming documentation failed: {exc}]",
+        )
+        return []
+    if not context:
+        _progress(
+            progress,
+            f"[minimum_open_search: no {language} documentation excerpts "
+            "matched]",
+        )
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: supplemental {language} documentation "
+        f"added {stats.get('excerpts', 0)} excerpt(s)]",
+    )
+    return [
+        {
+            "kind": "documentation",
+            "title": f"{language} official documentation excerpts",
+            "url": str(
+                descriptor.get("source_url")
+                or descriptor.get("reference")
+                or descriptor.get("source_label")
+                or ""
+            ),
+            "text": context,
+        }
+    ]
+
+
 def _latest_google_news_evidence(
     question: str,
     progress: Callable[[str], None] | None,
@@ -4868,12 +4917,22 @@ def _latest_google_news_evidence(
     query = _normalize_question(question) or " ".join(str(question or "").split())
     if not query:
         return []
+    news_query = query
+    try:
+        from .programming import detect_code_language
+
+        language = detect_code_language(question)
+        if language:
+            news_query = f"{language} programming language"
+    except Exception:
+        pass
     _progress(
         progress,
-        f"[minimum_open_search: supplemental Google News search {query!r}]",
+        f"[minimum_open_search: supplemental Google News search "
+        f"{news_query!r}]",
     )
     try:
-        items = _run_news_feed(query, max(1, int(limit)))
+        items = _run_news_feed(news_query, max(1, int(limit)))
     except Exception as exc:
         _progress(
             progress,
@@ -5062,13 +5121,21 @@ def gather_evidence(
     )
     wiki_future = None
     news_future = None
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    docs_future = None
+    with ThreadPoolExecutor(max_workers=3) as pool:
         if not any(
             kind in existing_kinds
             for kind in ("wikipedia", "wikipedia_context", "wikipedia_detail")
         ):
             wiki_future = pool.submit(
                 _related_wikipedia_evidence, question, on_progress
+            )
+        if not any(
+            kind in existing_kinds
+            for kind in ("documentation", "docs", "rust_documentation")
+        ):
+            docs_future = pool.submit(
+                _programming_documentation_evidence, question, on_progress
             )
         if needed_news:
             news_future = pool.submit(
@@ -5084,6 +5151,14 @@ def gather_evidence(
                 _progress(
                     on_progress,
                     f"[minimum_open_search: supplemental Wikipedia failed: {exc}]",
+                )
+        if docs_future is not None:
+            try:
+                evidence.extend(docs_future.result(timeout=45))
+            except Exception as exc:
+                _progress(
+                    on_progress,
+                    f"[minimum_open_search: supplemental documentation failed: {exc}]",
                 )
         if news_future is not None:
             try:

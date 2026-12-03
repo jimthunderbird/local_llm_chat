@@ -17,6 +17,8 @@ from .core import *
 from .conversation import build_context_envelope, format_envelope_memory
 from .minimum_open_search import (
     MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
+    MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+    _latest_google_news_evidence,
     gather_evidence,
 )
 from .config import PROGRAMMING_MODEL
@@ -101,6 +103,36 @@ class HandlerMinimumOpenSearchMixin:
                 + "; continuing with open sources]",
             )
             return False
+
+        try:
+            news_items = _latest_google_news_evidence(
+                resolved,
+                lambda text: self._sse_text("log", text),
+                MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+            )
+        except Exception as exc:
+            news_items = []
+            self._sse_text(
+                "log",
+                f"[minimum_open_search: latest news lookup failed: {exc}]",
+            )
+        if news_items:
+            news_lines = ["", "", "### Latest related news"]
+            for item in news_items:
+                title = " ".join(str(item.get("title") or "").split())
+                link = str(item.get("url") or "").strip()
+                if not title or not link:
+                    continue
+                news_lines.append(f"- [{title}]({link})")
+            news_block = "\n".join(news_lines)
+            self._sse_text("delta", news_block + "\n")
+            answer = answer.rstrip() + news_block + "\n"
+            self._sse_text(
+                "log",
+                f"[minimum_open_search: appended {len(news_items)} latest "
+                "news item(s)]",
+            )
+
         state.latest_answer = answer
         state.latest_sources = []
         state.latest_benchmark = {

@@ -3,6 +3,12 @@ main_chat_model: ollama local model ornith-1.5:35b
 session_dir: {directory_of_this_prompt}/../.chat/session
 
 task (completed) {
+  for programming languange related questions:
+  - 1. pull related language docs into context
+  - 2. pull 5 latest related news into context
+}
+
+task (completed) {
   for the main chat, when we are gathering context to answer a question:
   - 1. pull the related wiki articles to context if there are
   - 2. pull lastest 5 news from /googlenews to context
