@@ -1,3 +1,21 @@
+task.school_mismatching (completed) {
+  question: Jefferson Elementary School San Francisco
+  expect: It should give details on Jefferson Elementary School San Francisco
+  please apply this sysematically to other similar quetions
+}
+
+task.missing_school_location (completed) {
+  question: where is wah mei school San Francisco
+  why we missed Wah Mei - Irving (1555 Irving St, San Francisco, CA 94122)?
+}
+
+task.multi_school_locations (completed) {
+  question: where is wah mei school San Francisco
+  expect: we should list all 3 locations of wah mei schools
+  for each location, we should list its address, phone number and email
+  please apply this sysematically to other similar quetions
+}
+
 task.language_tutorial (completed) {
   question: show me a tutorial on borrow checker in Rust Programming Language
   expect: a tutorial of on "borrow checker" feature in Rust should show up

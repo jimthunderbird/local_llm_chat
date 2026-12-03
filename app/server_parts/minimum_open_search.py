@@ -27,6 +27,7 @@ from .map import (
     fetch_osm_restaurant,
     fetch_yelp_restaurant,
     geocode_location,
+    geocode_locations,
     search_wikipedia_nearby,
     yelp_api_key,
 )
@@ -46,6 +47,54 @@ MINIMUM_OPEN_SEARCH_MAX_ARTICLE_CHARS = 3_500
 MINIMUM_OPEN_SEARCH_MAX_EVIDENCE_CHARS = 18_000
 MINIMUM_OPEN_SEARCH_PLACE_RADIUS_METERS = 1_600
 MINIMUM_OPEN_SEARCH_PLACE_LIMIT = 8
+LOCATION_PAGE_PATH_HINTS = (
+    "locations",
+    "location",
+    "branches",
+    "branch",
+    "campuses",
+    "campus",
+    "offices",
+    "office",
+    "visit",
+    "find-us",
+)
+LOCATION_PROGRAM_PATH_HINTS = (
+    "program",
+    "afterschool",
+    "after-school",
+    "after",
+    "youth",
+    "early",
+    "care",
+    "camp",
+    "academy",
+    "class",
+    "enrichment",
+    "childcare",
+)
+LOCATION_PAGE_FALLBACK_PATHS = (
+    "/locations",
+    "/location",
+    "/our-locations",
+    "/branches",
+    "/campuses",
+    "/offices",
+    "/visit",
+    "/contact",
+    "/contact-us",
+)
+LOCATION_PAGE_MAX_PAGES = 12
+LOCATION_PAGE_MAX_ADDRESSES = 12
+
+LOCATION_ADDRESS_RE = re.compile(
+    r"\b\d{1,6}(?:-\d{1,6}[A-Za-z]*)?\s+"
+    r"(?:(?:[A-Za-z][A-Za-z0-9.'-]*|\d{1,3}(?:st|nd|rd|th))\s+){0,5}"
+    r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Way|Lane|Ln|"
+    r"Court|Ct|Place|Pl|Terrace|Ter|Parkway|Pkwy|Highway|Hwy)\b"
+    r"(?:,?\s+[A-Za-z .'-]+){0,3},?\s*(?:CA|California)\s+\d{5}(?:-\d{4})?",
+    re.IGNORECASE,
+)
 
 WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php"
 WIKIPEDIA_REST_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/"
@@ -986,11 +1035,25 @@ def _location_query(question: str) -> str:
     """Return the place phrase in "tell me about <place>" style questions."""
     text = " ".join(str(question or "").split())
     match = re.match(
-        r"(?i)^(?:tell me(?:\s+more)?\s+(?:about|abut)|"
-        r"tell me(?!\s+in\s+detail)|what is|what are|where is|where was|"
-        r"describe|info about|information about)\s+(.+)$",
+        r"(?i)^(?:list|show|give|find|tell)\s+(?:me\s+)?(?:all\s+)?(?:the\s+)?"
+        r"(?:locations?|addresses?|branches?|campuses?|offices?)\s+"
+        r"(?:of|for)\s+(.+)$",
         text,
     )
+    if not match:
+        match = re.match(
+            r"(?i)^(?:what|which)\s+(?:are|is)\s+(?:all\s+)?(?:the\s+)?"
+            r"(?:locations?|addresses?|branches?|campuses?|offices?)\s+"
+            r"of\s+(.+)$",
+            text,
+        )
+    if not match:
+        match = re.match(
+            r"(?i)^(?:tell me(?:\s+more)?\s+(?:about|abut)|"
+            r"tell me(?!\s+in\s+detail)|what is|what are|where is|where was|"
+            r"describe|info about|information about)\s+(.+)$",
+            text,
+        )
     if not match:
         return ""
     phrase = match.group(1).strip(" ?.!,")
@@ -1274,11 +1337,11 @@ def classify_question(question: str) -> dict:
         intent = "office"
     elif (
         location_query
-        and not property_id
         and (
             _looks_like_location_phrase(location_query)
             or LOCATION_POI_CITY_RE.search(location_query)
             or _looks_like_named_school(location_query)
+            or _asks_for_location_list(raw)
         )
     ):
         intent = "location"
@@ -2325,6 +2388,478 @@ def _contact_page_text(url: str) -> str:
     return _map_plain_text(page)
 
 
+def _asks_for_location_list(question: str) -> bool:
+    """Return True when the question asks where a place is or for addresses."""
+    return bool(
+        re.search(
+            r"(?i)(?:\bwhere\b|\baddresses?\b|\blocations?\s+(?:of|for)\b|"
+            r"\bbranches?\s+(?:of|for)\b|\bcampuses?\s+(?:of|for)\b|"
+            r"\boffices?\s+(?:of|for)\b)",
+            str(question or ""),
+        )
+    )
+
+
+def _site_root_url(website: str) -> str:
+    parsed = urlparse(str(website or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _location_page_priority(url: str) -> int:
+    path = urlparse(str(url or "")).path.casefold().rstrip("/")
+    if path.endswith("/locations") or path.endswith("/location"):
+        return 0
+    if "/locations/" in path or "/location/" in path:
+        return 1
+    if any(hint in path for hint in ("branch", "campus", "office")):
+        return 2
+    if "contact" in path:
+        return 4
+    return 3
+
+
+def _sitemap_urls(root: str, progress: Callable[[str], None] | None) -> list[str]:
+    """Return URLs from a site's sitemap, following one sitemap-index level."""
+    urls: list[str] = []
+    pending = [root + "/sitemap.xml", root + "/sitemap_index.xml"]
+    seen_sitemaps: set[str] = set()
+    while pending and len(seen_sitemaps) < 4:
+        sitemap = pending.pop(0)
+        if sitemap in seen_sitemaps:
+            continue
+        seen_sitemaps.add(sitemap)
+        try:
+            response = requests.get(
+                sitemap,
+                headers={
+                    **chat.HTTP_HEADERS,
+                    "User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT,
+                    "Accept": "application/xml,text/xml",
+                },
+                timeout=(6, 15),
+            )
+            if response.status_code != 200:
+                continue
+            text = response.text
+        except requests.RequestException:
+            continue
+        locs = [
+            " ".join(match.split())
+            for match in re.findall(
+                r"<loc>\s*([^<\s]+)\s*</loc>", text, re.IGNORECASE
+            )
+        ]
+        if "<sitemapindex" in text[:2000].casefold():
+            pending.extend(
+                url for url in locs[:5] if url not in seen_sitemaps
+            )
+            continue
+        urls.extend(url for url in locs if url.startswith(("http://", "https://")))
+    return urls
+
+
+def _location_page_urls(
+    root: str, progress: Callable[[str], None] | None
+) -> list[str]:
+    """Find location/branch/campus/contact pages for a website."""
+    candidates: list[str] = []
+    for url in _sitemap_urls(root, progress):
+        path = urlparse(url).path.casefold()
+        if any(hint in path for hint in LOCATION_PAGE_PATH_HINTS):
+            candidates.append(url)
+        elif any(hint in path for hint in LOCATION_PROGRAM_PATH_HINTS):
+            candidates.append(url)
+    if not candidates:
+        try:
+            response = requests.get(
+                root,
+                headers={
+                    **chat.HTTP_HEADERS,
+                    "User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml",
+                },
+                timeout=(6, 15),
+            )
+            if response.status_code == 200:
+                for href in re.findall(
+                    r'href=["\']([^"\']+)["\']', response.text
+                ):
+                    url = urljoin(root, html.unescape(href))
+                    parsed = urlparse(url)
+                    if f"{parsed.scheme}://{parsed.netloc}" != root:
+                        continue
+                    if any(
+                        hint in parsed.path.casefold()
+                        for hint in LOCATION_PAGE_PATH_HINTS
+                    ):
+                        candidates.append(url.split("#", 1)[0])
+        except requests.RequestException:
+            pass
+    if not candidates:
+        candidates.extend(root + path for path in LOCATION_PAGE_FALLBACK_PATHS)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for url in sorted(candidates, key=_location_page_priority):
+        if url in seen:
+            continue
+        seen.add(url)
+        unique.append(url)
+        if len(unique) >= LOCATION_PAGE_MAX_PAGES:
+            break
+    if unique:
+        _progress(
+            progress,
+            f"[minimum_open_search: checking {len(unique)} location page(s)]",
+        )
+    return unique
+
+
+def _location_page_label(url: str) -> str:
+    slug = urlparse(str(url or "")).path.rstrip("/").rsplit("/", 1)[-1]
+    lowered = slug.casefold()
+    if not slug or lowered in {
+        "location",
+        "locations",
+        "our-locations",
+        "branch",
+        "branches",
+        "campus",
+        "campuses",
+        "office",
+        "offices",
+        "visit",
+        "contact",
+        "contact-us",
+        "find-us",
+    }:
+        return ""
+    return slug.replace("-", " ").replace("_", " ").title()
+
+
+def _clean_contact_emails(text: str) -> list[str]:
+    """Return real-looking email addresses, excluding form placeholders."""
+    emails: list[str] = []
+    for email in CONTACT_EMAIL_RE.findall(str(text or "")):
+        lowered = email.casefold()
+        if any(
+            marker in lowered
+            for marker in (
+                "user@domain",
+                "example.com",
+                "squarespace",
+                "sentry.io",
+                "wixpress",
+                "your-email",
+            )
+        ):
+            continue
+        if email not in emails:
+            emails.append(email)
+    return emails
+
+
+def _site_contact_email(
+    root: str, progress: Callable[[str], None] | None
+) -> str:
+    """Read a site-wide email address from the homepage footer/navigation."""
+    try:
+        response = requests.get(
+            root,
+            headers={
+                **chat.HTTP_HEADERS,
+                "User-Agent": MINIMUM_OPEN_SEARCH_USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml",
+            },
+            timeout=(6, 15),
+        )
+        if response.status_code != 200:
+            return ""
+    except requests.RequestException:
+        return ""
+    emails = _clean_contact_emails(response.text)
+    if not emails:
+        return ""
+    host = urlparse(root).netloc.split(":", 1)[0].removeprefix("www.")
+    for email in emails:
+        if host and host.casefold() in email.casefold():
+            return email
+    return emails[0]
+
+
+def _brand_core(place_name: str) -> str:
+    """Strip a trailing generic place type from a brand name."""
+    words = " ".join(str(place_name or "").split()).split()
+    while len(words) > 1 and words[-1].casefold() in GENERIC_PLACE_TYPE_HEADS:
+        words.pop()
+    return " ".join(words)
+
+
+def _location_label_before(prefix: str) -> str:
+    """Return the label after the last Location/Address heading in a prefix."""
+    matches = list(
+        re.finditer(r"(?i)\b(?:location|address|site)\b", str(prefix or ""))
+    )
+    if not matches:
+        return ""
+    label = str(prefix)[matches[-1].end():].strip(" :-\n\t")
+    return " ".join(label.split())[-100:]
+
+
+def _location_entries_from_text(
+    url: str,
+    text: str,
+    fallback_email: str = "",
+    require_brand: str = "",
+) -> list[dict]:
+    label_from_url = _location_page_label(url)
+    value = " ".join(str(text or "").split())
+    # Parentheticals such as "(cross street 17th Avenue)" sit between the
+    # street and city. Remove them for address matching, but keep phone
+    # parentheticals such as "(415) 603-2409".
+    address_value = re.sub(
+        r"\((?![0-9]{3}\))[^)]*\)", " ", value
+    )
+    page_phones = [
+        " ".join(phone.split())
+        for phone in CONTACT_PHONE_RE.findall(value)
+        if " ".join(phone.split())
+    ]
+    page_emails = _clean_contact_emails(value)
+    default_phone = page_phones[0] if page_phones else ""
+    default_email = (
+        page_emails[0] if page_emails else str(fallback_email or "").strip()
+    )
+    require_brand = str(require_brand or "").strip()
+    entries: list[dict] = []
+    for match in LOCATION_ADDRESS_RE.finditer(address_value):
+        address = " ".join(match.group(0).split()).strip(" ,;")
+        if not address:
+            continue
+        prefix = address_value[max(0, match.start() - 240):match.start()]
+        near_label = _location_label_before(prefix)
+        if require_brand:
+            if (
+                not near_label
+                or require_brand.casefold() not in near_label.casefold()
+            ):
+                continue
+            label = near_label
+        else:
+            label = label_from_url or near_label
+        after = address_value[match.end():match.end() + 260]
+        window_phones = [
+            " ".join(phone.split())
+            for phone in CONTACT_PHONE_RE.findall(after)
+            if " ".join(phone.split())
+        ]
+        window_emails = _clean_contact_emails(after)
+        entries.append(
+            {
+                "label": label,
+                "address": address,
+                "phone": window_phones[0] if window_phones else default_phone,
+                "email": window_emails[0] if window_emails else default_email,
+            }
+        )
+    return entries
+
+
+def _website_location_evidence(
+    place_name: str,
+    website: str,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    """Find all branch/campus addresses listed on a place's official website."""
+    root = _site_root_url(website)
+    place_name = " ".join(str(place_name or "").split())
+    if not root or not place_name:
+        return []
+    urls = _location_page_urls(root, progress)
+    if not urls:
+        return []
+
+    entries: list[dict] = []
+    seen_addresses: set[str] = set()
+    fallback_email = ""
+    brand = _brand_core(place_name)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {
+            pool.submit(_contact_page_text, url): (index, url)
+            for index, url in enumerate(urls)
+        }
+        for future in as_completed(futures):
+            index, url = futures[future]
+            try:
+                text = future.result()
+            except Exception:
+                continue
+            path = urlparse(url).path.casefold()
+            is_location_page = any(
+                hint in path for hint in LOCATION_PAGE_PATH_HINTS
+            )
+            for entry in _location_entries_from_text(
+                url,
+                text,
+                require_brand="" if is_location_page else brand,
+            ):
+                key = re.sub(r"\W+", "", entry["address"].casefold())
+                if not key or key in seen_addresses:
+                    continue
+                seen_addresses.add(key)
+                entry["url"] = url
+                entry["index"] = index
+                entries.append(entry)
+                if len(entries) >= LOCATION_PAGE_MAX_ADDRESSES:
+                    break
+
+    if len(entries) < 2:
+        return []
+    if any(not entry.get("email") for entry in entries):
+        fallback_email = _site_contact_email(root, progress)
+        for entry in entries:
+            if not entry.get("email"):
+                entry["email"] = fallback_email
+    entries.sort(key=lambda item: item["index"])
+    lines: list[str] = []
+    for entry in entries:
+        label = str(entry.get("label") or "").strip()
+        address = str(entry.get("address") or "").strip()
+        phone = str(entry.get("phone") or "").strip() or "not listed"
+        email = str(entry.get("email") or "").strip() or "not listed"
+        prefix = f"{label}: " if label else ""
+        lines.append(
+            f"{prefix}{address} · phone {phone} · email {email}"
+        )
+    _progress(
+        progress,
+        f"[minimum_open_search: website lists {len(entries)} location(s) for "
+        f"{place_name!r}]",
+    )
+    return [
+        {
+            "kind": "locations",
+            "title": f"{place_name} locations",
+            "url": entries[0].get("url") or "",
+            "text": "Known locations: " + "; ".join(lines),
+        }
+    ]
+
+
+def _website_variants(place_name: str, city: str) -> list[str]:
+    """Return likely place-name queries for finding an official website."""
+    place_name = " ".join(str(place_name or "").split())
+    city = " ".join(str(city or "").split())
+    variants: list[str] = []
+    words = place_name.split()
+    for candidate in (
+        f"{place_name}, {city}" if city else place_name,
+        (
+            f"{' '.join(words[:-1])}, {city}"
+            if city and len(words) > 1
+            and words[-1].casefold() in GENERIC_PLACE_TYPE_HEADS
+            else ""
+        ),
+        (
+            " ".join(words[:-1])
+            if len(words) > 1
+            and words[-1].casefold() in GENERIC_PLACE_TYPE_HEADS
+            else ""
+        ),
+        place_name,
+    ):
+        candidate = " ".join(candidate.split()).strip(" ,")
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+    return variants
+
+
+def _match_in_city(match: dict, city: str) -> bool:
+    """Whether a geocode match is in the expected city."""
+    city = " ".join(str(city or "").split())
+    if not city:
+        return True
+    wanted = city.casefold()
+    address = (
+        match.get("address") if isinstance(match.get("address"), dict) else {}
+    )
+    for key in ("city", "town", "village", "municipality", "county"):
+        value = str(address.get(key) or "").strip()
+        if value and wanted in value.casefold():
+            return True
+    return wanted in str(match.get("display_name") or "").casefold()
+
+
+def _match_place_name(match: dict, place_name: str) -> bool:
+    """Whether a geocode match still names the requested place."""
+    tokens = [
+        token
+        for token in re.findall(r"[a-z0-9]+", str(place_name or "").casefold())
+        if len(token) > 2
+        and token not in LOCATION_STOPWORDS
+        and token
+        not in {
+            "elementary",
+            "school",
+            "academy",
+            "college",
+            "university",
+            "institute",
+            "high",
+            "middle",
+            "primary",
+            "secondary",
+            "public",
+            "private",
+            "charter",
+        }
+    ]
+    if not tokens:
+        return True
+    text = " ".join(
+        str(value or "")
+        for value in (
+            match.get("display_name"),
+            (match.get("extratags") or {}).get("name")
+            if isinstance(match.get("extratags"), dict)
+            else "",
+        )
+    ).casefold()
+    return any(token in text for token in tokens)
+
+
+def _find_place_website(
+    place_name: str, city: str, progress: Callable[[str], None] | None
+) -> tuple[str, dict]:
+    """Find a website and its OSM match when the primary match lacks one."""
+    for query in _website_variants(place_name, city):
+        try:
+            matches = geocode_locations(query, 5, extratags=True)
+        except Exception:
+            continue
+        for match in matches:
+            if not _match_in_city(match, city) or not _match_place_name(
+                match, place_name
+            ):
+                continue
+            extra = (
+                match.get("extratags")
+                if isinstance(match.get("extratags"), dict)
+                else {}
+            )
+            website = str(
+                extra.get("website") or extra.get("contact:website") or ""
+            ).strip()
+            if website:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: found official website {website}]",
+                )
+                return website, match
+    return "", {}
+
+
 def _is_contactable_place(tags: dict, geo: dict) -> bool:
     amenity = str(tags.get("amenity") or "").strip()
     if amenity in CONTACTABLE_AMENITIES:
@@ -2859,8 +3394,27 @@ def _leadership_evidence(
     ):
         return []
 
-    cache_key = place_name.casefold().strip()
+    address = (
+        geo.get("address") if isinstance(geo.get("address"), dict) else {}
+    )
+    city = str(
+        address.get("city")
+        or address.get("town")
+        or address.get("village")
+        or ""
+    ).strip()
+    cache_key = (
+        f"{place_name}|{city}".casefold().strip()
+        if city
+        else place_name.casefold().strip()
+    )
     cached = _leadership_cache_get(cache_key)
+    cached_text = " ".join(
+        str(cached.get(key) or "")
+        for key in ("title", "url", "text", "school_text")
+    ).casefold()
+    if city and city.casefold() not in cached_text:
+        cached = {}
     if cached.get("text"):
         _progress(
             progress,
@@ -2887,8 +3441,14 @@ def _leadership_evidence(
             )
         return result
 
-    search_query = (
-        f"{place_name} principal leadership staff committee"
+    search_query = " ".join(
+        part
+        for part in (
+            place_name,
+            city,
+            "principal leadership staff committee",
+        )
+        if part
     ).strip()
     _progress(
         progress,
@@ -2940,7 +3500,17 @@ def _leadership_evidence(
         html_text, final_url = _fetch_html_with_wayback(card_link, progress)
         if not html_text:
             continue
-        lines = _leadership_lines(_map_plain_text(html_text))
+        page_text = _map_plain_text(html_text)
+        if city and city.casefold() not in (
+            page_text + " " + final_url
+        ).casefold():
+            _progress(
+                progress,
+                f"[minimum_open_search: skipped leadership page outside "
+                f"{city!r}: {final_url or card_link}]",
+            )
+            continue
+        lines = _leadership_lines(page_text)
         if not lines:
             images = _page_image_urls(html_text, final_url)
             lines.extend(_ocr_leadership_images(images, progress))
@@ -3212,6 +3782,7 @@ def _location_evidence(
         nearby_future = None
         context_future = None
         website_future = None
+        locations_future = None
         website = ""
         place_name = query.split(",", 1)[0].strip()
         city = ""
@@ -3238,6 +3809,38 @@ def _location_evidence(
                 or str(geo.get("display_name") or query).split(",", 1)[0]
             ).strip()
 
+            website = str(
+                tags.get("website") or tags.get("contact:website") or ""
+            ).strip()
+            if not website:
+                website, preferred = _find_place_website(
+                    place_name, city, progress
+                )
+                if preferred:
+                    geo = preferred
+                    latitude = float(geo["latitude"])
+                    longitude = float(geo["longitude"])
+                    tags = (
+                        geo.get("extratags")
+                        if isinstance(geo.get("extratags"), dict)
+                        else {}
+                    )
+                    address = (
+                        geo.get("address")
+                        if isinstance(geo.get("address"), dict)
+                        else {}
+                    )
+                    city = str(
+                        address.get("city")
+                        or address.get("town")
+                        or address.get("village")
+                        or ""
+                    ).strip()
+                    place_name = str(
+                        tags.get("name")
+                        or str(geo.get("display_name") or query).split(",", 1)[0]
+                    ).strip()
+
             details = [
                 f"Geocoded location: {geo.get('display_name') or query}",
                 f"Coordinates: {latitude:.6f}, {longitude:.6f}",
@@ -3254,9 +3857,14 @@ def _location_evidence(
                         )
                         break
                 for key, label in (
+                    ("operator", "Operator"),
+                    ("operator:type", "Operator type"),
                     ("religion", "Religion"),
                     ("denomination", "Denomination"),
                     ("building", "Building"),
+                    ("isced:level", "Education level"),
+                    ("grades", "Grades"),
+                    ("capacity", "Capacity"),
                 ):
                     value = str(tags.get(key) or "").strip()
                     if value:
@@ -3297,11 +3905,17 @@ def _location_evidence(
                     "text": " · ".join(details),
                 }
             )
-            website = str(
-                tags.get("website") or tags.get("contact:website") or ""
-            ).strip()
             if website:
                 website_future = pool.submit(_contact_page_text, website)
+                if _asks_for_location_list(
+                    str(route.get("question") or "")
+                ):
+                    locations_future = pool.submit(
+                        _website_location_evidence,
+                        place_name,
+                        website,
+                        progress,
+                    )
             contact_future = pool.submit(
                 _contact_info_evidence,
                 place_name,
@@ -3409,6 +4023,44 @@ def _location_evidence(
                     place_name, website, page_text, progress
                 )
             )
+
+        if locations_future is not None:
+            try:
+                location_items = locations_future.result(timeout=45)
+                evidence.extend(location_items)
+                if location_items:
+                    address_info = (
+                        geo.get("address")
+                        if isinstance(geo.get("address"), dict)
+                        else {}
+                    )
+                    house_number = str(
+                        address_info.get("house_number") or ""
+                    ).strip()
+                    road = str(address_info.get("road") or "").strip()
+                    listed = " ".join(
+                        str(item.get("text") or "")
+                        for item in location_items
+                    ).casefold()
+                    if (
+                        house_number
+                        and road
+                        and house_number.casefold() in listed
+                        and road.casefold() in listed
+                    ):
+                        # The official location list already contains the
+                        # geocoded main site; drop the separate pin so the
+                        # answer does not report the same address twice.
+                        evidence = [
+                            item
+                            for item in evidence
+                            if item.get("kind") != "location"
+                        ]
+            except Exception as exc:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: location-page lookup failed: {exc}]",
+                )
 
         if leadership_future is not None:
             try:
@@ -4151,6 +4803,119 @@ def format_sources(evidence: list[dict]) -> str:
     return "\n".join(lines)
 
 
+MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS = 5
+
+
+def _related_wikipedia_evidence(
+    question: str, progress: Callable[[str], None] | None
+) -> list[dict]:
+    """Return one related Wikipedia article for supplemental chat context."""
+    query = _normalize_question(question) or " ".join(str(question or "").split())
+    if not query:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: supplemental Wikipedia search {query!r}]",
+    )
+    try:
+        hits = _wikipedia_search(query, limit=3)
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: supplemental Wikipedia search failed: {exc}]",
+        )
+        return []
+    for hit in hits:
+        title = str(hit.get("title") or "").strip()
+        if not title:
+            continue
+        try:
+            summary = _wikipedia_summary(title)
+        except Exception:
+            continue
+        if summary.get("type") != "standard":
+            continue
+        extract = " ".join(str(summary.get("extract") or "").split())
+        if not extract:
+            continue
+        page_url = (
+            summary.get("content_urls", {})
+            .get("desktop", {})
+            .get("page")
+            or f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'), safe='')}"
+        )
+        _progress(
+            progress,
+            f"[minimum_open_search: supplemental Wikipedia matched {title!r}]",
+        )
+        return [
+            {
+                "kind": "wikipedia",
+                "title": str(summary.get("title") or title),
+                "url": str(page_url),
+                "text": extract,
+            }
+        ]
+    return []
+
+
+def _latest_google_news_evidence(
+    question: str,
+    progress: Callable[[str], None] | None,
+    limit: int = MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+) -> list[dict]:
+    """Return the latest Google News headlines for supplemental chat context."""
+    query = _normalize_question(question) or " ".join(str(question or "").split())
+    if not query:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: supplemental Google News search {query!r}]",
+    )
+    try:
+        items = _run_news_feed(query, max(1, int(limit)))
+    except Exception as exc:
+        _progress(
+            progress,
+            f"[minimum_open_search: supplemental Google News failed: {exc}]",
+        )
+        return []
+    items = _dedupe_news_items(items)
+    evidence: list[dict] = []
+    for item in items:
+        title = " ".join(str(item.get("title") or "").split())
+        link = str(item.get("link") or "").strip()
+        if not title or not link:
+            continue
+        fields = []
+        source = str(item.get("source") or "").strip()
+        published = str(item.get("published") or "").strip()
+        summary = " ".join(str(item.get("summary") or "").split())
+        if source:
+            fields.append(f"Source: {source}")
+        if published:
+            fields.append(f"Published: {published}")
+        if summary:
+            fields.append(f"Summary: {summary[:400]}")
+        evidence.append(
+            {
+                "kind": "news",
+                "title": title,
+                "url": link,
+                "text": " · ".join(fields) or "Headline only.",
+            }
+        )
+        if len(evidence) >= limit:
+            break
+    if evidence:
+        _progress(
+            progress,
+            f"[minimum_open_search: supplemental Google News added "
+            f"{len(evidence)} headline(s)]",
+        )
+    return evidence
+
+
 def gather_evidence(
     question: str,
     *,
@@ -4259,7 +5024,13 @@ def gather_evidence(
         )
         evidence = _knowledge_evidence(route, on_progress)
 
-    if not any(item.get("kind") == "leadership" for item in evidence):
+    has_location_evidence = any(
+        item.get("kind") in {"location", "locations"} for item in evidence
+    )
+    if (
+        not has_location_evidence
+        and not any(item.get("kind") == "leadership" for item in evidence)
+    ):
         school_name = _school_name_for_question(question)
         if school_name:
             _progress(
@@ -4278,6 +5049,64 @@ def gather_evidence(
                     on_progress,
                     f"[minimum_open_search: school leadership fallback failed: {exc}]",
                 )
+
+    # prompts/chatgpt_like_experience.prompt: every main-chat question gets a
+    # related Wikipedia article when one is found, plus up to five latest
+    # Google News headlines. Run the two supplemental lookups together.
+    existing_kinds = {str(item.get("kind") or "") for item in evidence}
+    existing_news = [
+        item for item in evidence if item.get("kind") == "news"
+    ]
+    needed_news = max(
+        0, MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS - len(existing_news)
+    )
+    wiki_future = None
+    news_future = None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if not any(
+            kind in existing_kinds
+            for kind in ("wikipedia", "wikipedia_context", "wikipedia_detail")
+        ):
+            wiki_future = pool.submit(
+                _related_wikipedia_evidence, question, on_progress
+            )
+        if needed_news:
+            news_future = pool.submit(
+                _latest_google_news_evidence,
+                question,
+                on_progress,
+                MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS,
+            )
+        if wiki_future is not None:
+            try:
+                evidence.extend(wiki_future.result(timeout=45))
+            except Exception as exc:
+                _progress(
+                    on_progress,
+                    f"[minimum_open_search: supplemental Wikipedia failed: {exc}]",
+                )
+        if news_future is not None:
+            try:
+                supplemental_news = news_future.result(timeout=75)
+            except Exception as exc:
+                supplemental_news = []
+                _progress(
+                    on_progress,
+                    f"[minimum_open_search: supplemental Google News failed: {exc}]",
+                )
+            seen_news_urls = {
+                str(item.get("url") or "") for item in existing_news
+            }
+            news_count = len(existing_news)
+            for item in supplemental_news:
+                url = str(item.get("url") or "")
+                if not url or url in seen_news_urls:
+                    continue
+                evidence.append(item)
+                seen_news_urls.add(url)
+                news_count += 1
+                if news_count >= MINIMUM_OPEN_SEARCH_SUPPLEMENTAL_NEWS:
+                    break
 
     context = _format_evidence(evidence)
     prompt = MINIMUM_OPEN_SEARCH_PROMPT.format(

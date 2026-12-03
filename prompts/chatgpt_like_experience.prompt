@@ -2,6 +2,12 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task (completed) {
+  for the main chat, when we are gathering context to answer a question:
+  - 1. pull the related wiki articles to context if there are
+  - 2. pull lastest 5 news from /googlenews to context
+}
+
 task.only_use_minimum_open_search (completed) {
   now answers for all questions should be provided by /minimum_open_search
 }
