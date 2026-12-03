@@ -22,6 +22,9 @@ from .core import *
 KEENABLE_MCP_DEFAULT_URL = "https://api.keenable.ai/mcp"
 KEENABLE_MCP_TIMEOUT = 120.0
 KEENABLE_SEARCH_RESULTS = 5
+# prompts/chatgpt_like_experience.prompt task (do not get 5 sources): the direct
+# Online chat path sends the question to Keenable and uses only its top result.
+KEENABLE_CHAT_SEARCH_RESULTS = 1
 KEENABLE_CONTEXT_CHARS = 24_000
 KEENABLE_CONFIG_FILE = SCRIPT_DIR / ".chat" / "keenable_mcp.json"
 KEENABLE_API_KEY_FILE = SCRIPT_DIR / ".chat" / "keenable" / "api_key"

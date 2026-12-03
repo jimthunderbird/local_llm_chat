@@ -6,6 +6,7 @@ from .core import *
 from .conversation import build_context_envelope, format_envelope_memory
 from .keenable import (
     KEENABLE_ANSWER_MODEL,
+    KEENABLE_CHAT_SEARCH_RESULTS,
     KEENABLE_SEARCH_RESULTS,
     KeenableMCPError,
     keenable_answer_prompt,
@@ -47,18 +48,22 @@ class HandlerKeenableMixin:
 
         prompts/chatgpt_like_experience.prompt task.refactor.using_keenable:
         do not run question analysis, do not generate related questions, and
-        treat Keenable as the single source of truth. The answer is streamed
-        immediately after the search results are extracted.
+        treat Keenable as the single source of truth. The direct Online path
+        also skips the progress log: it sends the question to Keenable and
+        streams only the final answer.
         """
         question = " ".join(str(question or "").split())
         if not question:
             return
-        self._sse_text(
-            "log",
-            "[keenable: answering directly from Keenable web search; "
-            "question analysis and related-question retries are off]",
+        self._stream_keenable_answer(
+            question,
+            question,
+            "",
+            num_results=KEENABLE_CHAT_SEARCH_RESULTS,
+            show_progress=False,
+            show_cards=False,
+            show_source_log=False,
         )
-        self._stream_keenable_answer(question, question, "")
 
     def _run_keenable_ask(self, question: str) -> None:
         state = self.state
@@ -92,13 +97,23 @@ class HandlerKeenableMixin:
         self._stream_keenable_answer(question, resolved, memory)
 
     def _stream_keenable_answer(
-        self, question: str, resolved: str, memory: str
+        self,
+        question: str,
+        resolved: str,
+        memory: str,
+        *,
+        num_results: int = KEENABLE_SEARCH_RESULTS,
+        show_progress: bool = True,
+        show_cards: bool = True,
+        show_source_log: bool = True,
     ) -> None:
         """Search Keenable and stream one grounded answer."""
         state = self.state
         stop_progress = threading.Event()
 
         def report_progress() -> None:
+            if not show_progress:
+                return
             seconds = 0
             while not stop_progress.wait(3.0):
                 seconds += 3
@@ -114,8 +129,12 @@ class HandlerKeenableMixin:
         try:
             cards = keenable_web_search(
                 resolved,
-                num_results=KEENABLE_SEARCH_RESULTS,
-                on_progress=lambda text: self._sse_text("log", text),
+                num_results=num_results,
+                on_progress=(
+                    (lambda text: self._sse_text("log", text))
+                    if show_progress
+                    else None
+                ),
             )
         except KeenableMCPError as exc:
             message = f"Keenable search failed: {exc}"
@@ -141,12 +160,13 @@ class HandlerKeenableMixin:
             state.record_turn(question, resolved, message, engine="keenable")
             return
 
-        for card in cards:
-            self._sse_text(
-                "log",
-                f"[keenable: {card.get('title', '')} — "
-                f"{card.get('link', '')}]",
-            )
+        if show_cards:
+            for card in cards:
+                self._sse_text(
+                    "log",
+                    f"[keenable: {card.get('title', '')} — "
+                    f"{card.get('link', '')}]",
+                )
 
         prompt = keenable_answer_prompt(resolved, cards, memory=memory)
         self._sse_answer_source(
@@ -154,6 +174,7 @@ class HandlerKeenableMixin:
             label="Keenable web search",
             model=KEENABLE_ANSWER_MODEL,
             detail="Answer produced from fresh Keenable web results",
+            log=show_source_log,
         )
         metrics: dict = {}
         try:

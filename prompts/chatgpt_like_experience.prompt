@@ -2,6 +2,11 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task (completed) {
+  - do not need to get 5 sources because the question will be sent directly to keenable
+  - do not stream the thought process anymore, just stream the answer from keenable is ok
+}
+
 task.refactor.using_keenable (completed) {
   - do not do question analysis
   - do not generate related questions

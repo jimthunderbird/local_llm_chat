@@ -116,6 +116,7 @@ class HandlerCoreMixin:
         model: str = "",
         url: str = "",
         detail: str = "",
+        log: bool = True,
     ) -> None:
         """Tell the browser where the currently streaming answer comes from."""
         self._sse(
@@ -129,7 +130,8 @@ class HandlerCoreMixin:
                 "detail": detail,
             },
         )
-        self._sse_text("log", f"[answer source: {label}]")
+        if log:
+            self._sse_text("log", f"[answer source: {label}]")
 
     def _sse_doc_source(self, payload: dict) -> None:
         self._sse("source", payload)
