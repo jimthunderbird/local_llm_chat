@@ -5903,7 +5903,7 @@
     </div>
     <div id="promptline">
       <label id="research-mode-control" for="research-mode-select"
-             title="Online answers use /minimum_open_search; Local answers use the local corpus">
+             title="Online answers use Keenable web search; Local answers use the local corpus">
         <span>Mode</span>
         <select id="research-mode-select" aria-label="Knowledge mode">
           <option value="online">Online</option>
@@ -24823,7 +24823,7 @@ function applyState(state, loadHistory = false) {
     historyDraft = "";
   }
   $("#status-scope").textContent = state.exa_mode
-    ? "Online: minimum open search"
+    ? "Online: Keenable web search"
     : state.code_meditate_mode
       ? "code meditation"
       : state.article
@@ -24832,7 +24832,7 @@ function applyState(state, loadHistory = false) {
           ? `transcript ${state.transcript}`
           : "global corpus";
   $("#status-scope").title = state.exa_mode
-    ? "Every ordinary Online question is answered by /minimum_open_search"
+    ? "Every ordinary Online question is answered directly by Keenable web search"
     : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
@@ -24885,7 +24885,7 @@ function applyState(state, loadHistory = false) {
   statusModelEl.textContent = modelLabel;
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
-    ? `online · minimum open search · ${modelLabel} · /help`
+    ? `online · Keenable web search · ${modelLabel} · /help`
     : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
@@ -24902,7 +24902,7 @@ function applyState(state, loadHistory = false) {
     statusResearch.textContent = onlineOn ? "online" : "local";
     statusResearch.className = onlineOn ? "online" : "local";
     statusResearch.title = exaOn
-      ? "Online mode: /minimum_open_search answers every ordinary question"
+      ? "Online mode: Keenable web search answers every ordinary question"
       : researchOn
         ? "Online knowledge mode: /research_with_the_news is on"
         : "Local knowledge mode: local corpus";
@@ -25407,7 +25407,10 @@ function submitText(text, fromChoice = false) {
     && Boolean(appState?.claude_university_mode);
   const codeMeditateAnswer = !isCommand
     && Boolean(appState?.code_meditate_mode);
-  const exaAnswer = !isCommand && Boolean(appState?.exa_mode);
+  // Online questions are ordinary assistant answers. They are not pinned to
+  // the top: Minimum Open Search streams its thinking/progress log before the
+  // buffered answer is ready, and the user must be able to follow those lines
+  // the same way /write_a_book streams its research progress.
   // /write_a_book streams a long research log before writing any chapter.
   // Unlike result-list commands, it must follow the stream so the user can
   // see which news URLs are being fetched and whether each fetch succeeded.
@@ -25422,7 +25425,7 @@ function submitText(text, fromChoice = false) {
     question,
     image,
     !isCommand && !moonbitAnswer && !claudeUniversityAnswer
-      && !codeMeditateAnswer && !exaAnswer
+      && !codeMeditateAnswer
   );
   updateTabTitle(question);
   // /ask answers are plain text like a regular assistant reply: keep every
@@ -25512,7 +25515,6 @@ function submitText(text, fromChoice = false) {
     || moonbitAnswer
     || claudeUniversityAnswer
     || codeMeditateAnswer
-    || exaAnswer
   ) {
     // Every command result is anchored at its start and never follows the
     // stream. This replaces the old per-command allowlist. /write_a_book is
@@ -25552,16 +25554,24 @@ function submitText(text, fromChoice = false) {
       // pinned title around while the article streams, so keep them hidden.
       if (entry.pinToTop) return;
       // Documentation-backed answers emit a lot of retrieval/progress detail.
-      // Keep the answer clean: show a single "thinking..." indicator until
-      // the answer itself starts streaming.
+      // Keep the answer clean, but always show the retrieval progress that
+      // explains what is happening before the buffered answer is ready.
+      const logText = String(data.text || "");
+      const showAnswerProgress = logText.startsWith(
+        "[minimum_open_search:"
+      ) || logText.startsWith("[keenable:");
       if (entry.kind === "assistant" && isDocumentationLanguage(entry.language)) {
-        if (!entry.thinking) {
-          entry.thinking = true;
-          scheduleRender(entry);
+        if (showAnswerProgress) {
+          entry.thinking = false;
+        } else {
+          if (!entry.thinking) {
+            entry.thinking = true;
+            scheduleRender(entry);
+          }
+          return;
         }
-        return;
       }
-      addLog(entry, data.text || "");
+      addLog(entry, logText);
     },
     log_update: (data) => {
       // Streaming entity extraction sends many partial chunks. Keep them on

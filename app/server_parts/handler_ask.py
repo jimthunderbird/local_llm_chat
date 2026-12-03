@@ -596,10 +596,12 @@ class HandlerAskMixin:
             self._run_code_meditate_question(question)
             return
         if state.exa_mode:
-            # prompts/chatgpt_like_experience.prompt: every ordinary Online
-            # question is answered by /minimum_open_search. Explicit
-            # /exa search and /exa ask commands keep their direct Exa paths.
-            self._run_minimum_open_search(question)
+            # prompts/chatgpt_like_experience.prompt task.refactor.using_keenable:
+            # every ordinary Online question is answered directly from
+            # Keenable. There is no question analysis, related-question
+            # generation, or smart retry loop on this path. Explicit
+            # /minimum_open_search and /exa commands keep their own behavior.
+            self._run_keenable_chat_answer(question)
             return
         if state.research_with_news_mode:
             if _anthem_online_tool_matches(question):

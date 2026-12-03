@@ -304,7 +304,7 @@ class HandlerMinimumOpenSearchMixin:
             return ""
         self._sse_text(
             "log",
-            f"[minimum_open_search: related question: {cleaned}]",
+            f"[minimum_open_search: related question asked: {cleaned}]",
         )
         return cleaned
 
@@ -318,6 +318,10 @@ class HandlerMinimumOpenSearchMixin:
             return
 
         resolved = question
+        self._sse_text(
+            "log",
+            f"[minimum_open_search: question asked: {question}]",
+        )
         if state.conversation:
             resolution = state.resolve_question(question)
             if resolution.question != question:
@@ -352,7 +356,7 @@ class HandlerMinimumOpenSearchMixin:
             self._sse_text(
                 "log",
                 "[minimum_open_search: smart attempt "
-                f"{attempt_index}/5 using query {current_query!r}]",
+                f"{attempt_index}/5 - question asked: {current_query!r}]",
             )
             try:
                 attempt = self._minimum_open_search_answer_attempt(

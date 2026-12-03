@@ -1499,6 +1499,18 @@ def _news_evidence(
     items = _dedupe_news_items(items)
     if not items:
         return []
+    if progress is not None:
+        _progress(
+            progress,
+            f"[minimum_open_search: extracted {len(items)} news url(s)]",
+        )
+        for item in items:
+            link = str(item.get("link") or "").strip()
+            if link:
+                _progress(
+                    progress,
+                    f"[minimum_open_search: news url: {link}]",
+                )
 
     evidence: list[dict] = []
     headline_only: list[dict] = []
@@ -5249,6 +5261,10 @@ def _latest_google_news_evidence(
         link = str(item.get("link") or "").strip()
         if not title or not link:
             continue
+        _progress(
+            progress,
+            f"[minimum_open_search: news url: {link}]",
+        )
         fields = []
         source = str(item.get("source") or "").strip()
         published = str(item.get("published") or "").strip()

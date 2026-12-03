@@ -143,7 +143,7 @@ class HandlerExaMixin:
             self._sse_text(
                 "output",
                 "\nOnline mode is on. Ordinary questions use "
-                "/minimum_open_search. /exa search <keyword> and "
+                "Keenable web search. /exa search <keyword> and "
                 "/exa ask <question> still use Exa directly. Use /exa off "
                 "to return to local chat.\n",
             )
@@ -177,7 +177,7 @@ class HandlerExaMixin:
         state.clear_context()
         self._sse_text(
             "log",
-            "[online: ordinary questions use /minimum_open_search]",
+            "[online: ordinary questions use Keenable web search]",
         )
 
     def _reset_exa_context(self) -> None:

@@ -849,7 +849,7 @@ class ChatState:
             "news": len(news_ids),
             "code_language": self.code_language or "",
             "scope": (
-                "Online: minimum open search"
+                "Online: Keenable web search"
                 if self.exa_mode
                 else (
                 "code meditation (app/chat.html, app/chat_server.py, "

@@ -2,6 +2,31 @@ main_chat_model: ollama local model ornith-1.5:35b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 
+task.refactor.using_keenable (completed) {
+  - do not do question analysis
+  - do not generate related questions
+  - use keenable as the single source of truth to get the answer of the <question>
+  - stream the answer
+}
+
+task.bug.not_seeting_thought_process (completed) {
+  - I still do not see the thought process
+  - reference ./write_a_book.prompt, we should have similar output like /write_a_book before displaying the final answer
+}
+
+task.stream_thought_process_to_chat (completed) {
+  reference task.show_smart_question_analyzing_process:
+  - please stream the thought process to the main chat
+    - what questions are asked
+    - what news urls are extracted
+}
+
+task.bug.no_streaming_output_show (completed) {
+  reference task.show_smart_question_analyzing_process:
+  - currently no streaming info is displayed in the chat, i don't know what's going on before the answer is generated
+    please fix it in a systematic way
+}
+
 task.show_smart_question_analyzing_process (completed) {
   reference task.smart_question_analyzing_and_routing:
   - please stream the analyzing process of the related question asking before the answer is generated, so user knows what's going on

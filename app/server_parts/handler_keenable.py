@@ -1,4 +1,4 @@
-"""The /keenable command backed by the Keenable remote MCP server."""
+"""The /keenable command and direct Keenable-backed Online answers."""
 
 from __future__ import annotations
 
@@ -42,6 +42,24 @@ class HandlerKeenableMixin:
 
         self._run_keenable_ask(question)
 
+    def _run_keenable_chat_answer(self, question: str) -> None:
+        """Answer an ordinary Online question directly from Keenable.
+
+        prompts/chatgpt_like_experience.prompt task.refactor.using_keenable:
+        do not run question analysis, do not generate related questions, and
+        treat Keenable as the single source of truth. The answer is streamed
+        immediately after the search results are extracted.
+        """
+        question = " ".join(str(question or "").split())
+        if not question:
+            return
+        self._sse_text(
+            "log",
+            "[keenable: answering directly from Keenable web search; "
+            "question analysis and related-question retries are off]",
+        )
+        self._stream_keenable_answer(question, question, "")
+
     def _run_keenable_ask(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -71,6 +89,13 @@ class HandlerKeenableMixin:
             revision=state.conversation_revision,
         )
         memory = format_envelope_memory(envelope)
+        self._stream_keenable_answer(question, resolved, memory)
+
+    def _stream_keenable_answer(
+        self, question: str, resolved: str, memory: str
+    ) -> None:
+        """Search Keenable and stream one grounded answer."""
+        state = self.state
         stop_progress = threading.Event()
 
         def report_progress() -> None:
