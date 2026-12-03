@@ -418,6 +418,35 @@ GENERIC_PLACE_TYPE_SEGMENTS = frozenset(
     )
 )
 
+GENERIC_PLACE_TYPE_HEADS = frozenset(LOCATION_POI_WORDS) | frozenset(
+    {"place", "worship"}
+)
+GENERIC_PLACE_TYPE_MODIFIERS = frozenset(
+    """
+    language elementary middle high primary secondary bilingual
+    international charter private public christian catholic jewish islamic
+    early learning preschool kindergarten community
+    """.split()
+)
+
+
+def _is_generic_place_type_segment(value: str) -> bool:
+    """Return True for descriptor-only segments such as "Language School"."""
+    words = re.findall(r"[a-z]+", " ".join(str(value or "").casefold().split()))
+    if not words:
+        return False
+    joined = " ".join(words)
+    if joined in GENERIC_PLACE_TYPE_SEGMENTS:
+        return True
+    return (
+        any(word in GENERIC_PLACE_TYPE_HEADS for word in words)
+        and all(
+            word in GENERIC_PLACE_TYPE_HEADS
+            or word in GENERIC_PLACE_TYPE_MODIFIERS
+            for word in words
+        )
+    )
+
 RECOMMEND_HINTS = (
     "suggest",
     "suggestion",
@@ -774,8 +803,8 @@ def _clean_location_query(value: str) -> str:
         return ", ".join(parts)
     cleaned = [
         part
-        for part in parts
-        if part.casefold() not in GENERIC_PLACE_TYPE_SEGMENTS
+        for index, part in enumerate(parts)
+        if not (index > 0 and _is_generic_place_type_segment(part))
     ]
     return ", ".join(cleaned if len(cleaned) >= 2 else parts)
 
@@ -831,12 +860,35 @@ def _school_query(question: str) -> str:
 
 def _school_name_for_question(question: str) -> str:
     query = _school_query(question)
-    if query:
+    if query and not _is_generic_place_type_segment(query):
         return query
     match = LOCATION_NAMED_SCHOOL_RE.search(str(question or ""))
     if not match:
         return ""
-    return _clean_location_query(match.group(0).strip(" ?.!,"))
+    matched = _clean_location_query(match.group(0).strip(" ?.!,"))
+    if not _is_generic_place_type_segment(matched):
+        return matched
+    # A comma-separated query may separate the school's name from its generic
+    # descriptor, for example "Wah Mei, Language School, San Francisco". Keep
+    # the proper name and the school type instead of returning the descriptor.
+    prefix = str(question or "")[: match.start()].strip(" ,;:-")
+    prefix_parts = [part.strip() for part in prefix.split(",") if part.strip()]
+    type_match = re.search(
+        r"(?i)\b(School|Academy|College|University|Institute)\b",
+        match.group(0),
+    )
+    if prefix_parts and type_match:
+        base = prefix_parts[-1]
+        if re.search(
+            r"(?i)\b(?:principal|head of school|director|president|"
+            r"who|what|tell|of)\b",
+            base,
+        ):
+            return ""
+        candidate = _clean_location_query(f"{base} {type_match.group(1)}")
+        if candidate and not _is_generic_place_type_segment(candidate):
+            return candidate
+    return ""
 
 
 def _location_query(question: str) -> str:
@@ -2203,12 +2255,79 @@ def _is_contactable_place(tags: dict, geo: dict) -> bool:
     }
 
 
+WEBSITE_INTRO_MAX_CHARS = 1_600
+
+
+def _website_intro_evidence(
+    place_name: str,
+    website: str,
+    page_text: str,
+    progress: Callable[[str], None] | None,
+) -> list[dict]:
+    """Return an introduction extracted from a place's official website."""
+    website = str(website or "").strip()
+    text = str(page_text or "").strip()
+    if not website or not text:
+        return []
+    paragraphs: list[str] = []
+    total = 0
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        if len(line) < 40:
+            continue
+        lowered = line.casefold()
+        if any(
+            noise in lowered
+            for noise in (
+                "accept cookies",
+                "cookie policy",
+                "privacy policy",
+                "sign in",
+                "log in",
+            )
+        ):
+            continue
+        if line in paragraphs:
+            continue
+        if total + len(line) > WEBSITE_INTRO_MAX_CHARS:
+            break
+        paragraphs.append(line)
+        total += len(line)
+    if not paragraphs:
+        return []
+    _progress(
+        progress,
+        f"[minimum_open_search: website introduction for {place_name!r}]",
+    )
+    return [
+        {
+            "kind": "website",
+            "title": f"{place_name} official website",
+            "url": website,
+            "text": " ".join(paragraphs),
+        }
+    ]
+
+
+def _is_school_context(question: str, place_name: str, tags: dict) -> bool:
+    text = f"{question} {place_name}".casefold()
+    if any(word in text for word in LEADERSHIP_SCHOOL_WORDS):
+        return True
+    return str(tags.get("amenity") or "").casefold() in {
+        "school",
+        "university",
+        "college",
+        "kindergarten",
+    }
+
+
 def _contact_info_evidence(
     place_name: str,
     city: str,
     tags: dict,
     geo: dict,
     progress: Callable[[str], None] | None,
+    website_text_future=None,
 ) -> list[dict]:
     if not _is_contactable_place(tags, geo):
         return []
@@ -2224,7 +2343,15 @@ def _contact_info_evidence(
     website = contact["website"]
     if website and (not contact["phone"] or not contact["email"]):
         _progress(progress, f"[minimum_open_search: reading contact page {website}]")
-        page_contact = _contact_info_from_text(_contact_page_text(website))
+        page_text = ""
+        if website_text_future is not None:
+            try:
+                page_text = website_text_future.result()
+            except Exception:
+                page_text = ""
+        if not page_text:
+            page_text = _contact_page_text(website)
+        page_contact = _contact_info_from_text(page_text)
         for key in ("phone", "email", "address"):
             if not contact.get(key) and page_contact.get(key):
                 contact[key] = page_contact[key]
@@ -2993,6 +3120,8 @@ def _location_evidence(
         leadership_future = None
         nearby_future = None
         context_future = None
+        website_future = None
+        website = ""
         place_name = query.split(",", 1)[0].strip()
         city = ""
         tags: dict = {}
@@ -3077,6 +3206,11 @@ def _location_evidence(
                     "text": " · ".join(details),
                 }
             )
+            website = str(
+                tags.get("website") or tags.get("contact:website") or ""
+            ).strip()
+            if website:
+                website_future = pool.submit(_contact_page_text, website)
             contact_future = pool.submit(
                 _contact_info_evidence,
                 place_name,
@@ -3084,6 +3218,7 @@ def _location_evidence(
                 tags,
                 geo,
                 progress,
+                website_future,
             )
             leadership_future = pool.submit(
                 _leadership_evidence,
@@ -3170,6 +3305,19 @@ def _location_evidence(
                     progress,
                     f"[minimum_open_search: contact lookup failed: {exc}]",
                 )
+
+        if website_future is not None and _is_school_context(
+            str(route.get("question") or ""), place_name, tags
+        ):
+            try:
+                page_text = website_future.result()
+            except Exception:
+                page_text = ""
+            evidence.extend(
+                _website_intro_evidence(
+                    place_name, website, page_text, progress
+                )
+            )
 
         if leadership_future is not None:
             try:
