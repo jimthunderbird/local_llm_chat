@@ -355,6 +355,20 @@ EXPLICIT_CODE_REQUEST_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+TUTORIAL_REQUEST_PATTERN = re.compile(
+    r"\b(?:tutorial|walkthrough|walk\s+me\s+through|step[- ]by[- ]step|"
+    r"guide|teach\s+me|crash\s+course|how\s+to\s+use|"
+    r"show\s+me\s+how|learn(?:ing)?)\b",
+    re.IGNORECASE,
+)
+
+
+def programming_tutorial_request(question: str) -> bool:
+    """Return True when the question asks for a tutorial or guided walkthrough."""
+    text = " ".join(str(question or "").split())
+    return bool(text and TUTORIAL_REQUEST_PATTERN.search(text))
+
+
 def programming_explanation_question(question: str) -> bool:
     """Return True for an explanatory question about a language feature."""
     text = " ".join(str(question or "").split())

@@ -588,6 +588,88 @@ _GENERIC_TOPIC_WORDS = frozenset(
     "history owner location meaning definition overview".split()
 )
 
+_NAMED_TOPIC_CATEGORY_SUFFIXES = (
+    "programming language",
+    "operating system",
+    "web framework",
+    "framework",
+    "library",
+    "database",
+    "company",
+    "corporation",
+    "organization",
+    "city",
+    "country",
+    "river",
+    "mountain",
+    "lake",
+    "island",
+    "airport",
+    "university",
+    "college",
+    "school",
+    "market",
+    "restaurant",
+    "hotel",
+    "building",
+    "bridge",
+    "park",
+    "museum",
+)
+
+
+def _topic_specific_name(topic: str) -> str:
+    """Return the specific name in a category phrase such as Rust <language>."""
+    topic = " ".join(str(topic or "").split())
+    lowered = topic.casefold()
+    for suffix in sorted(
+        _NAMED_TOPIC_CATEGORY_SUFFIXES, key=len, reverse=True
+    ):
+        marker = f" {suffix}"
+        if lowered.endswith(marker):
+            specific = topic[: -len(marker)].strip(" ,.-")
+            if specific:
+                return specific
+    return ""
+
+
+def _question_introduces_new_named_topic(
+    question: str, turns: list[dict], summary: str = ""
+) -> bool:
+    """Whether the question's main subject is absent from the conversation.
+
+    A complete question such as "what is Rust programming language?" must not
+    inherit the previous topic ("Ruby programming language") merely because
+    both questions share generic category words. The comparison uses previous
+    questions and the curated summary, not answers, so a passing mention in an
+    old answer cannot keep a stale topic alive.
+    """
+    context_parts: list[str] = []
+    for turn in turns or []:
+        if not isinstance(turn, dict):
+            continue
+        value = str(
+            turn.get("resolved_question") or turn.get("question") or ""
+        )
+        if value:
+            context_parts.append(value)
+    if str(summary or "").strip():
+        context_parts.append(str(summary))
+    context_text = " ".join(context_parts).casefold()
+    if not context_text.strip():
+        return False
+
+    for entity in extract_entities(question):
+        if entity.casefold() not in context_text:
+            return True
+
+    specific = _topic_specific_name(_topic_from_question(question))
+    if specific:
+        tokens = re.findall(r"[a-z0-9]+", specific.casefold())
+        if tokens and not all(token in context_text for token in tokens):
+            return True
+    return False
+
 
 def derive_topic_entity(
     question: str, resolved_question: str, answer: str
@@ -815,6 +897,15 @@ def rewrite_follow_up(
     """
     if not turns and not summary.strip():
         return None
+    if not has_personal_pronoun(question) and _question_introduces_new_named_topic(
+        question, turns, summary
+    ):
+        return _resolution(
+            question,
+            is_follow_up=False,
+            is_unrelated=True,
+            tier="deterministic",
+        )
     fast = fast_context_rewrite(question, turns)
     if fast and validate_rewrite(question, fast, turns, summary):
         return _resolution(fast, is_follow_up=True, tier="deterministic")

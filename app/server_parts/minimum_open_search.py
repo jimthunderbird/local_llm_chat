@@ -76,6 +76,97 @@ NEWS_HINTS = (
     "this month",
 )
 
+# Event verbs describe something that happened rather than a definition. They
+# need a named entity nearby so questions such as "did the Romans build ...?"
+# do not become news searches.
+NEWS_EVENT_HINTS = (
+    "admit",
+    "admits",
+    "admitted",
+    "admission",
+    "sold",
+    "sell",
+    "selling",
+    "buy",
+    "bought",
+    "export",
+    "exports",
+    "exported",
+    "deny",
+    "denies",
+    "denied",
+    "confirm",
+    "confirms",
+    "confirmed",
+    "announce",
+    "announces",
+    "announced",
+    "claim",
+    "claims",
+    "claimed",
+    "say",
+    "says",
+    "said",
+    "report",
+    "reports",
+    "reported",
+    "investigation",
+    "investigate",
+    "investigated",
+    "lawsuit",
+    "sue",
+    "sued",
+    "resign",
+    "resigned",
+    "appoint",
+    "appointed",
+    "ban",
+    "bans",
+    "banned",
+    "sanction",
+    "sanctions",
+    "sanctioned",
+    "tariff",
+    "tariffs",
+)
+
+
+_NEWS_SUBJECT_STOPWORDS = frozenset(
+    """
+    a an the of in on at to for from with by and or but if then than
+    is are was were be been being do does did done have has had
+    can could would should will shall may might must
+    what who when where why how which that this these those
+    it its he she they them his her their our your my me i you we
+    """.split()
+)
+
+
+def _looks_like_news_question(question: str, lowered: str) -> bool:
+    """Return True for current-event questions with a named subject."""
+    if any(hint in lowered for hint in NEWS_HINTS):
+        return True
+    if re.search(r"\b(?:mean|meaning|definition|define)\b", lowered):
+        return False
+    event_match = None
+    for hint in NEWS_EVENT_HINTS:
+        match = re.search(rf"\b{re.escape(hint)}\b", lowered)
+        if match is not None and (
+            event_match is None or match.start() < event_match.start()
+        ):
+            event_match = match
+    if event_match is None:
+        return False
+    # Require a subject before the event verb. This keeps lowercase user input
+    # such as "did jensen huang admit ..." working without treating
+    # "what does admit mean?" as news.
+    prefix = lowered[: event_match.start()]
+    tokens = re.findall(r"[a-z0-9']+", prefix)
+    return any(
+        len(token) > 2 and token not in _NEWS_SUBJECT_STOPWORDS
+        for token in tokens
+    )
+
 KNOWLEDGE_HINTS = (
     "what is",
     "what are",
@@ -1193,7 +1284,7 @@ def classify_question(question: str) -> dict:
         intent = "location"
     elif version_product:
         intent = "latest_version"
-    elif any(hint in lowered for hint in NEWS_HINTS):
+    elif _looks_like_news_question(raw, lowered):
         intent = "news"
     elif any(hint in lowered for hint in KNOWLEDGE_HINTS) or property_id:
         intent = "knowledge"

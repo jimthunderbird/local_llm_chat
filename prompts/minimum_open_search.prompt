@@ -1,3 +1,28 @@
+task.language_tutorial (completed) {
+  question: show me a tutorial on borrow checker in Rust Programming Language
+  expect: a tutorial of on "borrow checker" feature in Rust should show up
+  actual: The evidence provided does not contain a tutorial on the borrow checker in Rust...
+  please fix it in the systematic way
+}
+
+task.switch_context (completed) {
+  question sequences:
+  question 1: what is ruby programming language
+  question 2: what is the birthday of Yukihiro Matsumoto
+  question 3: what is Rust programming language
+  expect: there should be answer to the Rust language
+  actual: The provided evidence does not support an answer to this question. The only evidence available is a Wikipedia article about the Rust programming language, which describes Rust as a general-purpose language emphasizing performance, type safety, concurrency, and memory safety. ..
+
+  - if the new question does not have relationship with the previous question, focus on the new question and the new question's context!
+}
+
+task (completed) {
+  question: did jensen huang admit that some chips are sold to china?
+  expect: there should be plenty of news context to answer this question
+  actual: Based on the evidence provided, I cannot answer this question...
+  please fix it in the systematic way
+}
+
 task (completed) {
   question: Wah Mei, Language School, San Francisco
   output:The question asks about a language school named "Wah Mei" in San Francisco, but the provided evidence does not support answering it.

@@ -19,6 +19,12 @@ from .minimum_open_search import (
     MINIMUM_OPEN_SEARCH_ANSWER_MODEL,
     gather_evidence,
 )
+from .config import PROGRAMMING_MODEL
+from .programming import detect_code_language, programming_tutorial_request
+from .programming_docs import (
+    documentation_code_request,
+    documentation_descriptor,
+)
 
 
 def _strip_sources_block(answer: str) -> str:
@@ -50,6 +56,67 @@ class HandlerMinimumOpenSearchMixin:
             return
         self._run_minimum_open_search(question)
 
+    def _minimum_open_search_documentation(self, question: str) -> dict | None:
+        """Return the official-docs descriptor for a tutorial/code request."""
+        language = detect_code_language(question)
+        descriptor = documentation_descriptor(language)
+        if descriptor is None:
+            return None
+        if documentation_code_request(language, question) or (
+            programming_tutorial_request(question)
+        ):
+            return descriptor
+        return None
+
+    def _run_open_search_documentation(
+        self, question: str, resolved: str, descriptor: dict
+    ) -> bool:
+        """Answer a programming tutorial/code request from official docs."""
+        state = self.state
+        source_label = str(descriptor.get("source_label") or "official docs")
+        source_name = str(
+            descriptor.get("source_name") or "Official documentation"
+        )
+        self._sse_text(
+            "log",
+            "[minimum_open_search: "
+            f"{source_label} tutorial/code request]",
+        )
+        self._sse_answer_source(
+            source="minimum_open_search",
+            label=source_name,
+            model=PROGRAMMING_MODEL,
+            detail=f"Answer produced from the official {source_label} documentation",
+        )
+        answer, error = descriptor["runner"](
+            resolved,
+            log=lambda text: self._sse_text("log", text),
+            emit=lambda text: self._sse_text("delta", text),
+        )
+        if not answer:
+            self._sse_text(
+                "log",
+                "[minimum_open_search: documentation lookup failed"
+                + (f": {error}" if error else "")
+                + "; continuing with open sources]",
+            )
+            return False
+        state.latest_answer = answer
+        state.latest_sources = []
+        state.latest_benchmark = {
+            "model": PROGRAMMING_MODEL,
+            "context_tokens": 0,
+            "trunks": 0,
+            "candidates": 0,
+        }
+        state.record_turn(
+            question,
+            resolved,
+            answer,
+            engine="minimum_open_search_documentation",
+        )
+        return True
+
     def _run_minimum_open_search(self, question: str) -> None:
         state = self.state
         question = " ".join(str(question or "").split())
@@ -69,6 +136,12 @@ class HandlerMinimumOpenSearchMixin:
                     f"{resolution.question}]",
                 )
                 resolved = resolution.question
+
+        documentation = self._minimum_open_search_documentation(resolved)
+        if documentation is not None and self._run_open_search_documentation(
+            question, resolved, documentation
+        ):
+            return
 
         envelope = build_context_envelope(
             state,
@@ -102,19 +175,9 @@ class HandlerMinimumOpenSearchMixin:
 
         evidence = result.get("evidence") or []
         if not evidence:
-            self._sse_text(
-                "log",
-                "[minimum_open_search: open sources found no evidence; "
-                "falling back to the Online engines]",
-            )
-            fallback = getattr(self, "_run_exa_question", None)
-            if callable(fallback):
-                fallback(resolved)
-                return
             message = (
                 "Minimum open search found no usable evidence for this "
-                "question. Try rephrasing it or use /keenable, "
-                "/ornith_web_search, or /parallel_ai."
+                "question. Try rephrasing it."
             )
             self._sse_text("output", f"\n{message}\n")
             state.latest_answer = message
