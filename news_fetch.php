@@ -569,6 +569,12 @@ const ARTICLE_READER_FALLBACKS = [
     'medium.com' => [
         'https://freedium-mirror.cfd/{url}',
     ],
+    // Medium hosts publications on custom domains such as
+    // python.plainenglish.io and javascript.plainenglish.io. Match the shared
+    // apex so the reader mirror is used for every publication subdomain.
+    'plainenglish.io' => [
+        'https://freedium-mirror.cfd/{url}',
+    ],
 ];
 // Some sites expose stories through an app-only URL that is protected by a
 // bot challenge while the same story has a public canonical page. Dealroom's
@@ -2524,6 +2530,50 @@ function fetchArticleReaderFallback(string $url, string $sourceKey): ?array
 }
 
 /**
+ * Render a Medium story hosted on a custom publication domain.
+ *
+ * Medium custom domains do not match the host-only reader fallback table.
+ * Freedium only renders Medium, so trying it for any remaining host is safe:
+ * non-Medium URLs fail quickly. This runs only after every other full-body
+ * strategy has failed, and skips hosts the normal reader table already tried.
+ *
+ * @return array{paragraphs:list<string>, image:string}|null
+ */
+function fetchArticleMediumMirrorFallback(
+    string $url,
+    string $sourceKey
+): ?array {
+    if (articleReaderFallbackUrls($url)) {
+        return null;
+    }
+    $mirrorUrl = 'https://freedium-mirror.cfd/' . $url;
+    $body = fetchUrl(
+        $mirrorUrl,
+        'text/html, application/xhtml+xml;q=0.9, */*;q=0.8',
+        $sourceKey,
+        MAX_ATTEMPTS - 1,
+        true,
+        20
+    );
+    if (!is_string($body) || trim($body) === '') {
+        return null;
+    }
+    $paragraphs = trimArticleChrome(
+        extractArticleParagraphs($body, $mirrorUrl)
+    );
+    if (!$paragraphs
+        || articleBodyLooksBlocked($paragraphs)
+        || articleBodyIsPlaceholder($paragraphs)
+    ) {
+        return null;
+    }
+    return [
+        'paragraphs' => $paragraphs,
+        'image' => extractArticleImageFromHtml($body, $mirrorUrl),
+    ];
+}
+
+/**
  * Total readable prose length of a paragraph list.
  *
  * @param list<string> $paragraphs
@@ -4152,6 +4202,16 @@ function enrichStoryContent(
             considerArticleFallback(
                 $entry,
                 fetchArticleArchiveFallback($finalLink, $sourceKey),
+                $partial
+            );
+        }
+
+        // Medium custom domains are not in the host table above. This last
+        // resort renders them through the same reader mirror as medium.com.
+        if (!$entry['paragraphs']) {
+            considerArticleFallback(
+                $entry,
+                fetchArticleMediumMirrorFallback($finalLink, $sourceKey),
                 $partial
             );
         }

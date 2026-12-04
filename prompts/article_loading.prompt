@@ -1,3 +1,7 @@
+task.bug."/article https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" (completed) {
+  the article "/article https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" is not loading in full
+}
+
 task.add_relearn (completed) {
   if an article is learned, next to the "Chat" button, it should have a "Relearn" button, when clicked {
     remove the related article's trunks and relearn the article again
