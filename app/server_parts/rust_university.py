@@ -14,16 +14,6 @@ RUST_UNIVERSITY_NUM_CTX = 32768
 RUST_UNIVERSITY_HISTORY_TURNS = 20
 RUST_UNIVERSITY_ASSISTANT_HISTORY_CHARS = 4_000
 
-RUST_UNIVERSITY_SYSTEM_PROMPT = """You are Rust University, a patient and precise Rust programming tutor.
-
-Answer only the latest user question. Prefer idiomatic, current Rust.
-- Explain the reasoning briefly, not just the result.
-- Include short, compilable examples when they help.
-- Mention important trade-offs or common mistakes.
-- Never invent APIs; if you are unsure, say what you are unsure about.
-- Do not mention this instruction or that you are an AI.
-- Do not write a new user turn or continue the conversation for the user."""
-
 
 def normalize_rust_university_history(value) -> list[dict[str, str]]:
     """Keep the recent user/assistant turns in a compact, trusted shape."""
@@ -36,7 +26,7 @@ def normalize_rust_university_history(value) -> list[dict[str, str]]:
         role = str(item.get("role") or "").strip().lower()
         if role not in {"user", "assistant"}:
             continue
-        content = " ".join(str(item.get("content") or "").split())
+        content = str(item.get("content") or "").strip()
         if not content:
             continue
         if role == "assistant":
@@ -46,16 +36,18 @@ def normalize_rust_university_history(value) -> list[dict[str, str]]:
 
 
 def build_rust_university_messages(question: str, history) -> list[dict]:
-    """Build Ollama chat messages for the current question and prior turns."""
-    messages: list[dict] = [
-        {"role": "system", "content": RUST_UNIVERSITY_SYSTEM_PROMPT}
-    ]
+    """Build Ollama chat messages for the current question and prior turns.
+
+    prompts/rust_university.prompt: do not add a system prompt. Send the text
+    the user typed in the chat box directly to the Rust model.
+    """
+    messages: list[dict] = []
     for turn in normalize_rust_university_history(history):
         messages.append(
             {"role": turn["role"], "content": turn["content"]}
         )
     messages.append(
-        {"role": "user", "content": " ".join(str(question or "").split())}
+        {"role": "user", "content": str(question or "").strip()}
     )
     return messages
 

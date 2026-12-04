@@ -14,7 +14,7 @@ from .rust_university import (
 class HandlerRustUniversityMixin:
     def _handle_rust_university_chat(self, question: str, history=None) -> None:
         """Stream one Rust University answer from the Rust-specialized model."""
-        question = " ".join(str(question or "").split())
+        question = str(question or "").strip()
         if not question:
             self._send_error_json("Missing question", 400)
             return
