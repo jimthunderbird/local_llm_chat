@@ -10260,6 +10260,7 @@ function makeNewsItem(entry, data) {
     webSearchSummaryError: "",
     webSearchSummaryEl: null,
     webSearchSummaryController: null,
+    webSearchSummaryRenderFrame: 0,
     webSearchBatteryEl: null,
     webSearchBatteryFillEl: null,
     webSearchBatteryLabelEl: null,
@@ -21584,7 +21585,7 @@ function ensureGamePlaceWebSearch(item) {
   ensureGamePlaceSummary(item);
 }
 
-const GAME_PLACE_SUMMARY_WORDS = 150;
+const GAME_PLACE_SUMMARY_WORDS = 220;
 
 function gamePlaceSummaryWordCount(text) {
   const trimmed = String(text || "").trim();
@@ -21614,40 +21615,20 @@ function updateGamePlaceSummaryBattery(item) {
   }
 }
 
-function gamePlaceSummaryFirstBlock(text) {
-  const value = String(text || "");
-  if (!/\n\s*\n/.test(value)) return "";
-  const parts = value.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
-  if (!parts.length) return "";
-  if (
-    parts.length === 1
-    && (
-      /^#{1,6}\s/.test(parts[0])
-      || /^\*\*[^*\n]+\*\*:?$/.test(parts[0])
-    )
-  ) {
-    return "";
-  }
-  let first = parts[0];
-  if (parts.length > 1) {
-    const firstText = first.trim();
-    if (
-      /^#{1,6}\s/.test(firstText)
-      || /^\*\*[^*\n]+\*\*:?$/.test(firstText)
-    ) {
-      first = `${first}\n\n${parts[1]}`;
-    }
-  }
-  return first;
-}
-
 function updateGamePlaceSummaryPreview(item) {
   if (!item || item.webSearchSummaryFetched) return;
-  const first = gamePlaceSummaryFirstBlock(item.webSearchSummary);
-  if (!first || !item.webSearchSummaryEl) return;
-  if (item.webSearchSummaryPreviewText === first) return;
-  item.webSearchSummaryPreviewText = first;
-  item.webSearchSummaryEl.replaceChildren(renderMarkdown(first, true));
+  if (!item.webSearchSummaryEl) return;
+  // Coalesce rapid SSE deltas into one render per animation frame so the
+  // answer still streams line by line without re-rendering markdown per token.
+  if (item.webSearchSummaryRenderFrame) return;
+  item.webSearchSummaryRenderFrame = window.requestAnimationFrame(() => {
+    item.webSearchSummaryRenderFrame = 0;
+    if (!item || item.webSearchSummaryFetched || !item.webSearchSummaryEl) return;
+    const text = String(item.webSearchSummary || "");
+    if (!text || item.webSearchSummaryPreviewText === text) return;
+    item.webSearchSummaryPreviewText = text;
+    item.webSearchSummaryEl.replaceChildren(renderMarkdown(text, true));
+  });
 }
 
 function ensureGamePlaceSummary(item) {
@@ -21707,6 +21688,10 @@ function ensureGamePlaceSummary(item) {
 function retryGamePlaceSummary(item) {
   if (item.webSearchSummaryController) {
     item.webSearchSummaryController.abort();
+  }
+  if (item.webSearchSummaryRenderFrame) {
+    window.cancelAnimationFrame(item.webSearchSummaryRenderFrame);
+    item.webSearchSummaryRenderFrame = 0;
   }
   item.webSearchSummaryFetched = false;
   item.webSearchSummaryLoading = false;
@@ -22252,10 +22237,10 @@ function renderGamePlaceWebSearch(item) {
   if (summaryPending) {
     const preview = document.createElement("div");
     preview.className = "map-web-detail map-web-summary";
-    const firstBlock = gamePlaceSummaryFirstBlock(item.webSearchSummary);
-    if (firstBlock) {
-      preview.appendChild(renderMarkdown(firstBlock, true));
-      item.webSearchSummaryPreviewText = firstBlock;
+    const streamed = String(item.webSearchSummary || "");
+    if (streamed) {
+      preview.appendChild(renderMarkdown(streamed, true));
+      item.webSearchSummaryPreviewText = streamed;
     } else {
       item.webSearchSummaryPreviewText = "";
     }

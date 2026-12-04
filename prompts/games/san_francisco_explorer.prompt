@@ -3,10 +3,16 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.line_by_line_stream (completed) {
+  in the "From Keenable" section:
+  - please stream the answer line by line
+}
+
 task (completed) {
   in the "From Keenable" section:
   - do not extract images anymore
   - we can simply send the place information to keenable and get the answer without listing the sources
+    the answer should be the same as /keenable <the_place_name>
 }
 
 task.do_not_list_sources (completed) {

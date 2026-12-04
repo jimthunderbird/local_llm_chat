@@ -2048,8 +2048,6 @@ def _game_place_web_query(
     return ", ".join(parts), name, place_type, location
 
 
-GAME_PLACE_SUMMARY_WORDS = 150
-GAME_PLACE_KEENABLE_CONTEXT_CHARS = 24_000
 GAME_PLACE_KEENABLE_CACHE_TTL_SECONDS = 300.0
 GAME_PLACE_KEENABLE_CACHE_MAX_ITEMS = 128
 _GAME_PLACE_KEENABLE_CACHE: dict[tuple[str, int], tuple[float, list[dict]]] = {}
@@ -2064,9 +2062,8 @@ def _game_place_keenable_search(
 ) -> list[dict]:
     """Return Keenable cards, reusing one search per place-modal load.
 
-    The explorer modal first asks for result cards and images, then asks the
-    server to stream a summary. Both requests use the same place query, so a
-    short-lived cache keeps that flow to a single Keenable MCP search.
+    The explorer modal streams a Keenable answer for the place, so a
+    short-lived cache keeps repeated modal loads to a single MCP search.
     """
     value = " ".join(str(query or "").split())
     if not value:
@@ -2101,57 +2098,6 @@ def _game_place_keenable_search(
         return cards
 
 
-GAME_PLACE_SUMMARY_PROMPT = """Write a concise introduction of this place for a map explorer.
-
-Use only the Keenable web search results below as evidence. Do not invent
-facts that the results do not support. If the evidence is insufficient, say
-what is missing. Answer in at most 150 words.
-
-<search_results>
-{context}
-</search_results>
-
-Place: {query}
-
-Introduction:"""
-
-
-def _game_place_keenable_context(cards: list[dict]) -> str:
-    """Format Keenable search cards as bounded evidence for the summary."""
-    blocks: list[str] = []
-    used = 0
-    for index, card in enumerate(cards, start=1):
-        block = (
-            f"[{index}] {card.get('title', '')}\n"
-            f"URL: {card.get('link', '')}\n"
-            f"Site: {card.get('site', '')}\n"
-            f"Published: {card.get('published', '') or 'unknown'}\n"
-            f"Excerpt: {card.get('details') or card.get('summary', '')}"
-        )
-        if used + len(block) > GAME_PLACE_KEENABLE_CONTEXT_CHARS:
-            break
-        blocks.append(block)
-        used += len(block)
-    return "\n\n".join(blocks) or "(no search results)"
-
-
-def _cap_summary_words(text: str, max_words: int = GAME_PLACE_SUMMARY_WORDS) -> str:
-    """Trim a summary to at most ``max_words``, ending at a sentence boundary."""
-    original = str(text or "").strip()
-    matches = list(re.finditer(r"\S+", original))
-    if len(matches) <= max_words:
-        return original
-    clipped = original[: matches[max_words - 1].end()].rstrip()
-    if clipped.endswith((".", "!", "?")):
-        return clipped
-    boundary = max(
-        clipped.rfind(". "), clipped.rfind("! "), clipped.rfind("? ")
-    )
-    if boundary >= 0 and len(clipped[: boundary + 1].split()) >= max_words // 2:
-        return clipped[: boundary + 1].strip()
-    return clipped.rstrip(" ,;:-") + "."
-
-
 def search_game_place_summary(
     name: str,
     place_type: str = "",
@@ -2161,23 +2107,26 @@ def search_game_place_summary(
     on_delta: Callable[[str], None] | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Stream a Keenable summary for a place-modal query."""
-    query, name, place_type, location = _game_place_web_query(
-        name, place_type, location, latitude, longitude
-    )
+    """Stream a Keenable answer for a place-modal query.
+
+    prompts/games/san_francisco_explorer.prompt: the answer is the same as
+    running ``/keenable <place name>`` -- search Keenable for the place name,
+    use the shared Keenable answer prompt, and stream the uncapped answer.
+    """
+    question = " ".join(str(name or "").split())
+    if not question:
+        raise ValueError("Missing place name")
     try:
         cards = _game_place_keenable_search(
-            f"tell me about {query}",
+            question,
+            limit=KEENABLE_SEARCH_RESULTS,
             on_progress=on_progress,
         )
     except Exception as exc:
         raise RuntimeError(f"Keenable search failed: {exc}") from exc
     if not cards:
         raise RuntimeError("Keenable found no results for this place.")
-    prompt = GAME_PLACE_SUMMARY_PROMPT.format(
-        context=_game_place_keenable_context(cards),
-        query=query,
-    )
+    prompt = keenable_answer_prompt(question, cards)
     metrics: dict = {}
     try:
         answer = chat.stream_answer(
@@ -2191,15 +2140,14 @@ def search_game_place_summary(
         raise RuntimeError(
             f"Keenable summary generation failed: {exc}"
         ) from exc
-    summary = _cap_summary_words(answer)
     # prompts/games/san_francisco_explorer.prompt task.do_not_list_sources:
-    # the "From Keenable" section shows only the summary, not a source list.
+    # the "From Keenable" section shows only the answer, not a source list.
     return {
-        "query": query,
-        "place_name": name,
+        "query": question,
+        "place_name": question,
         "place_type": place_type,
         "location": location,
-        "answer": summary,
+        "answer": answer,
         "results": cards,
     }
 
@@ -2391,6 +2339,8 @@ def search_game_place_news(
 from .books import _read_news_ndjson
 from .keenable import (
     KEENABLE_ANSWER_MODEL,
+    KEENABLE_SEARCH_RESULTS,
+    keenable_answer_prompt,
     keenable_web_search,
 )
 from .core import SCRIPT_DIR
