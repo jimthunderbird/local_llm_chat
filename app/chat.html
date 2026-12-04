@@ -3289,49 +3289,6 @@
   }
   .map-web-summary a:hover,
   .map-web-summary .email-link:hover { text-decoration: underline; }
-  .map-web-battery {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    margin: 8px 0 4px;
-  }
-  .map-web-battery-body {
-    position: relative;
-    flex: 1;
-    height: 16px;
-    box-sizing: border-box;
-    padding: 2px;
-    border: 2px solid var(--accent-2);
-    border-radius: 3px;
-    background: rgba(127,127,127,.12);
-    overflow: hidden;
-  }
-  .map-web-battery-fill {
-    height: 100%;
-    width: 0;
-    border-radius: 1px;
-    background: var(--accent-2);
-    transition: width .2s linear;
-  }
-  .map-web-battery-label {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: .03em;
-    color: #fff;
-    text-shadow: 0 1px 2px rgba(0,0,0,.85), 0 0 3px rgba(0,0,0,.9);
-  }
-  .map-web-battery-tip {
-    flex: none;
-    width: 3px;
-    height: 8px;
-    border-radius: 0 2px 2px 0;
-    background: var(--accent-2);
-  }
   .map-source-more {
     display: inline-block;
     margin-top: 2px;
@@ -10261,10 +10218,6 @@ function makeNewsItem(entry, data) {
     webSearchSummaryEl: null,
     webSearchSummaryController: null,
     webSearchSummaryRenderFrame: 0,
-    webSearchBatteryEl: null,
-    webSearchBatteryFillEl: null,
-    webSearchBatteryLabelEl: null,
-    webSearchSummaryPercent: 0,
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
@@ -21585,36 +21538,6 @@ function ensureGamePlaceWebSearch(item) {
   ensureGamePlaceSummary(item);
 }
 
-const GAME_PLACE_SUMMARY_WORDS = 220;
-
-function gamePlaceSummaryWordCount(text) {
-  const trimmed = String(text || "").trim();
-  return trimmed ? trimmed.split(/\s+/).length : 0;
-}
-
-function gamePlaceSummaryPercent(item) {
-  if (item.webSearchSummaryFetched) return 100;
-  const words = gamePlaceSummaryWordCount(item.webSearchSummary);
-  return Math.max(
-    0,
-    Math.min(99, Math.round((words / GAME_PLACE_SUMMARY_WORDS) * 100))
-  );
-}
-
-function updateGamePlaceSummaryBattery(item) {
-  const percent = gamePlaceSummaryPercent(item);
-  item.webSearchSummaryPercent = percent;
-  if (item.webSearchBatteryEl) {
-    item.webSearchBatteryEl.setAttribute("aria-valuenow", String(percent));
-  }
-  if (item.webSearchBatteryFillEl) {
-    item.webSearchBatteryFillEl.style.width = `${percent}%`;
-  }
-  if (item.webSearchBatteryLabelEl) {
-    item.webSearchBatteryLabelEl.textContent = `${percent}%`;
-  }
-}
-
 function updateGamePlaceSummaryPreview(item) {
   if (!item || item.webSearchSummaryFetched) return;
   if (!item.webSearchSummaryEl) return;
@@ -21657,7 +21580,6 @@ function ensureGamePlaceSummary(item) {
       if (!text) return;
       item.webSearchSummary += text;
       updateGamePlaceSummaryPreview(item);
-      updateGamePlaceSummaryBattery(item);
     },
     done: (payload) => {
       const answer = String(payload?.answer || "").trim();
@@ -21666,7 +21588,6 @@ function ensureGamePlaceSummary(item) {
       item.webSearchSummaryLoading = false;
       item.webSearchSummaryController = null;
       item.webSearchSummaryPreviewText = "";
-      updateGamePlaceSummaryBattery(item);
       if (newsItem === item) renderNewsModal(item);
     },
     error: (payload) => {
@@ -21700,10 +21621,6 @@ function retryGamePlaceSummary(item) {
   item.webSearchSummaryEl = null;
   item.webSearchSummaryPreviewText = "";
   item.webSearchSummaryController = null;
-  item.webSearchBatteryEl = null;
-  item.webSearchBatteryFillEl = null;
-  item.webSearchBatteryLabelEl = null;
-  item.webSearchSummaryPercent = 0;
   if (newsItem === item) renderNewsModal(item);
   ensureGamePlaceSummary(item);
 }
@@ -22199,40 +22116,8 @@ function renderGamePlaceWebSearch(item) {
   head.appendChild(note);
   section.appendChild(head);
 
-  // The summary streams paragraph by paragraph. Show the first completed
-  // paragraph while it loads and use the battery bar for the rest.
+  // The answer streams line by line while it loads.
   const summaryPending = Boolean(item.webSearchSummaryLoading);
-
-  let battery = null;
-  if (summaryPending) {
-    battery = document.createElement("div");
-    battery.className = "map-web-battery";
-    battery.setAttribute("role", "progressbar");
-    battery.setAttribute("aria-valuemin", "0");
-    battery.setAttribute("aria-valuemax", "100");
-    battery.setAttribute("aria-label", "Keenable summary progress");
-
-    const batteryBody = document.createElement("div");
-    batteryBody.className = "map-web-battery-body";
-    const batteryFill = document.createElement("div");
-    batteryFill.className = "map-web-battery-fill";
-    const batteryLabel = document.createElement("span");
-    batteryLabel.className = "map-web-battery-label";
-    batteryBody.append(batteryFill, batteryLabel);
-
-    const batteryTip = document.createElement("div");
-    batteryTip.className = "map-web-battery-tip";
-
-    battery.append(batteryBody, batteryTip);
-    item.webSearchBatteryEl = battery;
-    item.webSearchBatteryFillEl = batteryFill;
-    item.webSearchBatteryLabelEl = batteryLabel;
-    updateGamePlaceSummaryBattery(item);
-  } else {
-    item.webSearchBatteryEl = null;
-    item.webSearchBatteryFillEl = null;
-    item.webSearchBatteryLabelEl = null;
-  }
 
   if (summaryPending) {
     const preview = document.createElement("div");
@@ -22246,7 +22131,6 @@ function renderGamePlaceWebSearch(item) {
     }
     section.appendChild(preview);
     item.webSearchSummaryEl = preview;
-    if (battery) section.appendChild(battery);
   } else if (
     item.webSearchSummary
     || item.webSearchSummaryError
