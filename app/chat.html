@@ -5819,13 +5819,73 @@
     text-align: left;
   }
   #start-recent[hidden] { display: none; }
+  .start-recent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
   .start-recent-title {
     color: var(--dim);
     font-size: 11px;
     letter-spacing: .06em;
     text-transform: uppercase;
-    margin-bottom: 8px;
+    margin-bottom: 0;
   }
+  .start-recent-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .start-recent-selectall {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--dim);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .start-recent-selectall input,
+  .start-recent-check { accent-color: var(--accent); margin: 0; }
+  #start-recent-delete-selected {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  #start-recent-delete-selected:hover:not(:disabled) {
+    border-color: var(--error);
+    color: var(--error);
+  }
+  #start-recent-delete-selected:disabled { opacity: .45; cursor: default; }
+  .start-recent-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+  }
+  .start-recent-row .start-recent-link {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .start-recent-delete {
+    flex: none;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .start-recent-delete:hover { border-color: var(--error); color: var(--error); }
   .start-recent-link {
     display: block;
     width: 100%;
@@ -5930,7 +5990,16 @@
     <div class="start-subtitle">Lexical BM25 RAG over your learned transcripts and articles.</div>
     <button id="start-session-btn" type="button">Start A Chat Ssession</button>
     <div id="start-recent" hidden>
-      <div class="start-recent-title">Resume a saved chat</div>
+      <div class="start-recent-head">
+        <div class="start-recent-title">Resume a saved chat</div>
+        <div class="start-recent-actions">
+          <label class="start-recent-selectall">
+            <input type="checkbox" id="start-recent-select-all">
+            <span>Select all</span>
+          </label>
+          <button id="start-recent-delete-selected" type="button" disabled>Delete selected</button>
+        </div>
+      </div>
       <div id="start-recent-list"></div>
     </div>
   </div>
@@ -6517,6 +6586,8 @@ const startScreenEl = $("#start-screen");
 const startSessionBtn = $("#start-session-btn");
 const startRecentEl = $("#start-recent");
 const startRecentListEl = $("#start-recent-list");
+const startRecentSelectAllEl = $("#start-recent-select-all");
+const startRecentDeleteSelectedEl = $("#start-recent-delete-selected");
 const statusResearch = $("#status-research");
 const statusPanelEl = $("#status-panel");
 const statusBtnEl = $("#status-btn");
@@ -6835,15 +6906,131 @@ function syncUrlForTab(id, { push = false } = {}) {
   } catch { /* history can be unavailable */ }
 }
 
-function renderStartRecentSessions() {
+let startRecentRenderToken = 0;
+
+function startRecentSessionTitle(item, index) {
+  const title = String(item?.title || "").trim();
+  const id = String(item?.session_id || item?.id || "").trim();
+  return title || id || `Chat ${index + 1}`;
+}
+
+async function loadSavedSessionEntries() {
+  // The server is the source of truth for saved chats. Fall back to the
+  // browser-tab registry only if the request fails.
+  try {
+    const response = await fetch("/api/sessions", { cache: "no-store" });
+    if (response.ok) {
+      const data = await response.json();
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+      return sessions
+        .map((item, index) => ({
+          id: String(item?.session_id || "").trim(),
+          title: startRecentSessionTitle(item, index),
+        }))
+        .filter((item) => item.id);
+    }
+  } catch { /* fall back to the local registry */ }
+  return loadTabRegistry().map((item, index) => ({
+    id: item.id,
+    title: startRecentSessionTitle(item, index),
+  }));
+}
+
+function updateStartRecentSelection() {
+  if (!startRecentListEl) return;
+  const checks = [...startRecentListEl.querySelectorAll(".start-recent-check")];
+  const selected = checks.filter((input) => input.checked);
+  if (startRecentSelectAllEl) {
+    startRecentSelectAllEl.disabled = checks.length === 0;
+    startRecentSelectAllEl.checked = checks.length > 0
+      && selected.length === checks.length;
+    startRecentSelectAllEl.indeterminate = selected.length > 0
+      && selected.length < checks.length;
+  }
+  if (startRecentDeleteSelectedEl) {
+    startRecentDeleteSelectedEl.disabled = selected.length === 0;
+    startRecentDeleteSelectedEl.textContent = selected.length
+      ? `Delete selected (${selected.length})`
+      : "Delete selected";
+  }
+}
+
+async function deleteSavedSessions(ids) {
+  const unique = [...new Set(
+    (Array.isArray(ids) ? ids : [])
+      .map((id) => String(id || "").trim())
+      .filter(Boolean)
+  )];
+  if (!unique.length) return;
+  const noun = unique.length === 1
+    ? "this saved chat"
+    : `${unique.length} saved chats`;
+  if (!window.confirm(
+    `Delete ${noun}? This removes the saved conversation context.`
+  )) return;
+  await Promise.all(unique.map((id) => fetch("/api/session_close", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: id }),
+  }).catch(() => null)));
+  const removed = new Set(unique);
+  tabs = tabs.filter((tab) => !removed.has(tab.id));
+  saveTabRegistry();
+  if (activeTabId && removed.has(activeTabId)) {
+    activeTabId = null;
+    outputEl.textContent = "";
+    syncUrlForTab(null);
+    renderTabs();
+  }
+  await renderStartRecentSessions();
+}
+
+async function renderStartRecentSessions() {
   if (!startRecentEl || !startRecentListEl) return;
-  const saved = loadTabRegistry();
+  const token = ++startRecentRenderToken;
   startRecentListEl.textContent = "";
+  if (startRecentSelectAllEl) {
+    startRecentSelectAllEl.checked = false;
+    startRecentSelectAllEl.indeterminate = false;
+    startRecentSelectAllEl.disabled = true;
+    startRecentSelectAllEl.onchange = () => {
+      const checked = startRecentSelectAllEl.checked;
+      for (const input of startRecentListEl.querySelectorAll(
+        ".start-recent-check"
+      )) {
+        input.checked = checked;
+      }
+      updateStartRecentSelection();
+    };
+  }
+  if (startRecentDeleteSelectedEl) {
+    startRecentDeleteSelectedEl.disabled = true;
+    startRecentDeleteSelectedEl.textContent = "Delete selected";
+    startRecentDeleteSelectedEl.onclick = () => {
+      const ids = [...startRecentListEl.querySelectorAll(
+        ".start-recent-check:checked"
+      )].map((input) => input.dataset.sessionId);
+      deleteSavedSessions(ids);
+    };
+  }
+  const saved = await loadSavedSessionEntries();
+  if (token !== startRecentRenderToken) return;
   if (!saved.length) {
     startRecentEl.hidden = true;
     return;
   }
   for (const item of saved) {
+    const row = document.createElement("div");
+    row.className = "start-recent-row";
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "start-recent-check";
+    check.dataset.sessionId = item.id;
+    check.title = `Select ${item.title}`;
+    check.setAttribute("aria-label", `Select ${item.title}`);
+    check.addEventListener("change", updateStartRecentSelection);
+
     const button = document.createElement("button");
     button.type = "button";
     button.className = "start-recent-link";
@@ -6852,9 +7039,23 @@ function renderStartRecentSessions() {
     button.addEventListener("click", () => {
       window.location.assign(`/session/${encodeURIComponent(item.id)}`);
     });
-    startRecentListEl.appendChild(button);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "start-recent-delete";
+    remove.textContent = "Delete";
+    remove.title = `Delete ${item.title || item.id}`;
+    remove.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      deleteSavedSessions([item.id]);
+    });
+
+    row.append(check, button, remove);
+    startRecentListEl.appendChild(row);
   }
   startRecentEl.hidden = false;
+  updateStartRecentSelection();
 }
 
 function showStartScreen() {
@@ -6994,7 +7195,7 @@ function closeTab(id) {
   const wasActive = id === activeTabId;
   if (wasActive) stashTabNodes();
   tabs.splice(index, 1);
-  fetch("/api/session_close", {
+  const closeRequest = fetch("/api/session_close", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: id }),
@@ -7005,6 +7206,11 @@ function closeTab(id) {
     saveTabRegistry();
     syncUrlForTab(null);
     showStartScreen();
+    // Refresh the saved-chat list once the server has actually deleted the
+    // session, so the list cannot show the just-closed chat for a moment.
+    closeRequest.finally(() => {
+      if (!tabs.length) renderStartRecentSessions();
+    });
     return;
   }
   if (wasActive) {
