@@ -3,6 +3,10 @@ knowledge {
   github: https://github.com/modelcontextprotocol/servers/tree/main/src/fetch
 }
 
+task.bug.https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349 (completed) {
+  the result of "https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" does not contain the full article
+}
+
 task (completed) {
   create command: /web_fetch_mcp <web_url> {
     once entered {

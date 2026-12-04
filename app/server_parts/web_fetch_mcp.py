@@ -31,6 +31,28 @@ WEB_FETCH_IMAGE_RE = re.compile(
     r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"
 )
 
+# Medium custom publication domains look like ordinary hosts to a plain
+# reader. These are common ones; content markers below catch the rest.
+WEB_FETCH_MEDIUM_HOSTS = (
+    "medium.com",
+    "plainenglish.io",
+    "towardsdatascience.com",
+    "betterprogramming.pub",
+    "uxdesign.cc",
+    "devgenius.io",
+    "gitconnected.com",
+    "blog.devgenius.io",
+    "levelup.gitconnected.com",
+    "stackademic.com",
+)
+WEB_FETCH_MEDIUM_MARKERS = (
+    "miro.medium.com",
+    "cdn-client.medium.com",
+    "medium.com/@",
+    "press enter or click to view image in full size",
+)
+WEB_FETCH_MEDIUM_MIRROR = "https://freedium-mirror.cfd/{url}"
+
 
 class WebFetchMCPError(RuntimeError):
     """A configuration, transport, or tool error from the Fetch MCP server."""
@@ -79,12 +101,90 @@ def _strip_contents_prefix(text: str) -> str:
     return str(text or "")
 
 
+def _fetch_markdown_with_client(client, url: str) -> str:
+    """Fetch one URL with an already-connected Fetch MCP client."""
+    chunks: list[str] = []
+    start_index = 0
+    truncated = False
+    for _ in range(WEB_FETCH_MAX_CHUNKS):
+        try:
+            result = client.call_tool(
+                "fetch",
+                {
+                    "url": url,
+                    "max_length": WEB_FETCH_PAGE_CHARS,
+                    "start_index": start_index,
+                    "raw": False,
+                    "timeout_ms": 60000,
+                },
+            )
+        except Exception as exc:
+            raise WebFetchMCPError(
+                f"Fetch MCP call failed: {exc}"
+            ) from exc
+        if not isinstance(result, dict):
+            raise WebFetchMCPError("Fetch MCP returned an invalid result.")
+        text = _content_text(result)
+        if result.get("isError"):
+            raise WebFetchMCPError(
+                text or "Fetch MCP could not fetch this page."
+            )
+        text = _strip_contents_prefix(text)
+        match = WEB_FETCH_TRUNCATION_RE.search(text)
+        if match:
+            truncated = True
+            text = text[: match.start()].rstrip()
+            next_index = int(match.group(1))
+        else:
+            truncated = False
+            next_index = 0
+        chunks.append(text)
+        if not truncated or next_index <= start_index:
+            break
+        start_index = next_index
+    markdown = "".join(chunks).strip()
+    if truncated:
+        markdown += (
+            "\n\n[Content truncated by /web_fetch_mcp after "
+            f"{len(markdown):,} characters.]"
+        )
+    return markdown
+
+
+def _medium_host(url: str) -> bool:
+    host = (urlparse(str(url or "")).netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    return any(
+        host == domain or host.endswith("." + domain)
+        for domain in WEB_FETCH_MEDIUM_HOSTS
+    )
+
+
+def _medium_mirror_url(url: str) -> str:
+    host = (urlparse(str(url or "")).netloc or "").lower()
+    if host.endswith("freedium-mirror.cfd") or host.endswith("freedium.cfd"):
+        return ""
+    return WEB_FETCH_MEDIUM_MIRROR.format(url=str(url or "").strip())
+
+
+def _looks_like_medium(url: str, markdown: str) -> bool:
+    if _medium_host(url):
+        return True
+    lowered = str(markdown or "").lower()
+    return any(marker in lowered for marker in WEB_FETCH_MEDIUM_MARKERS)
+
+
 def fetch_web_page_markdown(url: str) -> str:
     """Fetch one URL through the Fetch MCP server and return its Markdown.
 
     The server returns a truncation note with the next ``start_index`` when a
     page is longer than one response. Follow those notes so the reader gets
     the whole page, up to a bounded number of chunks.
+
+    Medium serves only a preview to a plain reader even when robots are
+    ignored. When the page looks like Medium, retry the same MCP fetch against
+    the freedium mirror, which renders the complete story.
     """
     value = str(url or "").strip()
     if not re.match(r"^https?://", value, re.IGNORECASE):
@@ -93,51 +193,23 @@ def fetch_web_page_markdown(url: str) -> str:
     client = _new_web_fetch_client()
     try:
         client.connect()
-        chunks: list[str] = []
-        start_index = 0
-        truncated = False
-        for _ in range(WEB_FETCH_MAX_CHUNKS):
-            try:
-                result = client.call_tool(
-                    "fetch",
-                    {
-                        "url": value,
-                        "max_length": WEB_FETCH_PAGE_CHARS,
-                        "start_index": start_index,
-                        "raw": False,
-                        "timeout_ms": 60000,
-                    },
-                )
-            except Exception as exc:
-                raise WebFetchMCPError(
-                    f"Fetch MCP call failed: {exc}"
-                ) from exc
-            if not isinstance(result, dict):
-                raise WebFetchMCPError("Fetch MCP returned an invalid result.")
-            text = _content_text(result)
-            if result.get("isError"):
-                raise WebFetchMCPError(
-                    text or "Fetch MCP could not fetch this page."
-                )
-            text = _strip_contents_prefix(text)
-            match = WEB_FETCH_TRUNCATION_RE.search(text)
-            if match:
-                truncated = True
-                text = text[: match.start()].rstrip()
-                next_index = int(match.group(1))
-            else:
-                truncated = False
-                next_index = 0
-            chunks.append(text)
-            if not truncated or next_index <= start_index:
-                break
-            start_index = next_index
-        markdown = "".join(chunks).strip()
-        if truncated:
-            markdown += (
-                "\n\n[Content truncated by /web_fetch_mcp after "
-                f"{len(markdown):,} characters.]"
-            )
+        try:
+            markdown = _fetch_markdown_with_client(client, value)
+        except WebFetchMCPError:
+            mirror_url = _medium_mirror_url(value)
+            if not mirror_url or not _medium_host(value):
+                raise
+            markdown = _fetch_markdown_with_client(client, mirror_url)
+
+        if _looks_like_medium(value, markdown):
+            mirror_url = _medium_mirror_url(value)
+            if mirror_url:
+                try:
+                    mirrored = _fetch_markdown_with_client(client, mirror_url)
+                except WebFetchMCPError:
+                    mirrored = ""
+                if mirrored and len(mirrored) > len(markdown):
+                    markdown = mirrored
         return markdown
     finally:
         client.close()
