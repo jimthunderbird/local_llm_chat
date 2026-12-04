@@ -1,3 +1,39 @@
+task.feature.learn_sources_in_bulk (completed) {
+  in the source list after each answer:
+  - allow me to select all of them and learn all of them so that they can be used in local chat mode
+}
+
+task (completed) {
+  after gathering all the sources, construct the following prompt to find the answer:
+  <context>{all sources content gathered}</contex>, based on <context>, answer <question>
+}
+
+task (completed) {
+  - remove existing logic
+  - simply learn from /write_a_book, with sub_questions_to_ask_when_planning=5, sub_questions_article_search_limit=2, number_of_chapters=1, words_per_chapter=400, stream the output to the chat and serve as the answer
+}
+
+task (completed) {
+  learn from /write_a_book, show the sub questions and related sources fetching before outputing the answer
+}
+
+task (completed) {
+  learn from /write_a_book, ask 3 different sub questions related to the incoming question, each sub question search 2 sources
+}
+
+task (completed) {
+  allow specifiying sources in the question:
+  example {
+    question: driving in japan as a US Citizen, 10 sources
+    answer: use maximum 10 articles from google news to help generate an answer
+  }
+}
+
+task (completed) {
+  - please stream the answer output
+  - please make each word in the answer dictionary searchable
+}
+
 task.school_mismatching (completed) {
   question: Jefferson Elementary School San Francisco
   expect: It should give details on Jefferson Elementary School San Francisco

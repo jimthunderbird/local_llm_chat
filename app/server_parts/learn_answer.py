@@ -74,6 +74,30 @@ def learn_exa_answer(
     directory.mkdir(parents=True, exist_ok=True)
     learned_chunks: list[chat.Chunk] = []
     with _LEARN_LOCK:
+        # A re-learn replaces the old generated trunks. Remove their SQLite
+        # BM25 rows first so a second learn of the same source cannot leave
+        # duplicate or stale retrievable paragraphs behind.
+        old_chunks: list[chat.Chunk] = []
+        for old in directory.glob(f"{knowledge_id}.*.trunk"):
+            try:
+                index = int(old.name[len(knowledge_id) + 1 :].split(".")[0])
+            except (ValueError, IndexError):
+                index = 0
+            old_chunks.append(
+                chat.Chunk(
+                    video_id=knowledge_id, index=index, trunk_path=old
+                )
+            )
+        if old_chunks:
+            try:
+                chat.delete_chunks_in_sqlite(
+                    [chat.chunk_key(chunk) for chunk in old_chunks],
+                    corpus_key="global",
+                )
+            except Exception:
+                # The trunk files are still replaced below; a later index
+                # rebuild can prune any row left behind.
+                pass
         for old in directory.glob(f"{knowledge_id}.*.trunk"):
             try:
                 old.unlink()

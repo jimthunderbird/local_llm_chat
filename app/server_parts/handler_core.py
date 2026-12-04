@@ -1782,6 +1782,81 @@ class HandlerCoreMixin:
                 return
             self._send_json(result)
             return
+        if parsed.path == "/api/learn_sources":
+            payload = self._read_json()
+            if payload is None:
+                return
+            from .learn_answer import learn_exa_answer
+
+            raw_sources = payload.get("sources")
+            if not isinstance(raw_sources, list) or not raw_sources:
+                self._send_error_json("Missing sources", 400)
+                return
+            if len(raw_sources) > 20:
+                self._send_error_json(
+                    "Too many sources in one request (maximum 20)", 400
+                )
+                return
+            question = str(payload.get("question") or "")
+            learned: list[dict] = []
+            errors: list[dict] = []
+            for raw in raw_sources:
+                if not isinstance(raw, dict):
+                    continue
+                index = raw.get("index")
+                title = " ".join(str(raw.get("title") or "").split())
+                link = str(raw.get("link") or "").strip()
+                paragraphs = raw.get("paragraphs")
+                if isinstance(paragraphs, list):
+                    text = "\n\n".join(
+                        " ".join(str(paragraph).split())
+                        for paragraph in paragraphs
+                        if str(paragraph).strip()
+                    )
+                else:
+                    text = ""
+                if not text:
+                    text = " ".join(str(raw.get("summary") or "").split())
+                if not text:
+                    errors.append(
+                        {
+                            "index": index,
+                            "error": "Source has no readable content",
+                        }
+                    )
+                    continue
+                try:
+                    result = learn_exa_answer(
+                        text,
+                        title=title,
+                        source=link,
+                        question=question,
+                    )
+                except Exception as exc:
+                    errors.append(
+                        {"index": index, "error": str(exc)}
+                    )
+                    continue
+                learned.append({"index": index, **result})
+            if not learned:
+                detail = (
+                    "; ".join(
+                        str(item.get("error") or "")
+                        for item in errors
+                        if item.get("error")
+                    )
+                    or "No source content could be learned"
+                )
+                self._send_error_json(detail, 400)
+                return
+            self._send_json(
+                {
+                    "learned": learned,
+                    "errors": errors,
+                    "count": len(learned),
+                }
+            )
+            return
         if parsed.path == "/api/pdf_knowledge_graph":
             payload = self._read_json()
             if payload is None:

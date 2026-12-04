@@ -4505,6 +4505,91 @@
     white-space: nowrap;
   }
 
+  /* Interactive source list below web-researched answers. Each source can be
+     selected individually or all at once and learned into Local-mode trunks. */
+  .web-sources {
+    margin-top: 11px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border);
+  }
+  .web-sources[hidden] { display: none; }
+  .web-sources-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+  .web-sources-title {
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+  }
+  .web-sources-actions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .web-sources-selectall {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--dim);
+    font-size: 11.5px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .web-sources-selectall input,
+  .web-sources-check { accent-color: var(--accent); margin: 0; }
+  .web-sources-learn {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-soft);
+    color: var(--text);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .web-sources-learn:hover:not(:disabled) {
+    border-color: var(--accent-2);
+    color: #fff;
+  }
+  .web-sources-learn:disabled { opacity: .45; cursor: default; }
+  .web-sources-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 4px 0;
+    font-size: 12px;
+  }
+  .web-sources-row.learned { opacity: .62; }
+  .web-sources-row .web-sources-check { margin-top: 3px; flex: none; }
+  .web-sources-main { min-width: 0; flex: 1; }
+  .web-sources-main a {
+    color: var(--accent-2);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .web-sources-main a:hover { text-decoration: underline; }
+  .web-sources-meta {
+    color: var(--dim);
+    font-size: 10.5px;
+    margin-top: 2px;
+    overflow-wrap: anywhere;
+  }
+  .web-sources-badge {
+    color: var(--accent);
+    font-size: 10.5px;
+    margin-left: 6px;
+  }
+  .web-sources-error {
+    color: var(--error);
+    font-size: 11.5px;
+    margin-top: 5px;
+  }
+
   #research-sources-panel {
     position: fixed;
     inset: 0;
@@ -9689,6 +9774,11 @@ function makeEntry(kind, options = {}) {
     clickable: Boolean(options.clickable),
     annotations: [],
     researchSources: [],
+    webSources: [],
+    webSourceSelected: new Set(),
+    webSourcesLearned: new Set(),
+    webSourcesLearning: false,
+    webSourcesError: "",
     renderPending: false,
     renderDeferred: false,
     translationText: "",
@@ -9855,6 +9945,12 @@ function makeEntry(kind, options = {}) {
   entry.researchSourcesEl = researchSourcesEl;
   entry.bodyEl.appendChild(researchSourcesEl);
 
+  const webSourcesEl = document.createElement("div");
+  webSourcesEl.className = "web-sources";
+  webSourcesEl.hidden = true;
+  entry.webSourcesEl = webSourcesEl;
+  entry.bodyEl.appendChild(webSourcesEl);
+
   const translationEl = document.createElement("div");
   translationEl.className = "translation";
   translationEl.hidden = true;
@@ -10012,6 +10108,7 @@ function renderEntry(entry) {
   renderAnswerWordCount(entry);
   renderGallery(entry);
   renderResearchSources(entry);
+  renderWebSources(entry);
 
   entry.choicesEl.textContent = "";
   renderNewsList(entry);
@@ -24844,6 +24941,210 @@ async function learnAnswerAsKnowledge(entry) {
   }
 }
 
+function renderWebSources(entry) {
+  const el = entry.webSourcesEl;
+  if (!el) return;
+  const sources = Array.isArray(entry.webSources) ? entry.webSources : [];
+  el.textContent = "";
+  if (!sources.length) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+
+  const learned = entry.webSourcesLearned instanceof Set
+    ? entry.webSourcesLearned
+    : new Set();
+  const selected = entry.webSourceSelected instanceof Set
+    ? entry.webSourceSelected
+    : new Set();
+  entry.webSourcesLearned = learned;
+  entry.webSourceSelected = selected;
+
+  const selectable = sources.filter((source) => !learned.has(source.index));
+  const allSelected = selectable.length > 0
+    && selectable.every((source) => selected.has(source.index));
+  const someSelected = selectable.some((source) => selected.has(source.index));
+
+  const head = document.createElement("div");
+  head.className = "web-sources-head";
+  const title = document.createElement("div");
+  title.className = "web-sources-title";
+  title.textContent = "Sources";
+  const actions = document.createElement("div");
+  actions.className = "web-sources-actions";
+
+  const selectAllLabel = document.createElement("label");
+  selectAllLabel.className = "web-sources-selectall";
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectable.length === 0 || entry.webSourcesLearning;
+  selectAll.setAttribute("aria-label", "Select all sources");
+  selectAll.addEventListener("change", () => {
+    if (selectAll.checked) {
+      for (const source of selectable) selected.add(source.index);
+    } else {
+      for (const source of selectable) selected.delete(source.index);
+    }
+    renderWebSources(entry);
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+
+  const learnBtn = document.createElement("button");
+  learnBtn.type = "button";
+  learnBtn.className = "web-sources-learn";
+  learnBtn.disabled = entry.webSourcesLearning || selected.size === 0;
+  learnBtn.textContent = entry.webSourcesLearning
+    ? "Learning…"
+    : `Learn selected (${selected.size})`;
+  learnBtn.title = "Learn the selected sources as Local-mode knowledge";
+  learnBtn.addEventListener("click", () => learnWebSources(entry));
+
+  actions.appendChild(selectAllLabel);
+  actions.appendChild(learnBtn);
+  head.appendChild(title);
+  head.appendChild(actions);
+  el.appendChild(head);
+
+  for (const source of sources) {
+    const isLearned = learned.has(source.index);
+    const row = document.createElement("div");
+    row.className = "web-sources-row" + (isLearned ? " learned" : "");
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "web-sources-check";
+    check.checked = isLearned || selected.has(source.index);
+    check.disabled = isLearned || entry.webSourcesLearning;
+    check.setAttribute(
+      "aria-label",
+      `Select ${source.title || source.link || "source"}`
+    );
+    check.addEventListener("change", () => {
+      if (check.checked) selected.add(source.index);
+      else selected.delete(source.index);
+      renderWebSources(entry);
+    });
+
+    const main = document.createElement("div");
+    main.className = "web-sources-main";
+    if (source.link) {
+      const link = document.createElement("a");
+      link.href = source.link;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = source.title || source.link;
+      main.appendChild(link);
+    } else {
+      const label = document.createElement("span");
+      label.textContent = source.title || "Source";
+      main.appendChild(label);
+    }
+    if (isLearned) {
+      const badge = document.createElement("span");
+      badge.className = "web-sources-badge";
+      badge.textContent = "Learned";
+      main.appendChild(badge);
+    }
+    const meta = document.createElement("div");
+    meta.className = "web-sources-meta";
+    meta.textContent = source.site || source.link || "";
+    if (meta.textContent) main.appendChild(meta);
+
+    row.appendChild(check);
+    row.appendChild(main);
+    el.appendChild(row);
+  }
+
+  if (entry.webSourcesError) {
+    const error = document.createElement("div");
+    error.className = "web-sources-error";
+    error.textContent = entry.webSourcesError;
+    el.appendChild(error);
+  }
+}
+
+async function learnWebSources(entry) {
+  if (!entry || entry.webSourcesLearning) return;
+  const sources = Array.isArray(entry.webSources) ? entry.webSources : [];
+  const learned = entry.webSourcesLearned instanceof Set
+    ? entry.webSourcesLearned
+    : new Set();
+  const selected = entry.webSourceSelected instanceof Set
+    ? entry.webSourceSelected
+    : new Set();
+  const chosen = sources.filter(
+    (source) => selected.has(source.index) && !learned.has(source.index)
+  );
+  if (!chosen.length) return;
+
+  entry.webSourcesLearning = true;
+  entry.webSourcesError = "";
+  renderWebSources(entry);
+  try {
+    const response = await fetch("/api/learn_sources", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: entry.question || "",
+        sources: chosen.map((source) => ({
+          index: source.index,
+          title: source.title || "",
+          link: source.link || "",
+          summary: source.summary || "",
+          paragraphs: Array.isArray(source.paragraphs)
+            ? source.paragraphs
+            : [],
+        })),
+      }),
+    });
+    let data = {};
+    try {
+      data = await response.json();
+    } catch { /* keep the HTTP error below */ }
+    if (!response.ok) {
+      throw new Error(data.error || `HTTP ${response.status}`);
+    }
+    const learnedItems = Array.isArray(data.learned) ? data.learned : [];
+    let chunks = 0;
+    for (const item of learnedItems) {
+      const index = Number(item?.index);
+      if (Number.isInteger(index)) {
+        learned.add(index);
+        selected.delete(index);
+      }
+      chunks += Number(item?.chunks) || 0;
+    }
+    const errors = Array.isArray(data.errors) ? data.errors : [];
+    if (errors.length) {
+      entry.webSourcesError = errors
+        .map((item) => String(item?.error || "").trim())
+        .filter(Boolean)
+        .join("; ");
+    }
+    if (!learnedItems.length) {
+      throw new Error(entry.webSourcesError || "No sources were learned.");
+    }
+    entry.webSourcesLearned = learned;
+    entry.webSourceSelected = selected;
+    toast(
+      `Learned ${chunks || learnedItems.length} knowledge chunk`
+      + `${(chunks || learnedItems.length) === 1 ? "" : "s"} for Local mode.`
+    );
+  } catch (error) {
+    entry.webSourcesError = error?.message || String(error);
+    toast(`Learn failed: ${entry.webSourcesError}`);
+  } finally {
+    entry.webSourcesLearning = false;
+    renderWebSources(entry);
+  }
+}
+
 function syncTranslateButton(entry) {
   const button = entry.translateBtn;
   if (!button) return;
@@ -25617,11 +25918,13 @@ function submitText(text, fromChoice = false) {
   // the top: Minimum Open Search streams its thinking/progress log before the
   // buffered answer is ready, and the user must be able to follow those lines
   // the same way /write_a_book streams its research progress.
-  // /write_a_book streams a long research log before writing any chapter.
-  // Unlike result-list commands, it must follow the stream so the user can
-  // see which news URLs are being fetched and whether each fetch succeeded.
-  const followsBookProgress = commandName === "write_a_book";
-  if (isCommand && !followsBookProgress) {
+  // /write_a_book and /minimum_open_search stream a research log before the
+  // final output. Unlike result-list commands, they must follow the stream so
+  // the user can see the planned sub-questions and which sources are being
+  // fetched.
+  const followsProgressLog = commandName === "write_a_book"
+    || commandName === "minimum_open_search";
+  if (isCommand && !followsProgressLog) {
     // Command results should stay where they are while they stream. The
     // command entry is anchored once below, but the viewport must not follow
     // every log/output update to the bottom.
@@ -25656,6 +25959,7 @@ function submitText(text, fromChoice = false) {
     clickable: !isCommand
       || commandName === "ask"
       || commandName === "google_ai_search"
+      || commandName === "minimum_open_search"
       || researchWithNewsAnswer
       || anthemAnswer
       || exaAskAnswer,
@@ -25715,7 +26019,7 @@ function submitText(text, fromChoice = false) {
   if (image) clearPendingImage();
 
   if (
-    (isCommand && !followsBookProgress)
+    (isCommand && !followsProgressLog)
     || commandName === "wiki_article"
     || pinsNewsSearch
     || moonbitAnswer
@@ -25723,8 +26027,9 @@ function submitText(text, fromChoice = false) {
     || codeMeditateAnswer
   ) {
     // Every command result is anchored at its start and never follows the
-    // stream. This replaces the old per-command allowlist. /write_a_book is
-    // the exception: its progress log must stay visible and follow along.
+    // stream. This replaces the old per-command allowlist. /write_a_book and
+    // /minimum_open_search are exceptions: their progress logs must stay
+    // visible and follow along.
     pinEntryToTop(entry);
   } else {
     stickToBottom = true;
@@ -25810,6 +26115,24 @@ function submitText(text, fromChoice = false) {
     },
     research_sources: (data) => {
       entry.researchSources = Array.isArray(data?.items) ? data.items : [];
+      scheduleRender(entry);
+    },
+    web_sources: (data) => {
+      entry.webSources = (Array.isArray(data?.items) ? data.items : [])
+        .map((item, arrayIndex) => ({
+          index: Number.isInteger(item?.index) ? item.index : arrayIndex + 1,
+          title: String(item?.title || "Source").trim(),
+          link: String(item?.link || "").trim(),
+          site: String(item?.site || "").trim(),
+          summary: String(item?.summary || "").trim(),
+          paragraphs: Array.isArray(item?.paragraphs)
+            ? item.paragraphs.map((p) => String(p || "").trim()).filter(Boolean)
+            : [],
+        }))
+        .filter((item) => item.title || item.link || item.paragraphs.length);
+      entry.webSourceSelected = new Set();
+      entry.webSourcesLearned = new Set();
+      entry.webSourcesError = "";
       scheduleRender(entry);
     },
     reset: () => {

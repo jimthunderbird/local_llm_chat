@@ -146,7 +146,7 @@ WEB_COMMANDS = {
     "/exa": "enable Online mode (ordinary questions use Keenable web search) or run direct Exa searches: /exa; /exa search <keyword>; /exa ask <question>; /exa off",
     "/parallel_ai": "answer a question from fresh web results with the keyless Parallel AI MCP search: /parallel_ai ask <question>",
     "/caesar_mcp_search": "answer a question from fresh Caesar MCP web-search results, falling back to Parallel AI/Exa when Caesar is unreachable: /caesar_mcp_search <question>",
-    "/minimum_open_search": "answer from free open sources (Google News RSS + article extraction, Wikipedia/Wikidata, OpenStreetMap): /minimum_open_search <question>",
+    "/minimum_open_search": "research a question with the /write_a_book pipeline (five planning sub-questions, two recent articles each, and one streamed ~400-word chapter): /minimum_open_search <question>",
     "/keenable": "answer a question from fresh Keenable MCP web-search results: /keenable ask <question>",
     "/brightdata_image_search": "reverse-image search a local image through a temporary Cloudflare tunnel, Google Lens, and the Bright Data MCP server: /brightdata_image_search imagedata <local_image_filepath>",
     "/brightdata_search": "summarize the top 3 Bright Data search results for a keyword and show their URLs/excerpts: /brightdata_search <keyword>",
