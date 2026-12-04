@@ -132,6 +132,7 @@ WEB_COMMANDS = {
     "/openlibrary": "search inside Open Library books: /openlibrary search <keywords>",
     "/internet_archive": "search Internet Archive digitized texts and catalogue metadata: /internet_archive <keywords>",
     "/article": "open an article URL in the reader popup or use a local article file as context (/article <url|path>; --simple disables the local-file evidence loop)",
+    "/web_fetch_mcp": "fetch a web page through the official Fetch MCP server and open it in the article reader: /web_fetch_mcp <web_url>",
     "/mathtutor": "upload Microsoft Word test papers and practice similar math problems with detailed answers",
     "/changelog": "list completed-task summaries from .logs (newest first); click one to read it",
     "/system_design_and_architecture": "read the English System Design and Architecture chapters from puncsky/system-design-and-architecture; /system_design_and_architecture off returns to the main chat",

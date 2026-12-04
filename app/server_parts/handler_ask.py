@@ -1758,6 +1758,8 @@ class HandlerAskMixin:
             self._command_wiki_article(argument)
         elif name == "/article":
             self._command_article(argument)
+        elif name == "/web_fetch_mcp":
+            self._command_web_fetch_mcp(argument)
         elif name == "/mathtutor":
             self._command_mathtutor(argument)
         elif name == "/dict":

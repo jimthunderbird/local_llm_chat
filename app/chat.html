@@ -10268,7 +10268,7 @@ function makeNewsItem(entry, data) {
     paragraphs: Array.isArray(data.paragraphs)
       ? data.paragraphs.map((text) => String(text || "")).filter(Boolean)
       : [],
-    blocks: [],
+    blocks: Array.isArray(data.article_blocks) ? data.article_blocks : [],
     questionBlocks: Array.isArray(data.blocks) ? data.blocks : [],
     questionId: String(data.question_id || ""),
     answerCount: Number(data.answer_count) || 0,
@@ -18896,6 +18896,11 @@ function newsBlocksText(blocks) {
       }
       continue;
     }
+    if (block.type === "markdown") {
+      const clean = String(block.plain_text || block.text || "").trim();
+      if (clean) parts.push(clean);
+      continue;
+    }
     const clean = String(block.text || "").trim();
     if (clean) parts.push(clean);
   }
@@ -18929,11 +18934,14 @@ function newsArticleText(item) {
   if (!item) return "";
   const paragraphs = Array.isArray(item.paragraphs) ? item.paragraphs : [];
   const summary = String(item.summary || "");
+  const blocks = Array.isArray(item.blocks) ? item.blocks : [];
   const questionBlocks = Array.isArray(item.questionBlocks)
     ? item.questionBlocks
     : [];
   const parts = [];
-  if (questionBlocks.length) {
+  if (blocks.length) {
+    parts.push(...newsBlocksText(blocks));
+  } else if (questionBlocks.length) {
     parts.push(...newsBlocksText(questionBlocks));
   } else {
     if (summary && summary !== paragraphs[0]) parts.push(summary);
@@ -20148,6 +20156,13 @@ function appendNewsBlocks(blocks, target) {
       case "paragraph":
         appendNewsParagraph(block.text, "", target);
         break;
+      case "markdown": {
+        const holder = document.createElement("div");
+        holder.className = "markdown news-markdown-block";
+        holder.appendChild(renderMarkdown(block.text || "", true));
+        (target || newsBodyEl).appendChild(holder);
+        break;
+      }
       case "list":
         appendNewsList(block.items, Boolean(block.ordered), target);
         break;
