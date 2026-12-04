@@ -10254,14 +10254,6 @@ function makeNewsItem(entry, data) {
     localNewsFetched: false,
     localNewsError: "",
     localNewsPlaceName: "",
-    webSearchResults: [],
-    webSearchImages: [],
-    webSearchLoading: false,
-    webSearchFetched: false,
-    webSearchError: "",
-    webSearchQuery: "",
-    webSearchPlaceName: "",
-    webSearchLocation: "",
     webSearchSummary: "",
     webSearchSummaryLoading: false,
     webSearchSummaryFetched: false,
@@ -18723,20 +18715,13 @@ function newsBlocksText(blocks) {
 }
 
 function newsPlaceSourceTexts(item) {
-  // Explorer place modals render Exa search results and the place's own
-  // website address. Translation and read-aloud operate on the visible
-  // article, so the Exa result text must be included here as well.
+  // Explorer place modals render the streamed Keenable answer and the place's
+  // own website address. Translation and read-aloud operate on the visible
+  // article, so include both here.
   if (!item || String(item.articleApi || "") !== "/api/game_place") return [];
   const parts = [];
-  const results = Array.isArray(item.webSearchResults)
-    ? item.webSearchResults
-    : [];
-  for (const result of results) {
-    const title = String(result?.title || "").trim();
-    const detail = String(result?.details || result?.summary || "").trim();
-    if (title) parts.push(title);
-    if (detail) parts.push(detail);
-  }
+  const summary = String(item.webSearchSummary || "").trim();
+  if (summary) parts.push(summary);
   const website = item.website && typeof item.website === "object"
     ? item.website
     : null;
@@ -20453,7 +20438,10 @@ function renderNewsModal(item) {
     : [];
   const summary = String(item.summary || "");
   const hasPlaceSources = Boolean(
-    item.website || item.webSearchLoading || item.webSearchFetched
+    item.website
+    || item.webSearchSummary
+    || item.webSearchSummaryLoading
+    || item.webSearchSummaryFetched
   );
   if (simplifiedVisible) {
     newsBodyEl.appendChild(buildNewsSimplifiedContent());
@@ -21588,67 +21576,12 @@ function ensureGamePlaceNews(item) {
     });
 }
 
-/* The explorer place modal adds a "From Keenable" section. It asks the server for
- * Keenable web-search evidence for <place name>, <place type>, <location>. */
+/* The explorer place modal adds a "From Keenable" section. It sends the place
+ * information to Keenable and streams the answer. No images or source list are
+ * collected. */
 function ensureGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
-  if (item.webSearchFetched || item.webSearchLoading) return;
-
-  const latitude = Number(item.latitude);
-  const longitude = Number(item.longitude);
-  const params = new URLSearchParams();
-  params.set("name", String(item.title || "").trim());
-  params.set("type", String(item.section || "").trim());
-  if (Number.isFinite(latitude)) params.set("lat", String(latitude));
-  if (Number.isFinite(longitude)) params.set("lon", String(longitude));
-
-  item.webSearchLoading = true;
-  item.webSearchError = "";
-  if (newsItem === item) renderNewsModal(item);
-  fetch(`/api/game_place_web_search?${params.toString()}`, { cache: "no-store" })
-    .then((response) => response.json().then((data) => {
-      if (!response.ok) {
-        throw new Error(data?.error || `HTTP ${response.status}`);
-      }
-      return data;
-    }))
-    .then((data) => {
-      item.webSearchFetched = true;
-      item.webSearchQuery = String(data?.query || "").trim();
-      item.webSearchPlaceName = String(data?.place_name || "").trim();
-      item.webSearchLocation = String(data?.location || "").trim();
-      item.webSearchImages = (Array.isArray(data?.images) ? data.images : [])
-        .map((url) => String(url || "").trim())
-        .filter(Boolean)
-        .slice(0, 4);
-      item.webSearchResults = (Array.isArray(data?.results) ? data.results : [])
-        .map((result) => ({
-          title: String(result?.title || "").trim(),
-          link: String(result?.link || "").trim(),
-          summary: String(result?.summary || "").trim(),
-          details: String(result?.details || "").trim(),
-          site: String(result?.site || "").trim(),
-          published: String(result?.published || "").trim(),
-        }))
-        .filter((result) => result.title || result.summary || result.link);
-      ensureGamePlaceSummary(item);
-    })
-    .catch((error) => {
-      item.webSearchError = error?.message || String(error);
-    })
-    .finally(() => {
-      item.webSearchLoading = false;
-      if (newsItem === item) renderNewsModal(item);
-    });
-}
-
-function retryGamePlaceWebSearch(item) {
-  item.webSearchFetched = false;
-  item.webSearchLoading = false;
-  item.webSearchError = "";
-  item.webSearchResults = [];
-  item.webSearchImages = [];
-  ensureGamePlaceWebSearch(item);
+  ensureGamePlaceSummary(item);
 }
 
 const GAME_PLACE_SUMMARY_WORDS = 150;
@@ -21726,7 +21659,6 @@ function ensureGamePlaceSummary(item) {
   const body = {
     name: String(item.title || "").trim(),
     type: String(item.section || "").trim(),
-    location: String(item.webSearchLocation || "").trim(),
   };
   if (Number.isFinite(latitude)) body.lat = latitude;
   if (Number.isFinite(longitude)) body.lon = longitude;
@@ -21736,6 +21668,7 @@ function ensureGamePlaceSummary(item) {
   item.webSearchSummaryLoading = true;
   item.webSearchSummaryError = "";
   item.webSearchSummary = "";
+  if (newsItem === item) renderNewsModal(item);
 
   streamSSE("/api/game_place_summary", body, {
     delta: (payload) => {
@@ -22257,13 +22190,7 @@ function loadGameWikiMore(item, section, existingTexts, button) {
 function renderGamePlaceWebSearch(item) {
   if (!item || String(item.articleApi || "") !== "/api/game_place") return;
 
-  const results = Array.isArray(item.webSearchResults)
-    ? item.webSearchResults
-    : [];
-  const query = String(item.webSearchQuery || "").trim();
-  const placeName = String(item.webSearchPlaceName || item.title || "this place")
-    .trim();
-  const searchLabel = query || placeName;
+  const placeName = String(item.title || "this place").trim();
 
   const section = document.createElement("section");
   section.className = "map-yelp map-source map-web-search";
@@ -22275,34 +22202,21 @@ function renderGamePlaceWebSearch(item) {
 
   const note = document.createElement("span");
   note.className = "map-yelp-note";
-  if (item.webSearchError) {
+  if (item.webSearchSummaryError) {
     note.textContent = "not loaded";
-  } else if (item.webSearchLoading) {
+  } else if (item.webSearchSummaryLoading) {
     note.textContent = "searching…";
-  } else if (item.webSearchFetched) {
-    // prompts/games/san_francisco_explorer.prompt task.do_not_list_sources:
-    // the "From Keenable" header must not point at or list its sources.
-    note.textContent = item.webSearchSummary
-      || item.webSearchSummaryLoading
-      || results.length
-      ? "summary"
-      : "no results";
+  } else if (item.webSearchSummaryFetched) {
+    note.textContent = item.webSearchSummary ? "summary" : "no results";
   } else {
     note.textContent = "not loaded";
   }
-  if (query) note.title = query;
   head.appendChild(note);
   section.appendChild(head);
 
-  // Images and results load before the streamed summary. Show the images as
-  // soon as they arrive; while the summary streams, show the first completed
-  // paragraph and use the battery bar for the remaining paragraphs.
-  const summaryPending = Boolean(
-    item.webSearchSummaryLoading
-    || (item.webSearchFetched
-      && !item.webSearchSummaryFetched
-      && !item.webSearchSummaryError)
-  );
+  // The summary streams paragraph by paragraph. Show the first completed
+  // paragraph while it loads and use the battery bar for the rest.
+  const summaryPending = Boolean(item.webSearchSummaryLoading);
 
   let battery = null;
   if (summaryPending) {
@@ -22333,30 +22247,6 @@ function renderGamePlaceWebSearch(item) {
     item.webSearchBatteryEl = null;
     item.webSearchBatteryFillEl = null;
     item.webSearchBatteryLabelEl = null;
-  }
-
-  const images = Array.isArray(item.webSearchImages)
-    ? item.webSearchImages.slice(0, 4)
-    : [];
-  if (images.length) {
-    const gallery = document.createElement("div");
-    gallery.className = "map-web-images";
-    for (const src of images) {
-      const link = document.createElement("a");
-      link.href = src;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.title = "Open this place image in a new tab";
-      const image = document.createElement("img");
-      image.src = src;
-      image.alt = `${placeName} image`;
-      image.loading = "lazy";
-      image.referrerPolicy = "no-referrer";
-      image.addEventListener("error", () => link.remove(), { once: true });
-      link.appendChild(image);
-      gallery.appendChild(link);
-    }
-    section.appendChild(gallery);
   }
 
   if (summaryPending) {
@@ -22399,26 +22289,11 @@ function renderGamePlaceWebSearch(item) {
     section.appendChild(summary);
   }
 
-  if (item.webSearchLoading) {
+  if (item.webSearchSummaryLoading) {
     const loading = document.createElement("div");
     loading.className = "news-loading";
-    loading.textContent = `Searching Keenable for ${searchLabel}…`;
+    loading.textContent = `Asking Keenable about ${placeName}…`;
     section.appendChild(loading);
-  } else if (item.webSearchError) {
-    const error = document.createElement("div");
-    error.className = "map-yelp-note-body";
-    error.textContent = `Keenable could not be loaded: ${item.webSearchError}`;
-    section.appendChild(error);
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "news-tab-retry";
-    retry.textContent = "Retry";
-    retry.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      retryGamePlaceWebSearch(item);
-    });
-    section.appendChild(retry);
   }
 
   newsBodyEl.appendChild(section);

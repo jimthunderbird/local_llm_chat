@@ -2214,8 +2214,8 @@ def search_game_place_web_search(
     """Search Keenable for a place-modal query.
 
     Location is taken from the caller when it already has one, otherwise it
-    is reverse-geocoded from the marker coordinate. The result list is not
-    capped: the modal shows however many sources Keenable returns.
+    is reverse-geocoded from the marker coordinate. Images are not extracted:
+    the place modal only needs the streamed answer.
     """
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
@@ -2246,18 +2246,12 @@ def search_game_place_web_search(
                 "published": str(card.get("published") or "").strip(),
             }
         )
-    primary_url = str(results[0].get("link") or "") if results else ""
-    pages = [str(card.get("link") or "").strip() for card in cards]
-    images = _game_web_place_images(
-        query, primary_url=primary_url, limit=4, pages=pages
-    )
     return {
         "query": query,
         "place_name": name,
         "place_type": place_type,
         "location": location,
         "results": results,
-        "images": images,
     }
 
 
