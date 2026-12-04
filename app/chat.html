@@ -3850,7 +3850,7 @@
     user-select: none;
   }
   .video-chat-head .video-action-title { flex: 1; }
-  #video-chat-close, #news-chat-close {
+  #video-chat-close, #news-chat-close, #rust-university-close {
     background: transparent;
     border: 0;
     color: var(--dim);
@@ -3859,7 +3859,7 @@
     cursor: pointer;
     padding: 0 2px;
   }
-  #video-chat-close:hover, #news-chat-close:hover { color: var(--text); }
+  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover { color: var(--text); }
   .video-chat-messages {
     display: flex;
     flex-direction: column;
@@ -3920,7 +3920,7 @@
     padding: 9px 11px 11px;
     border-top: 1px solid #223344;
   }
-  #video-chat-input, #news-chat-input {
+  #video-chat-input, #news-chat-input, #rust-university-input {
     flex: 1;
     min-height: 42px;
     max-height: 130px;
@@ -3934,8 +3934,8 @@
     font-size: 12px;
     line-height: 1.4;
   }
-  #video-chat-input:focus, #news-chat-input:focus { outline: 1px solid var(--accent-2); }
-  #video-chat-send, #news-chat-send {
+  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus { outline: 1px solid var(--accent-2); }
+  #video-chat-send, #news-chat-send, #rust-university-send {
     flex: 0 0 auto;
     background: #142334;
     color: var(--text);
@@ -3946,8 +3946,8 @@
     font-size: 12px;
     cursor: pointer;
   }
-  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
-  #video-chat-send:disabled, #news-chat-send:disabled { opacity: .65; cursor: wait; }
+  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled { opacity: .65; cursor: wait; }
   .video-player {
     position: relative;
     width: 100%;
@@ -6371,6 +6371,21 @@
   </div>
 </div>
 
+<div id="rust-university-chat" class="video-chat" hidden>
+  <div class="video-chat-head">
+    <span class="video-action-title">Rust University</span>
+    <button id="rust-university-close" type="button" title="Close chat">×</button>
+  </div>
+  <div id="rust-university-messages" class="video-chat-messages">
+    <div class="video-chat-empty">Ask anything about Rust. Answers use the Rust University local model.</div>
+  </div>
+  <div class="video-chat-compose">
+    <textarea id="rust-university-input" rows="2"
+              placeholder="Ask about Rust… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="rust-university-send" type="button">Send</button>
+  </div>
+</div>
+
 <div id="chat-modal" hidden>
   <div class="chat-modal-card" role="dialog" aria-modal="true" aria-labelledby="chat-modal-title">
     <div class="chat-modal-head">
@@ -6781,6 +6796,11 @@ const chatHistoryCurrentEl = $("#chat-history-current");
 const videoChatMessagesEl = $("#video-chat-messages");
 const videoChatInputEl = $("#video-chat-input");
 const videoChatSendEl = $("#video-chat-send");
+const rustUniversityEl = $("#rust-university-chat");
+const rustUniversityMessagesEl = $("#rust-university-messages");
+const rustUniversityInputEl = $("#rust-university-input");
+const rustUniversitySendEl = $("#rust-university-send");
+const rustUniversityCloseEl = $("#rust-university-close");
 const videoSummaryLoadingEl = $("#video-summary-loading");
 const videoSummaryErrorEl = $("#video-summary-error");
 const videoSummaryContentEl = $("#video-summary-content");
@@ -17520,6 +17540,220 @@ $("#video-chat-close").addEventListener("click", (event) => {
   closeVideoChatPanel();
 });
 
+/* ------------------------------------------------------------------ *
+ *  Rust University chat modal
+ *
+ *  /rust_university opens a standalone chat modal. Answers stream from the
+ *  Rust-specialized local model; every word stays a /dict lookup target.
+ * ------------------------------------------------------------------ */
+let rustUniversityController = null;
+let rustUniversityBusy = false;
+let rustUniversityGeneration = 0;
+let rustUniversityHistory = [];
+
+function rustUniversityClearMessages() {
+  if (!rustUniversityMessagesEl) return;
+  rustUniversityMessagesEl.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "video-chat-empty";
+  empty.textContent =
+    "Ask anything about Rust. Answers use the Rust University local model.";
+  rustUniversityMessagesEl.appendChild(empty);
+}
+
+function rustUniversityScrollToBottom() {
+  if (!rustUniversityMessagesEl) return;
+  rustUniversityMessagesEl.scrollTop = rustUniversityMessagesEl.scrollHeight;
+}
+
+function rustUniversityAppendUser(text) {
+  if (!rustUniversityMessagesEl) return;
+  rustUniversityMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const node = document.createElement("div");
+  node.className = "video-chat-msg user";
+  node.textContent = text;
+  rustUniversityMessagesEl.appendChild(node);
+  rustUniversityScrollToBottom();
+}
+
+function rustUniversityAppendAssistant() {
+  const message = {
+    el: document.createElement("div"),
+    text: "",
+    error: "",
+    thinking: true,
+    streaming: true,
+    renderPending: false,
+  };
+  message.el.className = "video-chat-msg assistant";
+  message.el._rustUniversityMessage = message;
+  rustUniversityMessagesEl?.querySelector(".video-chat-empty")?.remove();
+  rustUniversityMessagesEl?.appendChild(message.el);
+  rustUniversityRenderMessage(message);
+  return message;
+}
+
+function rustUniversityRenderMessage(message) {
+  if (!message?.el) return;
+  message.el.classList.toggle("is-streaming", Boolean(message.streaming));
+  message.el.textContent = "";
+  if (message.text) {
+    const body = document.createElement("div");
+    body.className = "markdown";
+    body.dataset.clickable = "true";
+    body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
+    message.el.appendChild(body);
+  }
+  if (message.thinking && !message.text && !message.error) {
+    const thinking = document.createElement("div");
+    thinking.className = "video-chat-thinking";
+    thinking.textContent = "thinking…";
+    message.el.appendChild(thinking);
+  }
+  if (message.error) {
+    const error = document.createElement("div");
+    error.className = "video-chat-error";
+    error.textContent = message.error;
+    message.el.appendChild(error);
+  }
+}
+
+function scheduleRustUniversityRender(message) {
+  if (!message || message.renderPending) return;
+  message.renderPending = true;
+  window.setTimeout(() => {
+    message.renderPending = false;
+    rustUniversityRenderMessage(message);
+  }, 55);
+}
+
+function resetRustUniversityChat() {
+  rustUniversityGeneration += 1;
+  if (rustUniversityController) {
+    rustUniversityController.abort();
+    rustUniversityController = null;
+  }
+  rustUniversityBusy = false;
+  rustUniversityHistory = [];
+  if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
+  if (rustUniversityInputEl) rustUniversityInputEl.value = "";
+  rustUniversityClearMessages();
+}
+
+function openRustUniversityModal() {
+  resetRustUniversityChat();
+  if (!rustUniversityEl) return;
+  openChatModal(
+    rustUniversityEl,
+    "Rust University",
+    "Rust specialist · local model · thinking off"
+  );
+  rustUniversityScrollToBottom();
+}
+
+function sendRustUniversityMessage() {
+  if (!rustUniversityEl) return;
+  const question = String(rustUniversityInputEl?.value || "").trim();
+  if (!question || rustUniversityBusy) return;
+  const generation = rustUniversityGeneration;
+  rustUniversityBusy = true;
+  if (rustUniversityInputEl) rustUniversityInputEl.value = "";
+  if (rustUniversitySendEl) rustUniversitySendEl.disabled = true;
+  const history = rustUniversityHistory.slice();
+  rustUniversityHistory.push({ role: "user", content: question });
+  rustUniversityAppendUser(question);
+  const message = rustUniversityAppendAssistant();
+  rustUniversityScrollToBottom();
+  const controller = new AbortController();
+  rustUniversityController = controller;
+  const isCurrent = () => generation === rustUniversityGeneration;
+
+  const handlers = {
+    delta: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.text += String(data?.text || "");
+      scheduleRustUniversityRender(message);
+    },
+    error: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = data?.message || "Unknown server error.";
+      scheduleRustUniversityRender(message);
+    },
+    done: (data) => {
+      if (!isCurrent()) return;
+      const answer = String(data?.answer || message.text || "").trim();
+      if (answer && answer !== message.text) message.text = answer;
+      if (answer) {
+        rustUniversityHistory.push({ role: "assistant", content: answer });
+      }
+      message.thinking = false;
+      message.streaming = false;
+      rustUniversityRenderMessage(message);
+      rustUniversityScrollToBottom();
+    },
+  };
+
+  streamSSE(
+    "/api/rust_university_chat",
+    { question, history },
+    handlers,
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      rustUniversityRenderMessage(message);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (rustUniversityController === controller) {
+        rustUniversityController = null;
+      }
+      rustUniversityBusy = false;
+      if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
+      rustUniversityInputEl?.focus({ preventScroll: true });
+    });
+}
+
+rustUniversitySendEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  sendRustUniversityMessage();
+});
+rustUniversityInputEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  sendRustUniversityMessage();
+});
+rustUniversityCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  closeChatModal();
+});
+rustUniversityMessagesEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  const messageEl = wordEl.closest(".video-chat-msg.assistant");
+  const message = messageEl?._rustUniversityMessage;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    message?.text || "",
+    wordEl
+  );
+});
+
 /* Right-hand column of the video modal: a Learn button until the video has
  * a transcript/rewrite, then a Chat button that scopes the conversation to
  * this video (equivalent to /youtube transcript <url>). */
@@ -23805,6 +24039,7 @@ function closeChatModal() {
     }
   }
   resetPdfChatHistoryState();
+  if (panel === rustUniversityEl) resetRustUniversityChat();
   chatModalEl.hidden = true;
 }
 
@@ -25604,6 +25839,21 @@ function submitText(text, fromChoice = false) {
     && !/--(?:words|words-per-chapter|chapters|sub-questions|sub-question-articles|model|book-model|directory|book-directory)(?:=|\s+)/i.test(question)
   ) {
     openBookOptions(question.replace(/^\/write_a_book\b/i, "").trim());
+    inputEl.value = "";
+    syncInputDisplay();
+    vim.lastValue = "";
+    vim.undo = [];
+    vim.anchor = null;
+    hideCompletion();
+    hideNewsSourcePicker();
+    setMode("insert", { moveCaret: false });
+    return;
+  }
+  // /rust_university is a UI command: it opens its own chat modal instead of
+  // sending anything to the main chat.
+  if (!fromChoice && /^\/rust_university(?:\s|$)/i.test(question)) {
+    openRustUniversityModal();
+    if (requestTab) requestTab.busy = false;
     inputEl.value = "";
     syncInputDisplay();
     vim.lastValue = "";

@@ -251,6 +251,7 @@ from server_parts.handler_ornith_web_search import HandlerOrnithWebSearchMixin
 from server_parts.handler_google_ai_image_search import HandlerGoogleAIImageSearchMixin
 from server_parts.handler_google_ai_search import HandlerGoogleAISearchMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
+from server_parts.handler_rust_university import HandlerRustUniversityMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
 from server_parts.article import _iterative_paragraph_chunks
@@ -280,6 +281,7 @@ class ChatRequestHandler(
     HandlerGoogleAIImageSearchMixin,
     HandlerGoogleAISearchMixin,
     HandlerClaudeUniversityMixin,
+    HandlerRustUniversityMixin,
     HandlerSatMixin,
     HandlerSystemDesignMixin,
     BaseHTTPRequestHandler,

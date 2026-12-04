@@ -153,6 +153,7 @@ WEB_COMMANDS = {
     "/ornith_web_search": "search with Ornith's built-in web_search tool and summarize with ornith-1.5:35b; configure sources=N, source_words=N, summary_words=N in the question: /ornith_web_search <keyword>",
     "/google_ai_image_search": "upload a local image into Google AI Mode in headless Chrome, press Enter in the textbox, and show the result: /google_ai_image_search <local_image_filepath>",
     "/claude_university": "ask about Claude using https://claude.com/ and https://academy.claude.com/ as the source of truth; /claude_university off returns to normal chat",
+    "/rust_university": "open the Rust University chat modal and ask Rust programming questions using a Rust-specialized local model",
     "/sat": "ask an SAT math question using the PineSAT question bank and local model; /sat off returns to normal chat",
     "/deepresearch": "run a bounded multi-round research report on <topic>: /deepresearch <topic>",
     "/research_with_the_news": "research a topic from recent news, Wikipedia, or a doctor's hospital website, then keep doing so for each follow-up: /research_with_the_news <topic>; /research_with_the_news on; /research_with_the_news off",

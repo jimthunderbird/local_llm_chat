@@ -2081,6 +2081,18 @@ class HandlerCoreMixin:
                 video_id, question, reset=bool(payload.get("reset"))
             )
             return
+        if parsed.path == "/api/rust_university_chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            question = str(payload.get("question") or "").strip()
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_rust_university_chat(
+                question, payload.get("history")
+            )
+            return
         if parsed.path == "/api/game_collect_object":
             payload = self._read_json()
             if payload is None:
