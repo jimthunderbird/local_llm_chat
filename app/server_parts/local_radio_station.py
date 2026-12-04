@@ -4,11 +4,21 @@ from __future__ import annotations
 
 from .core import *
 
-# /local_radio_station searches Google News for a topic, keeps the top five
-# stories, and turns their article bodies into a single spoken radio bulletin.
-# The browser starts reading as soon as roughly twenty words have streamed and
-# alternates between a male and a female voice while the rest keeps arriving.
-LOCAL_RADIO_STATION_LIMIT = 5
+# /local_radio_station has two modes:
+# - with a topic: search Google News, keep the top two stories, and summarize
+#   them into one 400-word bulletin;
+# - CNN mode: read the top twenty /news cnn stories one by one, with a
+#   150-word summary per story prepared while the previous one is playing.
+# Both modes use one male KCBS-style news host and sentence-aligned playback.
+LOCAL_RADIO_STATION_LIMIT = 2
+
+LOCAL_RADIO_CNN_SOURCE = "cnn"
+
+LOCAL_RADIO_CNN_LIMIT = 20
+
+LOCAL_RADIO_CNN_WORDS = 150
+
+LOCAL_RADIO_CNN_NUM_PREDICT = 500
 
 LOCAL_RADIO_STATION_WORDS = 400
 
@@ -25,12 +35,15 @@ LOCAL_RADIO_STATION_NUM_CTX = chat.ANSWER_NUM_CTX
 LOCAL_RADIO_STATION_PROMPT = """You are writing a spoken radio news bulletin
 about {topic}.
 
-Below is the source material: up to five current news stories with their
+Below is the source material: up to two current news stories with their
 title, source, summary, and full article paragraphs.
 
 Write one continuous radio bulletin of at least {words} words (between 400
-and 430 words). It will be read aloud by two alternating announcers, so it
-must sound natural when spoken.
+and 430 words). It will be read aloud by two professional news hosts, one
+male and one female, in the brisk, energetic style of a KCBS talk-show and
+traffic-news team, with a slightly excited and upbeat tone. The hosts
+alternate naturally, so write the words without speaker labels. Use short,
+punchy sentences that sound natural at a fast pace.
 
 Rules (follow them exactly):
 - Cover every story in the source material, in order, and never invent facts
@@ -38,16 +51,54 @@ Rules (follow them exactly):
 - Write only the words to be spoken. Do not include a title, headings,
   bullet points, markdown, speaker labels, stage directions, timestamps, or
   sound-effect notes.
-- Use complete, clear sentences and short paragraphs.
+- Use complete, clear sentences and short paragraphs made of ordinary
+  English words (avoid URLs, symbols, and all-caps abbreviations).
+- Keep the delivery lively, urgent, and a little excited, like a fast
+  talk-show and traffic report, but never sacrifice clarity.
 - Open with a brief welcome that names the topic and close with a short
   sign-off.
-- Use this word budget: a short welcome of about 25 words, then one
-  paragraph of about 75 words for each of the five stories, then a sign-off
-  of about 25 words. This produces roughly 425 words.
-- Do not stop before the sign-off and do not write fewer than 400 words.
+- Use this word budget: a welcome of 25-30 words, then one paragraph of
+  about 170-180 words for each of the two stories, then a sign-off of 25-30
+  words. This produces about 400 words.
+- Length is a hard requirement. Before finishing, count the words. If the
+  bulletin is below 400 words, add more detail from the source until it
+  reaches at least 400 words. Do not stop before the sign-off.
 
 Source material:
 {source}
 
 Radio bulletin:
+"""
+
+LOCAL_RADIO_CNN_PROMPT = """You are writing one spoken news summary for a
+fast KCBS-style radio news team with one male and one female host.
+
+This is story {index} of {total} from CNN. Headline: {title}
+
+Below is the source material for this story.
+
+{source}
+
+Write one continuous spoken summary of about {words} words (between 140 and
+170 words). It will be read aloud in the brisk, energetic, upbeat and
+slightly excited style of a KCBS talk-show and traffic-news team. The two
+hosts alternate naturally, so write the words without speaker labels.
+
+Rules (follow them exactly):
+- Cover only this story and never invent facts that are absent from the
+  source.
+- If this is story 1, open with a short welcome that names the broadcast.
+  Otherwise open with a brief natural handoff such as “Next up” or
+  “Meanwhile”. Do not say “story {index}” or read the headline as a title.
+- If this is the last story, end with a short sign-off. Otherwise end in a
+  way that leads naturally into the next story.
+- Write only the words to be spoken. Do not include a title, headings,
+  bullet points, markdown, speaker labels, stage directions, timestamps, or
+  sound-effect notes.
+- Use short, punchy sentences and ordinary English words (avoid URLs,
+  symbols, and all-caps abbreviations).
+- Keep the delivery lively, urgent, a little excited, and clear.
+- Target 150 words and do not exceed 170 words.
+
+Spoken summary:
 """

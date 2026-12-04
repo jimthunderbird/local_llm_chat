@@ -4416,6 +4416,15 @@
   }
   .local-radio-transcript p { margin: 0 0 .6em; }
   .local-radio-transcript p:last-child { margin-bottom: 0; }
+  .local-radio-transcript .radio-sentence {
+    border-radius: 3px;
+    transition: background .15s, color .15s, box-shadow .15s;
+  }
+  .local-radio-transcript .radio-sentence.is-reading {
+    background: rgba(255, 214, 102, .18);
+    color: #fff7d6;
+    box-shadow: 0 0 0 2px rgba(255, 214, 102, .10);
+  }
   .local-radio-transcript .radio-caret {
     display: inline-block;
     width: .55em;
@@ -18539,19 +18548,39 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 /* ------------------------------------------------------------------ *
- *  /local_radio_station: streaming radio bulletin with two voices
+ *  /local_radio_station: streaming single-voice radio bulletin
  *
  *  The server searches Google News, summarizes the top five stories, and
  *  streams the bulletin. Playback starts after the first 20 words and keeps
- *  consuming sentences as they arrive, alternating male and female voices.
+ *  consuming sentences as they arrive, read by one male KCBS-style news host.
+ *  Every word in the transcript is a dictionary lookup target.
  * ------------------------------------------------------------------ */
 const LOCAL_RADIO_START_WORDS = 20;
-const LOCAL_RADIO_MAX_CHARS = 320;
+const LOCAL_RADIO_FIRST_MIN_CHARS = 120;
+const LOCAL_RADIO_MIN_CHARS = 180;
+const LOCAL_RADIO_TARGET_CHARS = 340;
+const LOCAL_RADIO_MAX_CHARS = 680;
 let localRadioState = null;
 
 function localRadioWordCount(text) {
   const value = String(text || "").trim();
   return value ? value.split(/\s+/).length : 0;
+}
+
+function localRadioUpdateItem(state, offset) {
+  const items = Array.isArray(state.items) ? state.items : [];
+  let current = null;
+  for (const item of items) {
+    if (Number(item.offset) <= offset) current = item;
+    else break;
+  }
+  if (!current || current.index === state.currentItemIndex) return;
+  state.currentItemIndex = current.index;
+  const label = current.total
+    ? `Story ${current.index}/${current.total}`
+    : `Story ${current.index}`;
+  state.currentItemLabel = label;
+  localRadioSetStatus(`${label}: ${current.title}`);
 }
 
 function localRadioSetStatus(text, isError = false) {
@@ -18592,8 +18621,8 @@ function localRadioClearTranscript() {
 
 function localRadioRender(state) {
   if (!localRadioTranscriptEl || !state) return;
-  const text = String(state.text || "").trim();
-  if (!text) {
+  const text = String(state.text || "");
+  if (!text.trim()) {
     localRadioClearTranscript();
     return;
   }
@@ -18603,20 +18632,84 @@ function localRadioRender(state) {
     - localRadioTranscriptEl.clientHeight
   ) < 48;
   localRadioTranscriptEl.textContent = "";
-  for (const raw of text.split(/\n{2,}/)) {
-    const value = raw.trim();
-    if (!value) continue;
+  const body = document.createElement("div");
+  body.className = "markdown local-radio-text";
+  body.dataset.clickable = "true";
+  let cursor = 0;
+  for (const part of text.split(/(\n{2,})/)) {
+    if (!part) continue;
+    if (/^\n{2,}$/.test(part)) {
+      cursor += part.length;
+      continue;
+    }
     const paragraph = document.createElement("p");
-    paragraph.textContent = value;
-    localRadioTranscriptEl.appendChild(paragraph);
+    const sentenceRe = /[^.!?]*[.!?]["')\]]?(?=\s|$)|[^.!?]+$/g;
+    let match;
+    while ((match = sentenceRe.exec(part)) !== null) {
+      const sentence = match[0];
+      if (!sentence) {
+        sentenceRe.lastIndex += 1;
+        continue;
+      }
+      const start = cursor + match.index;
+      const end = start + sentence.length;
+      const span = document.createElement("span");
+      span.className = "radio-sentence";
+      span.dataset.start = String(start);
+      span.dataset.end = String(end);
+      span.appendChild(wordNodes(sentence, true, true));
+      paragraph.appendChild(span);
+    }
+    body.appendChild(paragraph);
+    cursor += part.length;
   }
+  localRadioTranscriptEl.appendChild(body);
   if (!state.done) {
     const caret = document.createElement("span");
     caret.className = "radio-caret";
-    localRadioTranscriptEl.appendChild(caret);
+    const host = body.querySelector("p:last-of-type") || body;
+    host.appendChild(caret);
   }
-  if (nearBottom) {
+  localRadioApplyHighlight(state);
+  if (nearBottom && !state.readingEnd) {
     localRadioTranscriptEl.scrollTop = localRadioTranscriptEl.scrollHeight;
+  }
+}
+
+function localRadioApplyHighlight(state) {
+  if (!localRadioTranscriptEl || !state) return;
+  const start = Number(state.readingStart || 0);
+  const end = Number(state.readingEnd || 0);
+  let first = null;
+  for (const span of localRadioTranscriptEl.querySelectorAll(
+    ".radio-sentence"
+  )) {
+    const spanStart = Number(span.dataset.start || 0);
+    const spanEnd = Number(span.dataset.end || 0);
+    const active = end > 0 && spanStart < end && spanEnd > start;
+    span.classList.toggle("is-reading", active);
+    if (active && !first) first = span;
+  }
+  if (first) {
+    const nearBottom = (
+      localRadioTranscriptEl.scrollHeight
+      - localRadioTranscriptEl.scrollTop
+      - localRadioTranscriptEl.clientHeight
+    ) < 48;
+    if (nearBottom) first.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function localRadioClearHighlight(state) {
+  if (state) {
+    state.readingStart = 0;
+    state.readingEnd = 0;
+  }
+  if (!localRadioTranscriptEl) return;
+  for (const span of localRadioTranscriptEl.querySelectorAll(
+    ".radio-sentence.is-reading"
+  )) {
+    span.classList.remove("is-reading");
   }
 }
 
@@ -18625,7 +18718,7 @@ function localRadioScheduleRender(state) {
   state.renderTimer = window.setTimeout(() => {
     state.renderTimer = 0;
     localRadioRender(state);
-  }, 80);
+  }, 200);
 }
 
 function localRadioWake(state) {
@@ -18636,6 +18729,16 @@ function localRadioWake(state) {
 
 function localRadioWait(state) {
   return new Promise((resolve) => state.waiters.push(resolve));
+}
+
+function localRadioSentenceEnds(text) {
+  const ends = [];
+  const pattern = /[.!?]["')\]]?(?=\s|$)/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    ends.push(match.index + match[0].length);
+  }
+  return ends;
 }
 
 function localRadioExtract(state) {
@@ -18649,12 +18752,30 @@ function localRadioExtract(state) {
     if (!state.started && totalWords < LOCAL_RADIO_START_WORDS && !state.done) {
       break;
     }
-    const windowText = rest.slice(0, LOCAL_RADIO_MAX_CHARS);
-    const sentence = windowText.match(/^[\s\S]*?[.!?]["')\]]?(?=\s|$)/);
+    if (state.started && !state.done && rest.length < LOCAL_RADIO_MIN_CHARS) {
+      break;
+    }
+    const ends = localRadioSentenceEnds(rest);
     let cut = 0;
-    if (sentence) {
-      cut = sentence[0].length;
+    if (state.done) {
+      cut = rest.length;
+    } else if (ends.length) {
+      // Combine whole sentences so each audio clip is long enough to play
+      // smoothly. The first clip starts at the first sentence boundary after
+      // the twenty-word threshold, so speech never begins mid-sentence.
+      const target = state.started
+        ? LOCAL_RADIO_TARGET_CHARS
+        : Math.min(LOCAL_RADIO_TARGET_CHARS, Math.max(80, rest.length));
+      for (const end of ends) {
+        cut = end;
+        if (end >= target) break;
+      }
+      if (cut > LOCAL_RADIO_MAX_CHARS) {
+        const safe = ends.filter((end) => end <= LOCAL_RADIO_MAX_CHARS).pop();
+        cut = safe || ends[0];
+      }
     } else if (rest.length >= LOCAL_RADIO_MAX_CHARS) {
+      // A single very long sentence: cut at a comma or space, never mid-word.
       const comma = rest.lastIndexOf(", ", LOCAL_RADIO_MAX_CHARS);
       if (comma > 100) {
         cut = comma + 1;
@@ -18662,36 +18783,37 @@ function localRadioExtract(state) {
         const space = rest.lastIndexOf(" ", LOCAL_RADIO_MAX_CHARS);
         cut = space > 80 ? space + 1 : LOCAL_RADIO_MAX_CHARS;
       }
-    } else if (state.done) {
-      cut = rest.length;
-    } else if (totalWords >= LOCAL_RADIO_START_WORDS) {
-      // No full sentence yet after the first twenty words: take about two
-      // dozen words so playback does not wait for a long sentence to end.
-      const trimmed = rest.replace(/^\s+/, "");
-      const lead = rest.length - trimmed.length;
-      if (trimmed.split(/\s+/).length >= LOCAL_RADIO_START_WORDS) {
-        let index = lead;
-        let seen = 0;
-        const whitespace = /\s+/g;
-        let match;
-        while ((match = whitespace.exec(rest)) && seen < 24) {
-          seen += 1;
-          index = match.index + match[0].length;
-        }
-        cut = Math.max(index, lead + 1);
-      }
+    } else {
+      // Wait for a sentence boundary instead of clipping the sentence.
+      break;
     }
     if (cut <= 0) break;
+    if (!state.done && !state.started && cut < LOCAL_RADIO_FIRST_MIN_CHARS) {
+      break;
+    }
+    if (!state.done && state.started && cut < LOCAL_RADIO_MIN_CHARS) {
+      break;
+    }
     const chunk = rest.slice(0, cut).trim();
+    const start = state.cursor;
     state.cursor += cut;
     if (chunk) {
       state.started = true;
       const speaker = state.nextSpeaker;
-      state.segments.push({ speaker, text: chunk });
+      state.segments.push({
+        text: chunk,
+        start,
+        end: state.cursor,
+        speaker,
+      });
       state.nextSpeaker = speaker === "male" ? "female" : "male";
     }
     localRadioWake(state);
+    localRadioPrefetch(state, state.playIndex);
+    localRadioPrefetch(state, state.playIndex + 1);
+    localRadioPrefetch(state, state.playIndex + 2);
   }
+  if (state.done) localRadioWake(state);
   localRadioSyncControls();
 }
 
@@ -18704,40 +18826,61 @@ function localRadioFetchTts(state, index) {
   }
   const controller = new AbortController();
   state.ttsControllers.add(controller);
-  const promise = fetch("/api/tts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      text: segment.text,
-      voice: state.voices[segment.speaker] || "",
-    }),
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!response.ok) {
-        let detail = `HTTP ${response.status}`;
-        try {
-          const text = await response.text();
-          if (text) {
-            try {
-              detail = JSON.parse(text).error || detail;
-            } catch {
-              detail = text.slice(0, 200);
-            }
-          }
-        } catch { /* ignore */ }
-        throw new Error(detail);
+  const promise = (async () => {
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (state.cancelled) {
+        throw new DOMException("Cancelled", "AbortError");
       }
-      const blob = await response.blob();
-      if (state.cancelled) throw new DOMException("Cancelled", "AbortError");
-      const url = URL.createObjectURL(blob);
-      state.urls.set(index, url);
-      return url;
-    })
-    .finally(() => {
-      state.pending.delete(index);
-      state.ttsControllers.delete(controller);
-    });
+      try {
+        const response = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: segment.text,
+            voice: segment.speaker === "female"
+              ? state.femaleVoice
+              : state.voice,
+            speed: state.speed,
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          let detail = `HTTP ${response.status}`;
+          try {
+            const text = await response.text();
+            if (text) {
+              try {
+                detail = JSON.parse(text).error || detail;
+              } catch {
+                detail = text.slice(0, 200);
+              }
+            }
+          } catch { /* ignore */ }
+          throw new Error(detail);
+        }
+        const blob = await response.blob();
+        if (state.cancelled) {
+          throw new DOMException("Cancelled", "AbortError");
+        }
+        const url = URL.createObjectURL(blob);
+        state.urls.set(index, url);
+        return url;
+      } catch (error) {
+        if (state.cancelled || error?.name === "AbortError") throw error;
+        lastError = error;
+        if (attempt < 2) {
+          await new Promise((resolve) => {
+            window.setTimeout(resolve, 250 * (attempt + 1));
+          });
+        }
+      }
+    }
+    throw lastError || new Error("Could not synthesize the radio audio.");
+  })().finally(() => {
+    state.pending.delete(index);
+    state.ttsControllers.delete(controller);
+  });
   state.pending.set(index, promise);
   return promise;
 }
@@ -18752,26 +18895,44 @@ function localRadioPlayAudio(state, url) {
   return new Promise((resolve, reject) => {
     const audio = state.audio || new Audio();
     state.audio = audio;
-    audio.onended = null;
-    audio.onerror = null;
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      if (state.audioTimer) {
+        clearTimeout(state.audioTimer);
+        state.audioTimer = 0;
+      }
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onloadedmetadata = null;
+      state.audioResolve = null;
+      if (error) reject(error);
+      else resolve();
+    };
+    audio.onended = () => finish();
+    audio.onerror = () => {
+      finish(new Error("Could not play the generated radio audio."));
+    };
+    state.audioResolve = () => finish();
+    const armWatchdog = () => {
+      if (settled) return;
+      const duration = Number(audio.duration);
+      const timeout = Number.isFinite(duration) && duration > 0
+        ? Math.max(15000, duration * 1000 + 5000)
+        : 60000;
+      if (state.audioTimer) clearTimeout(state.audioTimer);
+      state.audioTimer = window.setTimeout(() => finish(), timeout);
+    };
     audio.pause();
     audio.src = url;
-    audio.onended = () => {
-      state.audioResolve = null;
-      resolve();
-    };
-    audio.onerror = () => {
-      state.audioResolve = null;
-      reject(new Error("Could not play the generated radio audio."));
-    };
-    state.audioResolve = resolve;
+    audio.onloadedmetadata = armWatchdog;
     const playback = audio.play();
     if (playback?.catch) {
-      playback.catch((error) => {
-        state.audioResolve = null;
-        reject(error);
-      });
+      playback.catch((error) => finish(error));
     }
+    // Some browsers do not fire loadedmetadata before playback starts.
+    window.setTimeout(armWatchdog, 250);
   });
 }
 
@@ -18787,18 +18948,63 @@ async function localRadioPlayLoop(state) {
       const segment = state.segments[index];
       localRadioPrefetch(state, index + 1);
       localRadioPrefetch(state, index + 2);
-      const url = await localRadioFetchTts(state, index);
+      let url;
+      try {
+        url = await localRadioFetchTts(state, index);
+      } catch (error) {
+        if (state.cancelled || error?.name === "AbortError") return;
+        localRadioSetStatus(
+          `Skipped one audio clip: ${error?.message || String(error)}`,
+          true
+        );
+        state.playIndex += 1;
+        localRadioSyncControls();
+        continue;
+      }
       if (state.cancelled) return;
-      localRadioSetNow(
-        `${segment.speaker === "male" ? "Male" : "Female"} voice`
-      );
+      state.readingStart = segment.start || 0;
+      state.readingEnd = segment.end
+        || (state.readingStart + (segment.text || "").length);
+      localRadioApplyHighlight(state);
+      localRadioUpdateItem(state, state.readingStart);
+      const host = segment.speaker === "female"
+        ? "Female host"
+        : "Male host";
+      const suffix = state.mode === "cnn" && state.currentItemLabel
+        ? ` · ${state.currentItemLabel}`
+        : "";
+      localRadioSetNow(`${host}${suffix}`);
       localRadioSetOnAir(true);
-      await localRadioPlayAudio(state, url);
+      try {
+        await localRadioPlayAudio(state, url);
+      } catch (error) {
+        if (state.cancelled || error?.name === "AbortError") return;
+        if (error?.name === "NotAllowedError") {
+          localRadioSetStatus(
+            "Press Play to start the radio audio.",
+            true
+          );
+          return;
+        }
+        localRadioSetStatus(
+          `Skipped one audio clip: ${error?.message || String(error)}`,
+          true
+        );
+        state.playIndex += 1;
+        localRadioSyncControls();
+        continue;
+      }
       if (state.cancelled) return;
       state.playIndex += 1;
+      const playedUrl = state.urls.get(index);
+      if (playedUrl) {
+        URL.revokeObjectURL(playedUrl);
+        state.urls.delete(index);
+      }
       localRadioSyncControls();
     }
     if (!state.cancelled && state.done) {
+      localRadioClearHighlight(state);
       localRadioSetOnAir(false);
       localRadioSetNow("Off air");
       localRadioSetStatus("Broadcast finished.");
@@ -18841,9 +19047,14 @@ function localRadioCancel(state, message = "") {
   if (state.audio) {
     state.audio.onended = null;
     state.audio.onerror = null;
+    state.audio.onloadedmetadata = null;
     state.audio.pause();
     state.audio.removeAttribute("src");
     state.audio.load();
+  }
+  if (state.audioTimer) {
+    clearTimeout(state.audioTimer);
+    state.audioTimer = 0;
   }
   for (const url of state.urls.values()) URL.revokeObjectURL(url);
   state.urls.clear();
@@ -18852,6 +19063,7 @@ function localRadioCancel(state, message = "") {
     clearTimeout(state.renderTimer);
     state.renderTimer = 0;
   }
+  localRadioClearHighlight(state);
   localRadioSetOnAir(false);
   if (message) localRadioSetStatus(message);
   localRadioSyncControls();
@@ -18873,29 +19085,41 @@ function resetLocalRadioStation() {
 
 function openLocalRadioStation(topic) {
   const clean = String(topic || "").replace(/\s+/g, " ").trim();
-  if (!clean) {
-    toast("Usage: /local_radio_station <topic>");
-    return;
-  }
+  const cnnMode = !clean
+    || /^(?:\/?news\s+)?cnn(?:\s+news)?$/i.test(clean);
+  const subject = cnnMode ? "CNN News" : clean;
   if (localRadioState) resetLocalRadioStation();
   localRadioEl.hidden = false;
-  openChatModal(localRadioEl, `Local Radio Station — ${clean}`, clean);
+  openChatModal(
+    localRadioEl,
+    `Local Radio Station — ${subject}`,
+    cnnMode ? "CNN top 20" : clean
+  );
   const state = {
-    topic: clean,
+    topic: subject,
+    mode: cnnMode ? "cnn" : "topic",
     text: "",
     cursor: 0,
     segments: [],
+    items: [],
+    currentItemIndex: -1,
+    currentItemLabel: "",
+    nextSpeaker: "male",
+    readingStart: 0,
+    readingEnd: 0,
     playIndex: 0,
     playing: false,
     done: false,
     cancelled: false,
     started: false,
-    nextSpeaker: "male",
-    voices: { male: "", female: "" },
+    voice: "",
+    femaleVoice: "",
+    speed: 1,
     model: "",
     controller: new AbortController(),
     audio: null,
     audioResolve: null,
+    audioTimer: 0,
     urls: new Map(),
     pending: new Map(),
     ttsControllers: new Set(),
@@ -18904,17 +19128,21 @@ function openLocalRadioStation(topic) {
   };
   localRadioState = state;
   localRadioClearTranscript();
-  localRadioSetStatus("Searching Google News…");
+  localRadioSetStatus(
+    cnnMode ? "Loading the top 20 CNN stories…" : "Searching Google News…"
+  );
   localRadioSetNow("Preparing the broadcast…");
   localRadioSetOnAir(false);
   localRadioSyncControls();
 
   streamSSE(
     "/api/local_radio_station",
-    { topic: clean },
+    cnnMode ? { mode: "cnn", count: 20 } : { topic: clean },
     {
       meta: (data) => {
-        if (data?.topic) {
+        if (data?.mode === "cnn") {
+          localRadioSetStatus("Loading the top 20 CNN stories…");
+        } else if (data?.topic) {
           localRadioSetStatus(`Searching Google News for “${data.topic}”…`);
         }
       },
@@ -18923,18 +19151,39 @@ function openLocalRadioStation(topic) {
         if (text) localRadioSetStatus(text);
       },
       start: (data) => {
-        state.voices = {
-          male: String(data?.voices?.male || ""),
-          female: String(data?.voices?.female || ""),
-        };
+        state.voice = String(data?.voices?.male || data?.voice || "");
+        state.femaleVoice = String(data?.voices?.female || "");
+        state.speed = Number(data?.speed || 1);
         state.model = String(data?.model || "");
         const count = Number(data?.stories || 0);
-        const words = Number(data?.target_words || 400);
-        localRadioSetStatus(
-          `On air — summarizing ${count} stories into about ${words} words.`
-        );
-        localRadioSetNow("Writing the bulletin…");
+        if (data?.mode === "cnn" || state.mode === "cnn") {
+          const words = Number(data?.target_words || 150);
+          localRadioSetStatus(
+            `On air — CNN top ${count} stories, about ${words} words each.`
+          );
+          localRadioSetNow("CNN News");
+        } else {
+          const words = Number(data?.target_words || 400);
+          localRadioSetStatus(
+            `On air — KCBS-style bulletin from ${count} stories, `
+            + `about ${words} words.`
+          );
+          localRadioSetNow("Writing the bulletin…");
+        }
         localRadioSyncControls();
+      },
+      item: (data) => {
+        const index = Number(data?.index || 0);
+        const total = Number(data?.total || 0);
+        if (!index) return;
+        state.items.push({
+          index,
+          total,
+          title: String(data?.title || "").trim(),
+          offset: Number(data?.offset || 0),
+        });
+        const segment = state.segments[state.playIndex];
+        if (segment) localRadioUpdateItem(state, segment.start || 0);
       },
       delta: (data) => {
         const text = String(data?.text || "");
@@ -18946,6 +19195,7 @@ function openLocalRadioStation(topic) {
       },
       error: (data) => {
         state.done = true;
+        localRadioWake(state);
         localRadioExtract(state);
         localRadioPump(state);
         localRadioSetStatus(
@@ -18956,6 +19206,7 @@ function openLocalRadioStation(topic) {
       },
       done: (data) => {
         state.done = true;
+        localRadioWake(state);
         const words = Number(data?.words || localRadioWordCount(state.text));
         localRadioSetStatus(`Broadcast ready — ${words} words. Reading now.`);
         localRadioExtract(state);
@@ -18969,15 +19220,41 @@ function openLocalRadioStation(topic) {
     .catch((error) => {
       if (error?.name === "AbortError" || state.cancelled) return;
       state.done = true;
+      localRadioWake(state);
       localRadioExtract(state);
       localRadioPump(state);
       localRadioSetStatus(error?.message || String(error), true);
     })
     .finally(() => {
-      if (localRadioState === state) localRadioSyncControls();
+      if (localRadioState !== state) return;
+      // If the stream closes without a done/error event, finish the text and
+      // wake the player instead of leaving it waiting forever.
+      if (!state.done && !state.cancelled) {
+        state.done = true;
+        localRadioWake(state);
+        localRadioExtract(state);
+        localRadioPump(state);
+        localRadioScheduleRender(state);
+      }
+      localRadioSyncControls();
     });
 }
 
+localRadioTranscriptEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest('.markdown[data-clickable="true"]');
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    localRadioState?.text || "",
+    wordEl
+  );
+});
 localRadioCloseEl?.addEventListener("click", (event) => {
   event.preventDefault();
   closeChatModal();

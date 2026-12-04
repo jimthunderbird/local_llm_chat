@@ -1979,8 +1979,11 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing text to read aloud", 400)
                 return
             voice = str(payload.get("voice") or "")
+            speed = payload.get("speed")
             try:
-                self._send_wav(synthesize_speech(text, voice=voice))
+                self._send_wav(
+                    synthesize_speech(text, voice=voice, speed=speed)
+                )
             except ValueError as exc:
                 self._send_error_json(str(exc), 400)
             except (OSError, subprocess.SubprocessError, RuntimeError) as exc:

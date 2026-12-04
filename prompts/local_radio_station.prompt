@@ -1,10 +1,64 @@
 spec {
   command: /local_radio_station <topic>
-  voice: alternate between male and female
+  voice:
+    - an energetic male and female professional news host team in the style of KCBS
+    - both hosts have similar style, tone, and fast speed
+    - alternate naturally between the male and female hosts
+    - fast, brisk delivery like a fast talk show and traffic news
+    - upbeat and slightly excited tone
+    - read smoothly on sentence boundaries; never clip a sentence while streaming
+  playback {
+    - sentence-aligned clips that never cut mid-sentence
+    - highlight the sentence currently being read in the transcript
+    - retry a failed TTS clip before skipping it; never leave playback stuck
+    - if the stream closes early, flush the remaining text and finish the broadcast
+  }
   workflow {
-    content: use /googlenews <topic>, get the top 5 news, summarize into 400 words
+    content: use /googlenews <topic>, get the top 2 news, summarize into 400 words
     stream the {content}, once the first 20 words arrived, start reading, while reading, the rest of the words will keep streaming at the same time
   }
+  cnn_workflow {
+    content: use /news cnn, go through the top 20 news one by one
+    - sort the top 20 stories by published time, oldest first
+    - for each news, create a summary of 150 words and start reading according to {spec.voice}
+    - while speaking on the current news, start preparing for the next news
+  }
+  requirement {
+    - all words in the streamed content should be dictionary searchable
+  }
+}
+
+please update {spec} after each task is completed
+
+task (completed) {
+  - please highlight the sentence that is currently being read
+  - please add a female news host with similar styles, tones and speed as the male news host
+}
+
+task (completed) {
+  for the top 20 news in /news cnn, sort the news in descending order, so that the oldest news will be read first
+}
+
+task (completed) {
+  we should look at /news cnn, go through the top 20 news one by one:
+  - for each news, create a summary of 150 words and start reading according to {spec.voice} and {spec.workflow}
+  - while speaking on the current news, start preparing for the next news
+}
+
+task (completed) {
+  we get get the top 2 news and that should be good, no need to have 5 news
+}
+
+task (completed) {
+  i still experience speech stop and cutoff occasionally, please fix and improve it!
+  update spec after task is completed
+}
+
+task (completed) {
+  anyway we can speed up the speech 10% more?
+  the speaking seems to cutting off sometimes, please make it more smooth
+  the tone of the host should be a bit exciting
+  update spec after task is completed
 }
 
 task (completed) {

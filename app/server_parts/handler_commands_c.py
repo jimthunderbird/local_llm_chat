@@ -624,8 +624,91 @@ class HandlerCommandsCMixin:
                 pass
 
     # ---- SSE: local radio station ------------------------------------
+    def _local_radio_station_news_items(
+        self, source: str, limit: int
+    ) -> list[dict]:
+        """Load the newest items from one /news source."""
+        script = SCRIPT_DIR / "news_fetch.php"
+        argv = [
+            "php",
+            str(script),
+            "--json",
+            "--lazy",
+            "--source",
+            source,
+            "--limit",
+            str(limit),
+        ]
+        self._sse_text(
+            "log",
+            f"[local_radio_station: loading the top {limit} "
+            f"{source} stories…]",
+        )
+        try:
+            completed = subprocess.run(
+                argv,
+                cwd=SCRIPT_DIR,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                f"Could not load {source} news: {exc}"
+            ) from exc
+        items: list[dict] = []
+        seen: set[str] = set()
+        for line in (completed.stdout or "").splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, dict) or payload.get("type") != "item":
+                continue
+            link = str(payload.get("link") or "").strip()
+            title = " ".join(str(payload.get("title") or "").split())
+            key = link.rstrip("/") if link else title.casefold()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            items.append(payload)
+            if len(items) >= limit:
+                break
+        if completed.returncode != 0 and not items:
+            detail = (completed.stderr or completed.stdout or "").strip()
+            last_line = detail.splitlines()[-1] if detail else ""
+            raise RuntimeError(
+                last_line or f"Could not load {source} news"
+            )
+        return items
+
+    def _local_radio_station_sort_oldest_first(
+        self, items: list[dict]
+    ) -> list[dict]:
+        """Sort news items by published time, oldest first."""
+        missing = datetime.max.replace(tzinfo=timezone.utc)
+
+        def key(item: dict):
+            value = str(item.get("published") or "").strip()
+            if not value:
+                return missing
+            try:
+                parsed = datetime.fromisoformat(
+                    value.replace("Z", "+00:00")
+                )
+            except ValueError:
+                return missing
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed
+
+        return sorted(items, key=key)
+
     def _local_radio_station_items(self, topic: str) -> list[dict]:
-        """Search /googlenews for the topic and keep the first five stories."""
+        """Search /googlenews for the topic and keep the top stories."""
         words = topic.split()
         queries = [topic]
         if len(words) > 1:
@@ -653,16 +736,201 @@ class HandlerCommandsCMixin:
                 break
         return merged
 
-    def _handle_local_radio_station(self, payload: dict) -> None:
-        """Stream a 400-word radio bulletin from the top five news stories.
+    def _handle_local_radio_station_cnn(self, payload: dict) -> None:
+        """Read the top CNN stories one by one with 150-word summaries.
 
-        The browser starts the two-voice text-to-speech playback once roughly
-        twenty words have arrived, so the rest of the bulletin keeps streaming
-        while the first sentences are already being read.
+        Article bodies for the next story are fetched in a background thread
+        while the current summary is generated and streamed. The browser keeps
+        reading the previous summary during that preparation time.
         """
         self._begin_sse()
         try:
-            topic = " ".join(str(payload.get("topic") or "").split())
+            limit = int(payload.get("count") or LOCAL_RADIO_CNN_LIMIT)
+            limit = max(1, min(limit, LOCAL_RADIO_CNN_LIMIT))
+            self._sse("meta", {"mode": "cnn"})
+            items = self._local_radio_station_news_items(
+                LOCAL_RADIO_CNN_SOURCE, limit
+            )
+            if not items:
+                raise RuntimeError("No CNN stories were found.")
+            items = self._local_radio_station_sort_oldest_first(items)
+            total = len(items)
+            profile = _radio_voice_profile()
+            self._sse(
+                "start",
+                {
+                    "mode": "cnn",
+                    "source": "CNN",
+                    "model": LOCAL_RADIO_STATION_MODEL,
+                    "stories": total,
+                    "count": total,
+                    "voice": profile["male"],
+                    "voices": {
+                        "male": profile["male"],
+                        "female": profile["female"],
+                    },
+                    "speed": profile["speed"],
+                    "target_words": LOCAL_RADIO_CNN_WORDS,
+                },
+            )
+            self._sse_text(
+                "log",
+                f"[local_radio_station: reading {total} CNN stories "
+                "one by one…]",
+            )
+            streamed_chars = 0
+            total_words = 0
+
+            def fetch_story(item: dict) -> list[dict]:
+                return self._ai_news_podcast_stories(
+                    {"stories": [item]}
+                )
+
+            pool = ThreadPoolExecutor(max_workers=1)
+            try:
+                next_future = pool.submit(fetch_story, items[0])
+                for index, item in enumerate(items, 1):
+                    story_list: list[dict] = []
+                    try:
+                        story_list = next_future.result()
+                    except Exception as exc:
+                        self._sse_text(
+                            "log",
+                            f"[local_radio_station: story {index} "
+                            f"could not be prepared: {exc}]",
+                        )
+                    if index < total:
+                        next_future = pool.submit(
+                            fetch_story, items[index]
+                        )
+                    if not story_list:
+                        continue
+                    story = story_list[0]
+                    title = str(
+                        story.get("title") or item.get("title") or ""
+                    ).strip()
+                    source = self._ai_news_podcast_source([story])
+                    start_offset = streamed_chars
+                    prompt = LOCAL_RADIO_CNN_PROMPT.format(
+                        index=index,
+                        total=total,
+                        title=title or "Untitled story",
+                        words=LOCAL_RADIO_CNN_WORDS,
+                        source=source,
+                    )
+                    request = {
+                        "model": LOCAL_RADIO_STATION_MODEL,
+                        "prompt": prompt,
+                        "stream": True,
+                        "think": False,
+                        "keep_alive": chat.OLLAMA_KEEP_ALIVE,
+                        "options": {
+                            "temperature": 0.55,
+                            "num_ctx": LOCAL_RADIO_STATION_NUM_CTX,
+                            "num_predict": LOCAL_RADIO_CNN_NUM_PREDICT,
+                        },
+                    }
+                    text_parts: list[str] = []
+                    try:
+                        with requests.post(
+                            f"{chat.OLLAMA_HOST}/api/generate",
+                            json=request,
+                            stream=True,
+                            timeout=(10, 1800),
+                        ) as response:
+                            response.raise_for_status()
+                            for line in response.iter_lines(
+                                decode_unicode=True
+                            ):
+                                if not line:
+                                    continue
+                                try:
+                                    event = json.loads(line)
+                                except json.JSONDecodeError:
+                                    continue
+                                if event.get("error"):
+                                    raise RuntimeError(
+                                        f"Ollama error: {event['error']}"
+                                    )
+                                token = event.get("response", "")
+                                if token:
+                                    text_parts.append(token)
+                                    streamed_chars += len(token)
+                                    self._sse_text("delta", token)
+                                if event.get("done"):
+                                    break
+                    except requests.RequestException as exc:
+                        raise RuntimeError(
+                            f"Could not reach Ollama at "
+                            f"{chat.OLLAMA_HOST}. Is it running? ({exc})"
+                        ) from exc
+                    summary = "".join(text_parts).strip()
+                    if not summary:
+                        continue
+                    words = len(summary.split())
+                    total_words += words
+                    self._sse(
+                        "item",
+                        {
+                            "index": index,
+                            "total": total,
+                            "title": title,
+                            "published": str(
+                                item.get("published") or ""
+                            ),
+                            "link": str(
+                                story.get("link")
+                                or item.get("link")
+                                or ""
+                            ),
+                            "offset": start_offset,
+                            "words": words,
+                        },
+                    )
+                    if index < total:
+                        self._sse_text("delta", "\n\n")
+                        streamed_chars += 2
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            self._sse(
+                "done",
+                {
+                    "mode": "cnn",
+                    "stories": total,
+                    "words": total_words,
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse(
+                    "error",
+                    {"message": f"Local radio station failed: {exc}"},
+                )
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
+    def _handle_local_radio_station(self, payload: dict) -> None:
+        """Stream a 400-word bulletin or the CNN top-20 radio rundown.
+
+        With a topic, the top two Google News stories are summarized into one
+        bulletin. In CNN mode (no topic or mode=cnn), the top twenty /news cnn
+        stories are summarized one by one at 150 words each.
+        """
+        requested_mode = str(payload.get("mode") or "").strip().lower()
+        requested_topic = " ".join(
+            str(payload.get("topic") or "").split()
+        )
+        if requested_mode == "cnn" or (
+            not requested_mode and not requested_topic
+        ):
+            self._handle_local_radio_station_cnn(payload)
+            return
+        self._begin_sse()
+        try:
+            topic = requested_topic
             if not topic:
                 raise ValueError("Missing topic")
             self._sse("meta", {"topic": topic})
@@ -673,7 +941,8 @@ class HandlerCommandsCMixin:
                 )
             self._sse_text(
                 "log",
-                "[local_radio_station: loading the top five articles…]",
+                f"[local_radio_station: loading the top "
+                f"{LOCAL_RADIO_STATION_LIMIT} articles…]",
             )
             stories = self._ai_news_podcast_stories({"stories": items})
             if not stories:
@@ -681,7 +950,7 @@ class HandlerCommandsCMixin:
                     "No article content was available for the bulletin."
                 )
             source = self._ai_news_podcast_source(stories)
-            voices = _radio_voice_defaults()
+            profile = _radio_voice_profile()
             self._sse_text(
                 "log",
                 "[local_radio_station: writing the radio bulletin…]",
@@ -691,7 +960,12 @@ class HandlerCommandsCMixin:
                 {
                     "topic": topic,
                     "model": LOCAL_RADIO_STATION_MODEL,
-                    "voices": voices,
+                    "voice": profile["male"],
+                    "voices": {
+                        "male": profile["male"],
+                        "female": profile["female"],
+                    },
+                    "speed": profile["speed"],
                     "stories": len(stories),
                     "titles": [
                         story.get("title", "") for story in stories
@@ -1381,8 +1655,8 @@ class HandlerCommandsCMixin:
 from .article import _article_source_section, _load_article_chunks
 from .code import LINE_EXPLAIN_NUM_CTX, LINE_EXPLAIN_PROMPT, MAX_LINE_EXPLAIN_CODE_CHARS, MAX_SNIPPET_QUESTION_CODE_CHARS, SNIPPET_QUESTION_NUM_CTX, SNIPPET_QUESTION_PROMPT
 from .config import CODE_GENERATION_MODEL
-from .core import SCRIPT_DIR, _podcast_voice_defaults, _radio_voice_defaults
-from .local_radio_station import LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
+from .core import SCRIPT_DIR, _podcast_voice_defaults, _radio_voice_profile
+from .local_radio_station import LOCAL_RADIO_CNN_LIMIT, LOCAL_RADIO_CNN_NUM_PREDICT, LOCAL_RADIO_CNN_PROMPT, LOCAL_RADIO_CNN_SOURCE, LOCAL_RADIO_CNN_WORDS, LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, ENGLISH_CORNER_DISABLED_VALUES, _load_english_corner_settings, _save_english_corner_settings, english_corner_vocabulary
 from .mathtutor import _mathtutor_latest_session, _mathtutor_load_session, _mathtutor_public_session
 from .news import _article_title_from_url, fetch_news_article

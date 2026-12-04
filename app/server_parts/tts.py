@@ -29,10 +29,20 @@ KOKORO_SYNTH_LOCK = threading.Lock()
 def _tts_voice(override: str = "") -> str:
     return _clean_voice_name(override) or os.environ.get("TTS_VOICE", "").strip()
 
-def _tts_cache_path(text: str, voice: str = "") -> Path:
+
+def _tts_speed(value=None) -> float:
+    """Normalize a playback-speed multiplier for every local TTS engine."""
+    try:
+        speed = float(value) if value not in (None, "") else 1.0
+    except (TypeError, ValueError):
+        speed = 1.0
+    return min(2.0, max(0.5, speed))
+
+
+def _tts_cache_path(text: str, voice: str = "", speed: float = 1.0) -> Path:
     voice = _tts_voice(voice) or os.environ.get("KOKORO_VOICE", "").strip()
     digest = hashlib.sha256(
-        f"{TTS_ENGINE}\0{voice}\0{text}".encode("utf-8")
+        f"{TTS_ENGINE}\0{voice}\0{_tts_speed(speed):.3f}\0{text}".encode("utf-8")
     ).hexdigest()
     return TTS_CACHE_DIR / f"{digest}.wav"
 
@@ -40,7 +50,9 @@ def _tts_key_lock(key: str) -> threading.Lock:
     with TTS_CACHE_LOCK:
         return TTS_KEY_LOCKS.setdefault(key, threading.Lock())
 
-def _synthesize_kokoro(text: str, out_path: Path, voice: str = "") -> None:
+def _synthesize_kokoro(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
     """Render one paragraph with the local Kokoro pipeline from the research."""
     global KOKORO_PIPELINE
     try:
@@ -60,7 +72,9 @@ def _synthesize_kokoro(text: str, out_path: Path, voice: str = "") -> None:
     # The pipeline owns a single model instance; serialize inference when the
     # browser prefetches the next paragraph concurrently.
     with KOKORO_SYNTH_LOCK:
-        for _graphemes, _phonemes, audio in pipeline(text, voice=voice):
+        for _graphemes, _phonemes, audio in pipeline(
+            text, voice=voice, speed=_tts_speed(speed)
+        ):
             samples = np.asarray(audio, dtype=np.float32).reshape(-1)
             if samples.size:
                 parts.append(samples)
@@ -74,7 +88,9 @@ def _synthesize_kokoro(text: str, out_path: Path, voice: str = "") -> None:
         wav.setframerate(24_000)
         wav.writeframes(pcm.tobytes())
 
-def _synthesize_macos(text: str, out_path: Path, voice: str = "") -> None:
+def _synthesize_macos(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
     executable = shutil.which("say")
     if not executable:
         raise RuntimeError("macOS 'say' is not available")
@@ -84,6 +100,8 @@ def _synthesize_macos(text: str, out_path: Path, voice: str = "") -> None:
         str(out_path),
         "--file-format=WAVE",
         "--data-format=LEI16@22050",
+        "-r",
+        str(max(80, round(175 * _tts_speed(speed)))),
     ]
     voice = _tts_voice(voice)
     if voice:
@@ -97,11 +115,19 @@ def _synthesize_macos(text: str, out_path: Path, voice: str = "") -> None:
         timeout=120,
     )
 
-def _synthesize_espeak(text: str, out_path: Path, voice: str = "") -> None:
+def _synthesize_espeak(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
     executable = shutil.which("espeak-ng") or shutil.which("espeak")
     if not executable:
         raise RuntimeError("espeak-ng/espeak is not available")
-    command = [executable, "-w", str(out_path)]
+    command = [
+        executable,
+        "-w",
+        str(out_path),
+        "-s",
+        str(max(80, round(175 * _tts_speed(speed)))),
+    ]
     voice = _tts_voice(voice)
     if voice:
         command.extend(["-v", voice])
@@ -114,13 +140,15 @@ def _synthesize_espeak(text: str, out_path: Path, voice: str = "") -> None:
         timeout=120,
     )
 
-def _synthesize_to_file(text: str, out_path: Path, voice: str = "") -> None:
+def _synthesize_to_file(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
     engine = TTS_ENGINE
     errors: list[str] = []
 
     if engine in {"auto", "kokoro"}:
         try:
-            _synthesize_kokoro(text, out_path, voice)
+            _synthesize_kokoro(text, out_path, voice, speed)
             return
         except Exception as exc:
             errors.append(f"kokoro: {exc}")
@@ -130,14 +158,14 @@ def _synthesize_to_file(text: str, out_path: Path, voice: str = "") -> None:
     if engine in {"auto", "say"}:
         if sys.platform == "darwin" or engine == "say":
             try:
-                _synthesize_macos(text, out_path, voice)
+                _synthesize_macos(text, out_path, voice, speed)
                 return
             except Exception as exc:
                 errors.append(f"say: {exc}")
 
     if engine in {"auto", "espeak"}:
         try:
-            _synthesize_espeak(text, out_path, voice)
+            _synthesize_espeak(text, out_path, voice, speed)
             return
         except Exception as exc:
             errors.append(f"espeak: {exc}")
@@ -187,7 +215,7 @@ def _keepalive_watchdog() -> None:
                 # The watchdog is best-effort; a stopped Ollama simply retries.
                 pass
 
-def synthesize_speech(text: str, voice: str = "") -> bytes:
+def synthesize_speech(text: str, voice: str = "", speed: float = 1.0) -> bytes:
     """Return a cached WAV for one article paragraph, synthesizing if needed."""
     text = " ".join(str(text or "").split())
     if not text:
@@ -197,9 +225,10 @@ def synthesize_speech(text: str, voice: str = "") -> bytes:
             f"That paragraph is too long to read aloud (limit "
             f"{TTS_MAX_CHARS:,} characters)."
         )
+    speed = _tts_speed(speed)
 
     TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = _tts_cache_path(text, voice)
+    cache_path = _tts_cache_path(text, voice, speed)
     with _tts_key_lock(cache_path.name):
         try:
             cached = cache_path.read_bytes()
@@ -212,7 +241,7 @@ def synthesize_speech(text: str, voice: str = "") -> bytes:
             f".{cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.wav"
         )
         try:
-            _synthesize_to_file(text, temp_path, voice)
+            _synthesize_to_file(text, temp_path, voice, speed)
             if not temp_path.exists() or temp_path.stat().st_size <= 44:
                 raise RuntimeError("The text-to-speech engine produced no audio")
             os.replace(temp_path, cache_path)

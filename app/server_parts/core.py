@@ -208,28 +208,38 @@ def _podcast_voice_defaults() -> dict[str, str]:
         ),
     }
 
-def _radio_voice_defaults() -> dict[str, str]:
-    """Pick a male and a female voice for the local radio station.
+def _radio_voice_profile() -> dict[str, object]:
+    """Pick the male/female KCBS-style news-host voices and a brisk pace.
 
-    Kokoro uses an American male/female pair, while the macOS ``say`` and
-    espeak fallbacks use voices that ship with those engines. Environment
-    overrides let the voices be changed without code changes.
+    /local_radio_station alternates one male and one female host with a
+    similar energetic style. The speed is a multiplier understood by every
+    local TTS engine (1.0 is the engine's normal pace); the default is faster
+    than conversation for the brisk, professional delivery of a KCBS
+    talk-show and traffic-news host.
     """
     if _module_available("kokoro") and _module_available("numpy"):
-        male, female = "am_michael", "af_heart"
+        male, female = "am_fenrir", "af_bella"
     elif shutil.which("say"):
         male, female = "Daniel", "Samantha"
     elif shutil.which("espeak-ng") or shutil.which("espeak"):
         male, female = "en-us+m3", "en-us+f3"
     else:
         male, female = "", ""
+    try:
+        speed = float(os.environ.get("LOCAL_RADIO_SPEED", "1.27"))
+    except ValueError:
+        speed = 1.27
+    speed = min(2.0, max(0.5, speed))
+    male = (
+        os.environ.get("LOCAL_RADIO_MALE_VOICE")
+        or os.environ.get("LOCAL_RADIO_VOICE")
+        or male
+    )
+    female = os.environ.get("LOCAL_RADIO_FEMALE_VOICE") or female
     return {
-        "male": _clean_voice_name(
-            os.environ.get("LOCAL_RADIO_MALE_VOICE", male)
-        ),
-        "female": _clean_voice_name(
-            os.environ.get("LOCAL_RADIO_FEMALE_VOICE", female)
-        ),
+        "male": _clean_voice_name(male),
+        "female": _clean_voice_name(female),
+        "speed": speed,
     }
 
 
