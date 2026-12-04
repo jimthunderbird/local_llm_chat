@@ -3,6 +3,12 @@ main_chat_model: ollama local model ornith-1.5:35b
 session_dir: {directory_of_this_prompt}/../.chat/session
 
 task (completed) {
+  when asking a previous, always compare the current question with the previous question:
+  - if the current question is a follow-up question, convert the question based on the context and ask the final modified question
+  - if the current question is different from the prevous question, override the context with the context around the current question
+}
+
+task (completed) {
   - do not need to get 5 sources because the question will be sent directly to keenable
   - do not stream the thought process anymore, just stream the answer from keenable is ok
 }

@@ -46,18 +46,26 @@ class HandlerKeenableMixin:
     def _run_keenable_chat_answer(self, question: str) -> None:
         """Answer an ordinary Online question directly from Keenable.
 
-        prompts/chatgpt_like_experience.prompt task.refactor.using_keenable:
-        do not run question analysis, do not generate related questions, and
-        treat Keenable as the single source of truth. The direct Online path
-        also skips the progress log: it sends the question to Keenable and
-        streams only the final answer.
+        prompts/chatgpt_like_experience.prompt:
+        - compare each question with the previous one;
+        - rewrite a follow-up into a standalone question using the context;
+        - reset to the current question's own context when it is unrelated;
+        - keep Keenable as the single source of truth and stream only the
+          answer, without a progress log.
         """
+        state = self.state
         question = " ".join(str(question or "").split())
         if not question:
             return
+        resolved = question
+        if state.conversation:
+            # resolve_question() compares the new question with the previous
+            # turns, rewrites follow-ups, and clears stale context when the
+            # new question belongs to a different topic.
+            resolved = state.resolve_question(question).question
         self._stream_keenable_answer(
             question,
-            question,
+            resolved,
             "",
             num_results=KEENABLE_CHAT_SEARCH_RESULTS,
             show_progress=False,
