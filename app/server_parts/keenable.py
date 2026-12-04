@@ -299,28 +299,34 @@ def _parse_search_payload(text: str, limit: int) -> list[dict]:
 
 def keenable_web_search(
     question: str,
-    num_results: int = KEENABLE_SEARCH_RESULTS,
+    num_results: int | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> list[dict]:
-    """Search the web through Keenable's ``search_web_pages`` tool."""
+    """Search the web through Keenable's ``search_web_pages`` tool.
+
+    When ``num_results`` is omitted, the request does not send a
+    ``max_results`` value and Keenable decides how many sources to return.
+    """
     question = " ".join(str(question or "").split())
     if not question:
         return []
-    num_results = max(1, min(int(num_results), 10))
+    # Keenable accepts 1-50; keep the parser ready for all of them when the
+    # caller lets the server decide.
+    parse_limit = 50
+    arguments = {
+        "query": question,
+        "output_format": "json",
+    }
+    if num_results is not None:
+        parse_limit = max(1, min(int(num_results), 50))
+        arguments["max_results"] = parse_limit
     if on_progress is not None:
         on_progress(
             f"[keenable: searching the web for {question!r} with "
             "search_web_pages]"
         )
     try:
-        result = _keenable_call_tool(
-            "search_web_pages",
-            {
-                "query": question,
-                "max_results": num_results,
-                "output_format": "json",
-            },
-        )
+        result = _keenable_call_tool("search_web_pages", arguments)
     except KeenableMCPError:
         raise
     except Exception as exc:
@@ -332,12 +338,12 @@ def keenable_web_search(
         message = _content_text(result) or "Keenable MCP returned an error."
         raise KeenableMCPError(message)
     text = _content_text(result)
-    cards = _parse_search_payload(text, num_results)
+    cards = _parse_search_payload(text, parse_limit)
     if not cards:
         structured = result.get("structuredContent")
         if isinstance(structured, dict):
             cards = _parse_search_payload(
-                json.dumps(structured, ensure_ascii=False), num_results
+                json.dumps(structured, ensure_ascii=False), parse_limit
             )
     if on_progress is not None:
         on_progress(f"[keenable: received {len(cards)} source(s)]")

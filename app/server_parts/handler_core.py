@@ -798,7 +798,6 @@ class HandlerCoreMixin:
                     location=location,
                     latitude=latitude,
                     longitude=longitude,
-                    limit=1,
                 )
             except ValueError as exc:
                 self._send_error_json(str(exc), 400)

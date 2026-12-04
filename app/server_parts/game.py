@@ -2049,7 +2049,6 @@ def _game_place_web_query(
 
 
 GAME_PLACE_SUMMARY_WORDS = 150
-GAME_PLACE_KEENABLE_RESULTS = 5
 GAME_PLACE_KEENABLE_CONTEXT_CHARS = 24_000
 GAME_PLACE_KEENABLE_CACHE_TTL_SECONDS = 300.0
 GAME_PLACE_KEENABLE_CACHE_MAX_ITEMS = 128
@@ -2072,12 +2071,11 @@ def _game_place_keenable_search(
     value = " ".join(str(query or "").split())
     if not value:
         return []
-    result_limit = (
-        GAME_PLACE_KEENABLE_RESULTS
-        if limit is None
-        else max(1, min(int(limit), 10))
-    )
-    cache_key = (value.casefold(), result_limit)
+    # prompts/games/san_francisco_explorer.prompt task.sources_from_keenable:
+    # let Keenable decide how many sources to return instead of imposing a
+    # fixed five-source cap. A caller may still request a specific limit.
+    result_limit = None if limit is None else max(1, min(int(limit), 50))
+    cache_key = (value.casefold(), result_limit or 0)
     with _GAME_PLACE_KEENABLE_CACHE_LOCK:
         now = time.monotonic()
         cached = _GAME_PLACE_KEENABLE_CACHE.get(cache_key)
@@ -2225,17 +2223,16 @@ def search_game_place_web_search(
     location: str = "",
     latitude: float | None = None,
     longitude: float | None = None,
-    limit: int | None = None,
 ) -> dict:
     """Search Keenable for a place-modal query.
 
     Location is taken from the caller when it already has one, otherwise it
-    is reverse-geocoded from the marker coordinate.
+    is reverse-geocoded from the marker coordinate. The result list is not
+    capped: the modal shows however many sources Keenable returns.
     """
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
-    result_limit = 3 if limit is None else int(limit)
     try:
         cards = _game_place_keenable_search(
             f"tell me about {query}",
@@ -2262,8 +2259,6 @@ def search_game_place_web_search(
                 "published": str(card.get("published") or "").strip(),
             }
         )
-        if len(results) >= max(1, min(result_limit, 10)):
-            break
     primary_url = str(results[0].get("link") or "") if results else ""
     pages = [str(card.get("link") or "").strip() for card in cards]
     images = _game_web_place_images(
