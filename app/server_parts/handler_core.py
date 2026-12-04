@@ -1994,6 +1994,12 @@ class HandlerCoreMixin:
                 return
             self._handle_ai_news_podcast(payload)
             return
+        if parsed.path == "/api/local_radio_station":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_local_radio_station(payload)
+            return
         if parsed.path == "/api/explain_line":
             payload = self._read_json()
             if payload is None:

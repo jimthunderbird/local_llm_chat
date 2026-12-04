@@ -1,0 +1,12 @@
+spec {
+  command: /local_radio_station <topic>
+  voice: alternate between male and female
+  workflow {
+    content: use /googlenews <topic>, get the top 5 news, summarize into 400 words
+    stream the {content}, once the first 20 words arrived, start reading, while reading, the rest of the words will keep streaming at the same time
+  }
+}
+
+task (completed) {
+  take action based on {spec}
+}

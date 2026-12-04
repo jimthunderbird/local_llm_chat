@@ -128,6 +128,7 @@ WEB_COMMANDS = {
     "/game": "play a map explorer game: /game lists the games; /game <game_name> starts one",
     "/medium": "list the latest stories from the Medium author in ~/.medium/username (optionally /medium [count])",
     "/ai_news_podcast": "show the top five stories from the last 12 hours and create a two-voice AI news podcast",
+    "/local_radio_station": "summarize the top five Google News stories for a topic into a 400-word radio bulletin and read it aloud with alternating male and female voices: /local_radio_station <topic>",
     "/gutenberg": "search Project Gutenberg books: /gutenberg search <keywords>; click a book to read it and ask questions",
     "/openlibrary": "search inside Open Library books: /openlibrary search <keywords>",
     "/internet_archive": "search Internet Archive digitized texts and catalogue metadata: /internet_archive <keywords>",
@@ -206,6 +207,31 @@ def _podcast_voice_defaults() -> dict[str, str]:
             os.environ.get("PODCAST_GUEST_VOICE", guest)
         ),
     }
+
+def _radio_voice_defaults() -> dict[str, str]:
+    """Pick a male and a female voice for the local radio station.
+
+    Kokoro uses an American male/female pair, while the macOS ``say`` and
+    espeak fallbacks use voices that ship with those engines. Environment
+    overrides let the voices be changed without code changes.
+    """
+    if _module_available("kokoro") and _module_available("numpy"):
+        male, female = "am_michael", "af_heart"
+    elif shutil.which("say"):
+        male, female = "Daniel", "Samantha"
+    elif shutil.which("espeak-ng") or shutil.which("espeak"):
+        male, female = "en-us+m3", "en-us+f3"
+    else:
+        male, female = "", ""
+    return {
+        "male": _clean_voice_name(
+            os.environ.get("LOCAL_RADIO_MALE_VOICE", male)
+        ),
+        "female": _clean_voice_name(
+            os.environ.get("LOCAL_RADIO_FEMALE_VOICE", female)
+        ),
+    }
+
 
 ARTICLES_CACHE_DIR = chat.ARTICLES_DIR
 NEWS_CACHE_DIR = ARTICLES_CACHE_DIR

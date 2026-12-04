@@ -623,6 +623,154 @@ class HandlerCommandsCMixin:
             except ClientDisconnected:
                 pass
 
+    # ---- SSE: local radio station ------------------------------------
+    def _local_radio_station_items(self, topic: str) -> list[dict]:
+        """Search /googlenews for the topic and keep the first five stories."""
+        words = topic.split()
+        queries = [topic]
+        if len(words) > 1:
+            queries.append(f"{words[0]} * {' '.join(words[1:])}")
+        merged: list[dict] = []
+        seen: set[str] = set()
+        for query in queries:
+            self._sse_text(
+                "log",
+                f"[local_radio_station: searching Google News for "
+                f"{query!r}]",
+            )
+            _start, items = self._collect_googlenews_items(query)
+            for item in items:
+                link = str(item.get("link") or "").strip()
+                title = " ".join(str(item.get("title") or "").split())
+                key = link.rstrip("/") if link else title.casefold()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                merged.append(item)
+                if len(merged) >= LOCAL_RADIO_STATION_LIMIT:
+                    break
+            if len(merged) >= LOCAL_RADIO_STATION_LIMIT:
+                break
+        return merged
+
+    def _handle_local_radio_station(self, payload: dict) -> None:
+        """Stream a 400-word radio bulletin from the top five news stories.
+
+        The browser starts the two-voice text-to-speech playback once roughly
+        twenty words have arrived, so the rest of the bulletin keeps streaming
+        while the first sentences are already being read.
+        """
+        self._begin_sse()
+        try:
+            topic = " ".join(str(payload.get("topic") or "").split())
+            if not topic:
+                raise ValueError("Missing topic")
+            self._sse("meta", {"topic": topic})
+            items = self._local_radio_station_items(topic)
+            if not items:
+                raise RuntimeError(
+                    f"No news stories were found for {topic!r}."
+                )
+            self._sse_text(
+                "log",
+                "[local_radio_station: loading the top five articles…]",
+            )
+            stories = self._ai_news_podcast_stories({"stories": items})
+            if not stories:
+                raise RuntimeError(
+                    "No article content was available for the bulletin."
+                )
+            source = self._ai_news_podcast_source(stories)
+            voices = _radio_voice_defaults()
+            self._sse_text(
+                "log",
+                "[local_radio_station: writing the radio bulletin…]",
+            )
+            self._sse(
+                "start",
+                {
+                    "topic": topic,
+                    "model": LOCAL_RADIO_STATION_MODEL,
+                    "voices": voices,
+                    "stories": len(stories),
+                    "titles": [
+                        story.get("title", "") for story in stories
+                    ],
+                    "target_words": LOCAL_RADIO_STATION_WORDS,
+                },
+            )
+            prompt = LOCAL_RADIO_STATION_PROMPT.format(
+                topic=topic,
+                words=LOCAL_RADIO_STATION_WORDS,
+                source=source,
+            )
+            request = {
+                "model": LOCAL_RADIO_STATION_MODEL,
+                "prompt": prompt,
+                "stream": True,
+                "think": False,
+                "keep_alive": chat.OLLAMA_KEEP_ALIVE,
+                "options": {
+                    "temperature": 0.55,
+                    "num_ctx": LOCAL_RADIO_STATION_NUM_CTX,
+                    "num_predict": LOCAL_RADIO_STATION_NUM_PREDICT,
+                },
+            }
+            text_parts: list[str] = []
+            try:
+                with requests.post(
+                    f"{chat.OLLAMA_HOST}/api/generate",
+                    json=request,
+                    stream=True,
+                    timeout=(10, 1800),
+                ) as response:
+                    response.raise_for_status()
+                    for line in response.iter_lines(decode_unicode=True):
+                        if not line:
+                            continue
+                        try:
+                            event = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if event.get("error"):
+                            raise RuntimeError(
+                                f"Ollama error: {event['error']}"
+                            )
+                        token = event.get("response", "")
+                        if token:
+                            text_parts.append(token)
+                            self._sse_text("delta", token)
+                        if event.get("done"):
+                            break
+            except requests.RequestException as exc:
+                raise RuntimeError(
+                    f"Could not reach Ollama at {chat.OLLAMA_HOST}. "
+                    f"Is it running? ({exc})"
+                ) from exc
+            bulletin = "".join(text_parts).strip()
+            if not bulletin:
+                raise RuntimeError(
+                    "The radio model returned an empty bulletin."
+                )
+            self._sse(
+                "done",
+                {
+                    "stories": len(stories),
+                    "words": len(bulletin.split()),
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse(
+                    "error",
+                    {"message": f"Local radio station failed: {exc}"},
+                )
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
     def _ai_news_podcast_stories(self, payload: dict) -> list[dict]:
         """Normalize the browser's story list and fill in missing bodies."""
         raw_stories = payload.get("stories")
@@ -1233,7 +1381,8 @@ class HandlerCommandsCMixin:
 from .article import _article_source_section, _load_article_chunks
 from .code import LINE_EXPLAIN_NUM_CTX, LINE_EXPLAIN_PROMPT, MAX_LINE_EXPLAIN_CODE_CHARS, MAX_SNIPPET_QUESTION_CODE_CHARS, SNIPPET_QUESTION_NUM_CTX, SNIPPET_QUESTION_PROMPT
 from .config import CODE_GENERATION_MODEL
-from .core import SCRIPT_DIR, _podcast_voice_defaults
+from .core import SCRIPT_DIR, _podcast_voice_defaults, _radio_voice_defaults
+from .local_radio_station import LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, ENGLISH_CORNER_DISABLED_VALUES, _load_english_corner_settings, _save_english_corner_settings, english_corner_vocabulary
 from .mathtutor import _mathtutor_latest_session, _mathtutor_load_session, _mathtutor_public_session
 from .news import _article_title_from_url, fetch_news_article
