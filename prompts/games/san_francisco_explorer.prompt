@@ -3,6 +3,11 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.do_not_list_sources (completed) {
+  in the "From Keenable" section:
+  do not list the sources!
+}
+
 task.sources_from_keenable (completed) {
   in the "From Keenable" section:
   - is that right that the keenable search only have 5 sources? can we just send the question over to keenable regardless of the number of sources

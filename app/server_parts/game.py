@@ -2135,18 +2135,6 @@ def _game_place_keenable_context(cards: list[dict]) -> str:
     return "\n\n".join(blocks) or "(no search results)"
 
 
-def _game_place_keenable_sources(cards: list[dict]) -> str:
-    """Return the numbered Keenable source list appended to the summary."""
-    if not cards:
-        return ""
-    lines = ["Sources:"]
-    for index, card in enumerate(cards, start=1):
-        title = " ".join(str(card.get("title") or "").split()) or "source"
-        link = str(card.get("link") or "").strip()
-        lines.append(f"{index}. {title} — {link}" if link else f"{index}. {title}")
-    return "\n".join(lines)
-
-
 def _cap_summary_words(text: str, max_words: int = GAME_PLACE_SUMMARY_WORDS) -> str:
     """Trim a summary to at most ``max_words``, ending at a sentence boundary."""
     original = str(text or "").strip()
@@ -2204,9 +2192,8 @@ def search_game_place_summary(
             f"Keenable summary generation failed: {exc}"
         ) from exc
     summary = _cap_summary_words(answer)
-    sources = _game_place_keenable_sources(cards)
-    if sources:
-        summary = summary + "\n\n" + sources
+    # prompts/games/san_francisco_explorer.prompt task.do_not_list_sources:
+    # the "From Keenable" section shows only the summary, not a source list.
     return {
         "query": query,
         "place_name": name,

@@ -22280,21 +22280,13 @@ function renderGamePlaceWebSearch(item) {
   } else if (item.webSearchLoading) {
     note.textContent = "searching…";
   } else if (item.webSearchFetched) {
-    const first = results[0];
-    if (first?.link) {
-      note.appendChild(
-        gamePlaceSourceLink(
-          first.link,
-          String(first.site || first.title || "Open result").trim()
-        )
-      );
-    } else {
-      note.textContent = results.length
-        ? "1 result"
-        : (item.webSearchSummary || item.webSearchSummaryLoading
-          ? "summary"
-          : "no results");
-    }
+    // prompts/games/san_francisco_explorer.prompt task.do_not_list_sources:
+    // the "From Keenable" header must not point at or list its sources.
+    note.textContent = item.webSearchSummary
+      || item.webSearchSummaryLoading
+      || results.length
+      ? "summary"
+      : "no results";
   } else {
     note.textContent = "not loaded";
   }
