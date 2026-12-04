@@ -981,6 +981,17 @@ class HandlerCoreMixin:
             query = (params.get("q") or [""])[0]
             self._send_json({"items": self._autocomplete(kind, query)})
             return
+        if path == "/api/code_review_graph/browse":
+            params = parse_qs(parsed.query)
+            target = (params.get("path") or [""])[0].strip()
+            show_all = (params.get("show_all") or ["0"])[0].lower() in {
+                "1",
+                "true",
+                "yes",
+                "on",
+            }
+            self._handle_code_review_graph_browse(target, show_all)
+            return
         if path == "/api/changelog_file":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2091,6 +2102,32 @@ class HandlerCoreMixin:
                 return
             self._handle_rust_university_chat(
                 question, payload.get("history")
+            )
+            return
+        if parsed.path == "/api/code_review_graph/prepare":
+            payload = self._read_json()
+            if payload is None:
+                return
+            repo_path = str(payload.get("repo_path") or "").strip()
+            if not repo_path:
+                self._send_error_json("Missing codebase folder", 400)
+                return
+            self._handle_code_review_graph_prepare(repo_path)
+            return
+        if parsed.path == "/api/code_review_graph/chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            repo_path = str(payload.get("repo_path") or "").strip()
+            question = str(payload.get("question") or "").strip()
+            if not repo_path:
+                self._send_error_json("Missing codebase folder", 400)
+                return
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_code_review_graph_chat(
+                repo_path, question, payload.get("history")
             )
             return
         if parsed.path == "/api/game_collect_object":

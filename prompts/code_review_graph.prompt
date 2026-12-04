@@ -1,0 +1,21 @@
+knowlege {
+  about: A local code knowledge graph that gives AI coding tools precise review context over MCP.
+  github: https://github.com/tirth8205/code-review-graph
+}
+
+answer_model: ollama local model flint:40b
+
+spec {
+  create command: code_review_graph {
+    - learn from {knowlege}, set up code-review-graph to that user can ask a question about the the codebase
+    once enter:
+    - show a file chooser to allow user to choose a target codebase
+    - show a modal to allow me to ask a question on the chosen codebase
+    - the answer should be produced by {answer_model} 
+    - we should remember the location of the last opened target codebase in the file chooser
+  } 
+}
+
+task (completed) {
+  take action according to {spec}
+}

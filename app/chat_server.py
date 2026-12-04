@@ -253,6 +253,7 @@ from server_parts.handler_google_ai_search import HandlerGoogleAISearchMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
 from server_parts.handler_rust_university import HandlerRustUniversityMixin
 from server_parts.handler_web_fetch_mcp import HandlerWebFetchMCPMixin
+from server_parts.handler_code_review_graph import HandlerCodeReviewGraphMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
 from server_parts.article import _iterative_paragraph_chunks
@@ -284,6 +285,7 @@ class ChatRequestHandler(
     HandlerClaudeUniversityMixin,
     HandlerRustUniversityMixin,
     HandlerWebFetchMCPMixin,
+    HandlerCodeReviewGraphMixin,
     HandlerSatMixin,
     HandlerSystemDesignMixin,
     BaseHTTPRequestHandler,

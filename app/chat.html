@@ -3850,7 +3850,7 @@
     user-select: none;
   }
   .video-chat-head .video-action-title { flex: 1; }
-  #video-chat-close, #news-chat-close, #rust-university-close {
+  #video-chat-close, #news-chat-close, #rust-university-close, #crg-chat-close {
     background: transparent;
     border: 0;
     color: var(--dim);
@@ -3859,7 +3859,7 @@
     cursor: pointer;
     padding: 0 2px;
   }
-  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover { color: var(--text); }
+  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover, #crg-chat-close:hover { color: var(--text); }
   .video-chat-messages {
     display: flex;
     flex-direction: column;
@@ -3920,7 +3920,7 @@
     padding: 9px 11px 11px;
     border-top: 1px solid #223344;
   }
-  #video-chat-input, #news-chat-input, #rust-university-input {
+  #video-chat-input, #news-chat-input, #rust-university-input, #crg-chat-input {
     flex: 1;
     min-height: 42px;
     max-height: 130px;
@@ -3934,8 +3934,8 @@
     font-size: 12px;
     line-height: 1.4;
   }
-  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus { outline: 1px solid var(--accent-2); }
-  #video-chat-send, #news-chat-send, #rust-university-send {
+  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus, #crg-chat-input:focus { outline: 1px solid var(--accent-2); }
+  #video-chat-send, #news-chat-send, #rust-university-send, #crg-chat-send {
     flex: 0 0 auto;
     background: #142334;
     color: var(--text);
@@ -3946,8 +3946,8 @@
     font-size: 12px;
     cursor: pointer;
   }
-  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
-  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled { opacity: .65; cursor: wait; }
+  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled), #crg-chat-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled, #crg-chat-send:disabled { opacity: .65; cursor: wait; }
   .video-player {
     position: relative;
     width: 100%;
@@ -4232,6 +4232,166 @@
     border-color: #2f6f4f;
     color: #c9f2d9;
   }
+  #crg-chooser {
+    position: fixed;
+    inset: 0;
+    z-index: 92;
+    background: rgba(2, 6, 10, .82);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  #crg-chooser[hidden] { display: none; }
+  .crg-chooser-card {
+    width: min(900px, 96vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    background: #0d151e;
+    border: 1px solid #2b4056;
+    border-radius: 10px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.7);
+    overflow: hidden;
+  }
+  .crg-chooser-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    background: #101b26;
+    border-bottom: 1px solid #223344;
+    user-select: none;
+  }
+  .crg-chooser-title {
+    flex: 1;
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 14px;
+  }
+  #crg-chooser-close {
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 3px;
+  }
+  #crg-chooser-close:hover { color: var(--text); }
+  .crg-chooser-body {
+    padding: 14px 16px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .crg-path-row { display: flex; align-items: center; gap: 7px; }
+  .crg-path-row button,
+  .crg-chooser-actions button {
+    background: #142334;
+    color: var(--text);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 6px 11px;
+    font-family: var(--mono);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .crg-path-row button:hover,
+  .crg-chooser-actions button:hover { border-color: var(--accent-2); }
+  #crg-path-input {
+    flex: 1;
+    min-width: 0;
+    background: #09111a;
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 7px 9px;
+  }
+  #crg-path-input:focus {
+    outline: none;
+    border-color: var(--accent-2);
+  }
+  .crg-shortcuts { display: flex; flex-wrap: wrap; gap: 7px; }
+  .crg-shortcut {
+    background: #12202e;
+    border: 1px solid #2d4760;
+    border-radius: 999px;
+    color: #cfe0ef;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .crg-shortcut:hover { border-color: var(--accent-2); color: #fff; }
+  .crg-dir-list {
+    flex: 1;
+    min-height: 180px;
+    max-height: 48vh;
+    overflow-y: auto;
+    border: 1px solid #223344;
+    border-radius: 6px;
+    background: #0a121a;
+  }
+  .crg-dir-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid #172635;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 8px 10px;
+    cursor: pointer;
+  }
+  .crg-dir-row:hover { background: #132334; }
+  .crg-dir-icon { color: var(--accent); flex: none; }
+  .crg-dir-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .crg-chooser-status {
+    color: var(--dim);
+    font-size: 11.5px;
+    min-height: 1.2em;
+    word-break: break-word;
+  }
+  .crg-chooser-actions {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 16px 14px;
+    border-top: 1px solid #223344;
+  }
+  .crg-show-all {
+    color: var(--dim);
+    font-size: 11.5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    user-select: none;
+  }
+  .crg-chooser-actions .grow { flex: 1; }
+  #crg-select { border-color: #2f6f4f; color: #c9f2d9; }
+  .crg-chat-status {
+    color: var(--dim);
+    font-size: 11.5px;
+    padding: 7px 11px 0;
+    min-height: 1.2em;
+    line-height: 1.45;
+    word-break: break-word;
+  }
+  .crg-chat-status.error { color: var(--warn); }
   .news-translate { flex: 0 0 auto; margin-top: 2px; }
   .news-tts {
     flex: 0 0 auto;
@@ -6542,6 +6702,52 @@
   </form>
 </div>
 
+<div id="crg-chooser" hidden>
+  <div class="crg-chooser-card" role="dialog" aria-modal="true" aria-labelledby="crg-chooser-title">
+    <div class="crg-chooser-head">
+      <div id="crg-chooser-title" class="crg-chooser-title">Choose a codebase</div>
+      <button id="crg-chooser-close" type="button" title="Close (Esc)">×</button>
+    </div>
+    <div class="crg-chooser-body">
+      <div class="crg-path-row">
+        <button id="crg-up" type="button" title="Parent folder">↑</button>
+        <input id="crg-path-input" type="text" spellcheck="false"
+               autocomplete="off" aria-label="Folder path">
+        <button id="crg-go" type="button">Go</button>
+      </div>
+      <div id="crg-shortcuts" class="crg-shortcuts"></div>
+      <div id="crg-dir-list" class="crg-dir-list" role="listbox"
+           aria-label="Folders"></div>
+      <div id="crg-chooser-status" class="crg-chooser-status"></div>
+    </div>
+    <div class="crg-chooser-actions">
+      <label class="crg-show-all">
+        <input id="crg-show-all" type="checkbox">
+        Show hidden and build folders
+      </label>
+      <span class="grow"></span>
+      <button id="crg-cancel" type="button">Cancel</button>
+      <button id="crg-select" type="button">Use this folder</button>
+    </div>
+  </div>
+</div>
+
+<div id="crg-chat" class="video-chat" hidden>
+  <div class="video-chat-head">
+    <span id="crg-chat-title" class="video-action-title">Code Review Graph</span>
+    <button id="crg-chat-close" type="button" title="Close chat">×</button>
+  </div>
+  <div id="crg-chat-status" class="crg-chat-status">Choose a codebase folder to build the graph.</div>
+  <div id="crg-chat-messages" class="video-chat-messages">
+    <div class="video-chat-empty">Ask a question about the selected codebase.</div>
+  </div>
+  <div class="video-chat-compose">
+    <textarea id="crg-chat-input" rows="2"
+              placeholder="Ask about this codebase… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="crg-chat-send" type="button">Send</button>
+  </div>
+</div>
+
 <div id="line-help-panel" hidden>
   <div class="line-help-card" role="dialog" aria-modal="true" aria-labelledby="line-help-title">
     <div class="line-help-head">
@@ -6801,6 +7007,24 @@ const rustUniversityMessagesEl = $("#rust-university-messages");
 const rustUniversityInputEl = $("#rust-university-input");
 const rustUniversitySendEl = $("#rust-university-send");
 const rustUniversityCloseEl = $("#rust-university-close");
+const crgChooserEl = $("#crg-chooser");
+const crgChooserCloseEl = $("#crg-chooser-close");
+const crgPathInputEl = $("#crg-path-input");
+const crgUpEl = $("#crg-up");
+const crgGoEl = $("#crg-go");
+const crgShortcutsEl = $("#crg-shortcuts");
+const crgDirListEl = $("#crg-dir-list");
+const crgChooserStatusEl = $("#crg-chooser-status");
+const crgShowAllEl = $("#crg-show-all");
+const crgSelectEl = $("#crg-select");
+const crgCancelEl = $("#crg-cancel");
+const crgChatEl = $("#crg-chat");
+const crgChatTitleEl = $("#crg-chat-title");
+const crgChatStatusEl = $("#crg-chat-status");
+const crgChatMessagesEl = $("#crg-chat-messages");
+const crgChatInputEl = $("#crg-chat-input");
+const crgChatSendEl = $("#crg-chat-send");
+const crgChatCloseEl = $("#crg-chat-close");
 const videoSummaryLoadingEl = $("#video-summary-loading");
 const videoSummaryErrorEl = $("#video-summary-error");
 const videoSummaryContentEl = $("#video-summary-content");
@@ -17754,6 +17978,477 @@ rustUniversityMessagesEl?.addEventListener("click", (event) => {
   );
 });
 
+/* ------------------------------------------------------------------ *
+ *  Code Review Graph
+ *
+ *  /code_review_graph first opens a server-backed folder chooser. After a
+ *  codebase is selected, the large chat modal hosts questions against a
+ *  code-review-graph database built under .chat/code_review_graph.
+ * ------------------------------------------------------------------ */
+let crgChooserPath = "";
+let crgChooserParent = "";
+let crgChooserBusy = false;
+const CRG_LAST_REPO_STORAGE_KEY =
+  "personal_chatbot_code_review_graph_last_repo_v1";
+let crgChatGeneration = 0;
+let crgChatController = null;
+let crgChatReady = false;
+let crgChatBusy = false;
+let crgChatHistory = [];
+let crgChatRepoPath = "";
+
+function crgBasename(path) {
+  const parts = String(path || "").split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] || path || "codebase";
+}
+
+function crgLoadLastRepoPath() {
+  try {
+    return String(
+      window.localStorage.getItem(CRG_LAST_REPO_STORAGE_KEY) || ""
+    ).trim();
+  } catch {
+    return "";
+  }
+}
+
+function crgSaveLastRepoPath(path) {
+  const value = String(path || "").trim();
+  if (!value) return;
+  try {
+    window.localStorage.setItem(CRG_LAST_REPO_STORAGE_KEY, value);
+  } catch { /* storage can be unavailable */ }
+}
+
+function crgSetChooserStatus(text) {
+  if (crgChooserStatusEl) crgChooserStatusEl.textContent = String(text || "");
+}
+
+function crgSetChatStatus(text, isError = false) {
+  if (!crgChatStatusEl) return;
+  crgChatStatusEl.textContent = String(text || "");
+  crgChatStatusEl.classList.toggle("error", Boolean(isError));
+}
+
+function crgRenderShortcuts(shortcuts) {
+  if (!crgShortcutsEl) return;
+  crgShortcutsEl.textContent = "";
+  for (const item of Array.isArray(shortcuts) ? shortcuts : []) {
+    const path = String(item?.path || "").trim();
+    if (!path) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "crg-shortcut";
+    button.textContent = String(item?.name || path);
+    button.title = path;
+    button.addEventListener("click", () => loadCrgDirectory(path));
+    crgShortcutsEl.appendChild(button);
+  }
+}
+
+function crgRenderDirectories(data) {
+  if (!crgDirListEl) return;
+  const directories = Array.isArray(data?.directories) ? data.directories : [];
+  crgDirListEl.textContent = "";
+  if (!directories.length) {
+    const empty = document.createElement("div");
+    empty.className = "crg-chooser-status";
+    empty.textContent = "No child folders here. Use this folder or go up.";
+    crgDirListEl.appendChild(empty);
+    return;
+  }
+  for (const entry of directories) {
+    const path = String(entry?.path || "").trim();
+    if (!path) continue;
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "crg-dir-row";
+    row.setAttribute("role", "option");
+    row.title = path;
+    const icon = document.createElement("span");
+    icon.className = "crg-dir-icon";
+    icon.textContent = "▸";
+    const name = document.createElement("span");
+    name.className = "crg-dir-name";
+    name.textContent = String(entry?.name || crgBasename(path));
+    row.append(icon, name);
+    row.addEventListener("click", () => loadCrgDirectory(path));
+    crgDirListEl.appendChild(row);
+  }
+  if (data?.truncated) {
+    const note = document.createElement("div");
+    note.className = "crg-chooser-status";
+    note.textContent = `Showing ${directories.length} of ${data.total} folders. Type a path to go directly.`;
+    crgDirListEl.appendChild(note);
+  }
+}
+
+async function loadCrgDirectory(path) {
+  if (crgChooserBusy) return;
+  crgChooserBusy = true;
+  const showAll = Boolean(crgShowAllEl?.checked);
+  const params = new URLSearchParams();
+  params.set("path", String(path || ""));
+  params.set("show_all", showAll ? "1" : "0");
+  crgSetChooserStatus("Loading folders…");
+  if (crgDirListEl) crgDirListEl.textContent = "";
+  try {
+    const response = await fetch(
+      `/api/code_review_graph/browse?${params.toString()}`,
+      { cache: "no-store" }
+    );
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    crgChooserPath = String(data?.path || "");
+    crgChooserParent = String(data?.parent || "");
+    if (crgPathInputEl) crgPathInputEl.value = crgChooserPath;
+    crgRenderShortcuts(data?.shortcuts);
+    crgRenderDirectories(data);
+    crgSetChooserStatus(
+      data?.truncated
+        ? "Path list truncated; type a full path to navigate directly."
+        : ""
+    );
+  } catch (error) {
+    crgSetChooserStatus(
+      `Could not open folder: ${error?.message || String(error)}`
+    );
+  } finally {
+    crgChooserBusy = false;
+  }
+}
+
+function openCodeReviewGraphChooser(startPath = "") {
+  if (!crgChooserEl) return;
+  crgChooserEl.hidden = false;
+  if (crgShowAllEl) crgShowAllEl.checked = false;
+  crgChooserPath = "";
+  crgChooserParent = "";
+  // Reopen where the last selected codebase lives so the common choice is
+  // one click away instead of starting at the home directory every time.
+  const initialPath = String(startPath || "").trim()
+    || crgLoadLastRepoPath();
+  loadCrgDirectory(initialPath);
+  window.setTimeout(() => {
+    crgPathInputEl?.focus({ preventScroll: true });
+    crgPathInputEl?.select();
+  }, 0);
+}
+
+function closeCodeReviewGraphChooser() {
+  if (crgChooserEl) crgChooserEl.hidden = true;
+}
+
+function crgChatClearMessages() {
+  if (!crgChatMessagesEl) return;
+  crgChatMessagesEl.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "video-chat-empty";
+  empty.textContent = "Ask a question about the selected codebase.";
+  crgChatMessagesEl.appendChild(empty);
+}
+
+function resetCodeReviewGraphChat() {
+  crgChatGeneration += 1;
+  if (crgChatController) {
+    crgChatController.abort();
+    crgChatController = null;
+  }
+  crgChatReady = false;
+  crgChatBusy = false;
+  crgChatHistory = [];
+  crgChatRepoPath = "";
+  if (crgChatSendEl) crgChatSendEl.disabled = true;
+  if (crgChatInputEl) crgChatInputEl.value = "";
+  crgChatClearMessages();
+  crgSetChatStatus("Choose a codebase folder to build the graph.");
+  if (crgChatTitleEl) crgChatTitleEl.textContent = "Code Review Graph";
+}
+
+function crgChatScrollToBottom() {
+  if (!crgChatMessagesEl) return;
+  crgChatMessagesEl.scrollTop = crgChatMessagesEl.scrollHeight;
+}
+
+function crgChatAppendUser(text) {
+  if (!crgChatMessagesEl) return;
+  crgChatMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const node = document.createElement("div");
+  node.className = "video-chat-msg user";
+  node.textContent = text;
+  crgChatMessagesEl.appendChild(node);
+  crgChatScrollToBottom();
+}
+
+function crgChatAppendAssistant() {
+  const message = {
+    el: document.createElement("div"),
+    text: "",
+    error: "",
+    thinking: true,
+    streaming: true,
+    renderPending: false,
+  };
+  message.el.className = "video-chat-msg assistant";
+  message.el._crgMessage = message;
+  crgChatMessagesEl?.querySelector(".video-chat-empty")?.remove();
+  crgChatMessagesEl?.appendChild(message.el);
+  crgChatRenderMessage(message);
+  return message;
+}
+
+function crgChatRenderMessage(message) {
+  if (!message?.el) return;
+  message.el.classList.toggle("is-streaming", Boolean(message.streaming));
+  message.el.textContent = "";
+  if (message.text) {
+    const body = document.createElement("div");
+    body.className = "markdown";
+    body.dataset.clickable = "true";
+    body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
+    message.el.appendChild(body);
+  }
+  if (message.thinking && !message.text && !message.error) {
+    const thinking = document.createElement("div");
+    thinking.className = "video-chat-thinking";
+    thinking.textContent = "querying the code graph…";
+    message.el.appendChild(thinking);
+  }
+  if (message.error) {
+    const error = document.createElement("div");
+    error.className = "video-chat-error";
+    error.textContent = message.error;
+    message.el.appendChild(error);
+  }
+}
+
+function scheduleCrgChatRender(message) {
+  if (!message || message.renderPending) return;
+  message.renderPending = true;
+  window.setTimeout(() => {
+    message.renderPending = false;
+    crgChatRenderMessage(message);
+  }, 55);
+}
+
+function prepareCodeReviewGraph(repoPath) {
+  const generation = crgChatGeneration;
+  const isCurrent = () => generation === crgChatGeneration;
+  const controller = new AbortController();
+  crgChatController = controller;
+  crgSetChatStatus("Building the code graph… (large repositories can take a few minutes)");
+  if (crgChatSendEl) crgChatSendEl.disabled = true;
+  streamSSE(
+    "/api/code_review_graph/prepare",
+    { repo_path: repoPath },
+    {
+      log: (data) => {
+        if (!isCurrent()) return;
+        const text = String(data?.text || "").trim();
+        if (text) crgSetChatStatus(text);
+      },
+      status: (data) => {
+        if (!isCurrent()) return;
+        const text = String(data?.text || "").trim();
+        if (text) crgSetChatStatus(text);
+      },
+      done: (data) => {
+        if (!isCurrent()) return;
+        crgChatReady = true;
+        if (crgChatController === controller) crgChatController = null;
+        if (crgChatSendEl) crgChatSendEl.disabled = false;
+        const stats = data?.stats || {};
+        const files = Number(stats.files || stats.files_count || 0);
+        const nodes = Number(stats.nodes || stats.total_nodes || 0);
+        const edges = Number(stats.edges || stats.total_edges || 0);
+        crgSetChatStatus(
+          `Code graph ready — ${files.toLocaleString()} file(s), ${nodes.toLocaleString()} node(s), ${edges.toLocaleString()} edge(s).`
+        );
+        crgChatInputEl?.focus({ preventScroll: true });
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        crgChatReady = false;
+        if (crgChatController === controller) crgChatController = null;
+        crgSetChatStatus(
+          String(data?.message || "Code graph preparation failed."),
+          true
+        );
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      crgChatReady = false;
+      crgSetChatStatus(error?.message || String(error), true);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (crgChatController === controller) crgChatController = null;
+    });
+}
+
+function openCodeReviewGraphChat(repoPath) {
+  const path = String(repoPath || "").trim();
+  if (!path) return;
+  crgSaveLastRepoPath(path);
+  closeCodeReviewGraphChooser();
+  resetCodeReviewGraphChat();
+  crgChatRepoPath = path;
+  crgChatGeneration += 1;
+  const title = `Code Review Graph — ${crgBasename(path)}`;
+  if (crgChatTitleEl) crgChatTitleEl.textContent = title;
+  openChatModal(crgChatEl, title, path);
+  crgChatClearMessages();
+  prepareCodeReviewGraph(path);
+}
+
+function sendCodeReviewGraphMessage() {
+  if (!crgChatReady || crgChatBusy || !crgChatRepoPath) return;
+  const question = String(crgChatInputEl?.value || "").trim();
+  if (!question) return;
+  const generation = crgChatGeneration;
+  const isCurrent = () => generation === crgChatGeneration;
+  crgChatBusy = true;
+  if (crgChatInputEl) crgChatInputEl.value = "";
+  if (crgChatSendEl) crgChatSendEl.disabled = true;
+  const history = crgChatHistory.slice();
+  crgChatHistory.push({ role: "user", content: question });
+  crgChatAppendUser(question);
+  const message = crgChatAppendAssistant();
+  crgChatScrollToBottom();
+  const controller = new AbortController();
+  crgChatController = controller;
+  crgSetChatStatus("Querying the code graph…");
+
+  const handlers = {
+    status: (data) => {
+      if (!isCurrent()) return;
+      const text = String(data?.text || "").trim();
+      if (text) crgSetChatStatus(text);
+    },
+    log: (data) => {
+      if (!isCurrent()) return;
+      const text = String(data?.text || "").trim();
+      if (text) crgSetChatStatus(text);
+    },
+    delta: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.text += String(data?.text || "");
+      scheduleCrgChatRender(message);
+    },
+    done: (data) => {
+      if (!isCurrent()) return;
+      const answer = String(data?.answer || message.text || "").trim();
+      if (answer) message.text = answer;
+      if (answer) {
+        crgChatHistory.push({ role: "assistant", content: answer });
+      }
+      message.thinking = false;
+      message.streaming = false;
+      crgChatRenderMessage(message);
+      crgChatScrollToBottom();
+      crgSetChatStatus("Ready. Ask another question about this codebase.");
+    },
+    error: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = data?.message || "The code graph answer failed.";
+      crgChatRenderMessage(message);
+      crgSetChatStatus(message.error, true);
+    },
+  };
+
+  streamSSE(
+    "/api/code_review_graph/chat",
+    { repo_path: crgChatRepoPath, question, history },
+    handlers,
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      crgChatRenderMessage(message);
+      crgSetChatStatus(message.error, true);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (crgChatController === controller) crgChatController = null;
+      crgChatBusy = false;
+      if (crgChatSendEl) crgChatSendEl.disabled = !crgChatReady;
+      crgChatInputEl?.focus({ preventScroll: true });
+    });
+}
+
+crgUpEl?.addEventListener("click", () => {
+  if (crgChooserParent) loadCrgDirectory(crgChooserParent);
+});
+crgGoEl?.addEventListener("click", () => {
+  loadCrgDirectory(String(crgPathInputEl?.value || "").trim());
+});
+crgPathInputEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  loadCrgDirectory(String(crgPathInputEl.value || "").trim());
+});
+crgShowAllEl?.addEventListener("change", () => {
+  loadCrgDirectory(crgChooserPath);
+});
+crgSelectEl?.addEventListener("click", () => {
+  if (crgChooserPath) openCodeReviewGraphChat(crgChooserPath);
+});
+crgCancelEl?.addEventListener("click", () => closeCodeReviewGraphChooser());
+crgChooserCloseEl?.addEventListener("click", () => closeCodeReviewGraphChooser());
+crgChooserEl?.addEventListener("click", (event) => {
+  if (event.target === crgChooserEl) closeCodeReviewGraphChooser();
+});
+crgChatSendEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  sendCodeReviewGraphMessage();
+});
+crgChatInputEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  sendCodeReviewGraphMessage();
+});
+crgChatCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  closeChatModal();
+});
+crgChatMessagesEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  const messageEl = wordEl.closest(".video-chat-msg.assistant");
+  const message = messageEl?._crgMessage;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    message?.text || "",
+    wordEl
+  );
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || crgChooserEl?.hidden !== false) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeCodeReviewGraphChooser();
+}, true);
+
 /* Right-hand column of the video modal: a Learn button until the video has
  * a transcript/rewrite, then a Chat button that scopes the conversation to
  * this video (equivalent to /youtube transcript <url>). */
@@ -24055,6 +24750,7 @@ function closeChatModal() {
   }
   resetPdfChatHistoryState();
   if (panel === rustUniversityEl) resetRustUniversityChat();
+  if (panel === crgChatEl) resetCodeReviewGraphChat();
   chatModalEl.hidden = true;
 }
 
@@ -25868,6 +26564,23 @@ function submitText(text, fromChoice = false) {
   // sending anything to the main chat.
   if (!fromChoice && /^\/rust_university(?:\s|$)/i.test(question)) {
     openRustUniversityModal();
+    if (requestTab) requestTab.busy = false;
+    inputEl.value = "";
+    syncInputDisplay();
+    vim.lastValue = "";
+    vim.undo = [];
+    vim.anchor = null;
+    hideCompletion();
+    hideNewsSourcePicker();
+    setMode("insert", { moveCaret: false });
+    return;
+  }
+  // /code_review_graph opens the codebase folder chooser, then its own chat
+  // modal. The command does not go to the main chat.
+  if (!fromChoice && /^\/code_review_graph(?:\s|$)/i.test(question)) {
+    openCodeReviewGraphChooser(
+      question.replace(/^\/code_review_graph\b/i, "").trim()
+    );
     if (requestTab) requestTab.busy = false;
     inputEl.value = "";
     syncInputDisplay();
