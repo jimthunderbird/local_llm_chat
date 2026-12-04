@@ -1980,9 +1980,12 @@ class HandlerCoreMixin:
                 return
             voice = str(payload.get("voice") or "")
             speed = payload.get("speed")
+            gain = payload.get("gain")
             try:
                 self._send_wav(
-                    synthesize_speech(text, voice=voice, speed=speed)
+                    synthesize_speech(
+                        text, voice=voice, speed=speed, gain=gain
+                    )
                 )
             except ValueError as exc:
                 self._send_error_json(str(exc), 400)

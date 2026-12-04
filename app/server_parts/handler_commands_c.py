@@ -764,10 +764,14 @@ class HandlerCommandsCMixin:
                     "model": LOCAL_RADIO_STATION_MODEL,
                     "stories": total,
                     "count": total,
-                    "voice": profile["male"],
+                    "voice": profile["host"],
                     "voices": {
-                        "male": profile["male"],
-                        "female": profile["female"],
+                        "host": profile["host"],
+                        "senior": profile["senior"],
+                    },
+                    "gains": {
+                        "host": profile["host_gain"],
+                        "senior": profile["senior_gain"],
                     },
                     "speed": profile["speed"],
                     "target_words": LOCAL_RADIO_CNN_WORDS,
@@ -811,6 +815,25 @@ class HandlerCommandsCMixin:
                     ).strip()
                     source = self._ai_news_podcast_source([story])
                     start_offset = streamed_chars
+                    speaker = "host" if index % 2 == 1 else "senior"
+                    self._sse(
+                        "item",
+                        {
+                            "index": index,
+                            "total": total,
+                            "title": title,
+                            "published": str(
+                                item.get("published") or ""
+                            ),
+                            "link": str(
+                                story.get("link")
+                                or item.get("link")
+                                or ""
+                            ),
+                            "offset": start_offset,
+                            "speaker": speaker,
+                        },
+                    )
                     prompt = LOCAL_RADIO_CNN_PROMPT.format(
                         index=index,
                         total=total,
@@ -866,25 +889,19 @@ class HandlerCommandsCMixin:
                         ) from exc
                     summary = "".join(text_parts).strip()
                     if not summary:
-                        continue
+                        summary = (
+                            "That story was unavailable in this broadcast."
+                        )
+                        self._sse_text("delta", summary)
+                        streamed_chars += len(summary)
                     words = len(summary.split())
                     total_words += words
                     self._sse(
-                        "item",
+                        "item_done",
                         {
                             "index": index,
-                            "total": total,
-                            "title": title,
-                            "published": str(
-                                item.get("published") or ""
-                            ),
-                            "link": str(
-                                story.get("link")
-                                or item.get("link")
-                                or ""
-                            ),
-                            "offset": start_offset,
                             "words": words,
+                            "speaker": speaker,
                         },
                     )
                     if index < total:
@@ -960,10 +977,14 @@ class HandlerCommandsCMixin:
                 {
                     "topic": topic,
                     "model": LOCAL_RADIO_STATION_MODEL,
-                    "voice": profile["male"],
+                    "voice": profile["host"],
                     "voices": {
-                        "male": profile["male"],
-                        "female": profile["female"],
+                        "host": profile["host"],
+                        "senior": profile["senior"],
+                    },
+                    "gains": {
+                        "host": profile["host_gain"],
+                        "senior": profile["senior_gain"],
                     },
                     "speed": profile["speed"],
                     "stories": len(stories),

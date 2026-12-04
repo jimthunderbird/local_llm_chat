@@ -18552,7 +18552,8 @@ window.addEventListener("keydown", (event) => {
  *
  *  The server searches Google News, summarizes the top five stories, and
  *  streams the bulletin. Playback starts after the first 20 words and keeps
- *  consuming sentences as they arrive, read by one male KCBS-style news host.
+ *  consuming sentences as they arrive. CNN mode gives each entire story
+ *  summary to one host and alternates hosts between summaries.
  *  Every word in the transcript is a dictionary lookup target.
  * ------------------------------------------------------------------ */
 const LOCAL_RADIO_START_WORDS = 20;
@@ -18561,10 +18562,26 @@ const LOCAL_RADIO_MIN_CHARS = 180;
 const LOCAL_RADIO_TARGET_CHARS = 340;
 const LOCAL_RADIO_MAX_CHARS = 680;
 let localRadioState = null;
+let localRadioNextTopicSpeaker = "host";
 
 function localRadioWordCount(text) {
   const value = String(text || "").trim();
   return value ? value.split(/\s+/).length : 0;
+}
+
+function localRadioSpeakerForOffset(state, offset) {
+  const items = Array.isArray(state.items) ? state.items : [];
+  let speaker = state.topicSpeaker || "host";
+  for (const item of items) {
+    if (Number(item.offset) <= offset) {
+      if (item.speaker === "host" || item.speaker === "senior") {
+        speaker = item.speaker;
+      }
+    } else {
+      break;
+    }
+  }
+  return speaker;
 }
 
 function localRadioUpdateItem(state, offset) {
@@ -18788,25 +18805,41 @@ function localRadioExtract(state) {
       break;
     }
     if (cut <= 0) break;
+    const start = state.cursor;
+    let atItemBoundary = false;
+    for (const item of state.items) {
+      const offset = Number(item.offset);
+      if (offset > start && offset < start + cut) {
+        cut = offset - start;
+        atItemBoundary = true;
+        break;
+      }
+    }
     if (!state.done && !state.started && cut < LOCAL_RADIO_FIRST_MIN_CHARS) {
       break;
     }
-    if (!state.done && state.started && cut < LOCAL_RADIO_MIN_CHARS) {
+    if (
+      !state.done
+      && state.started
+      && cut < LOCAL_RADIO_MIN_CHARS
+      && !atItemBoundary
+    ) {
       break;
     }
     const chunk = rest.slice(0, cut).trim();
-    const start = state.cursor;
+    const leading = rest.length - rest.trimStart().length;
     state.cursor += cut;
     if (chunk) {
       state.started = true;
-      const speaker = state.nextSpeaker;
       state.segments.push({
         text: chunk,
         start,
         end: state.cursor,
-        speaker,
+        speaker: localRadioSpeakerForOffset(
+          state,
+          start + Math.min(leading, cut)
+        ),
       });
-      state.nextSpeaker = speaker === "male" ? "female" : "male";
     }
     localRadioWake(state);
     localRadioPrefetch(state, state.playIndex);
@@ -18838,10 +18871,11 @@ function localRadioFetchTts(state, index) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             text: segment.text,
-            voice: segment.speaker === "female"
-              ? state.femaleVoice
-              : state.voice,
+            voice: segment.speaker === "senior"
+              ? state.seniorVoice
+              : state.hostVoice,
             speed: state.speed,
+            gain: state.gains?.[segment.speaker] || 1,
           }),
           signal: controller.signal,
         });
@@ -18967,9 +19001,9 @@ async function localRadioPlayLoop(state) {
         || (state.readingStart + (segment.text || "").length);
       localRadioApplyHighlight(state);
       localRadioUpdateItem(state, state.readingStart);
-      const host = segment.speaker === "female"
-        ? "Female host"
-        : "Male host";
+      const host = segment.speaker === "senior"
+        ? "Senior host"
+        : "Host";
       const suffix = state.mode === "cnn" && state.currentItemLabel
         ? ` · ${state.currentItemLabel}`
         : "";
@@ -19104,7 +19138,7 @@ function openLocalRadioStation(topic) {
     items: [],
     currentItemIndex: -1,
     currentItemLabel: "",
-    nextSpeaker: "male",
+    topicSpeaker: cnnMode ? "host" : localRadioNextTopicSpeaker,
     readingStart: 0,
     readingEnd: 0,
     playIndex: 0,
@@ -19112,8 +19146,9 @@ function openLocalRadioStation(topic) {
     done: false,
     cancelled: false,
     started: false,
-    voice: "",
-    femaleVoice: "",
+    hostVoice: "",
+    seniorVoice: "",
+    gains: { host: 1, senior: 1 },
     speed: 1,
     model: "",
     controller: new AbortController(),
@@ -19126,6 +19161,11 @@ function openLocalRadioStation(topic) {
     waiters: [],
     renderTimer: 0,
   };
+  if (!cnnMode) {
+    localRadioNextTopicSpeaker = localRadioNextTopicSpeaker === "host"
+      ? "senior"
+      : "host";
+  }
   localRadioState = state;
   localRadioClearTranscript();
   localRadioSetStatus(
@@ -19151,8 +19191,12 @@ function openLocalRadioStation(topic) {
         if (text) localRadioSetStatus(text);
       },
       start: (data) => {
-        state.voice = String(data?.voices?.male || data?.voice || "");
-        state.femaleVoice = String(data?.voices?.female || "");
+        state.hostVoice = String(data?.voices?.host || data?.voice || "");
+        state.seniorVoice = String(data?.voices?.senior || "");
+        state.gains = {
+          host: Number(data?.gains?.host || 1),
+          senior: Number(data?.gains?.senior || 1),
+        };
         state.speed = Number(data?.speed || 1);
         state.model = String(data?.model || "");
         const count = Number(data?.stories || 0);
@@ -19181,6 +19225,7 @@ function openLocalRadioStation(topic) {
           total,
           title: String(data?.title || "").trim(),
           offset: Number(data?.offset || 0),
+          speaker: String(data?.speaker || ""),
         });
         const segment = state.segments[state.playIndex];
         if (segment) localRadioUpdateItem(state, segment.start || 0);

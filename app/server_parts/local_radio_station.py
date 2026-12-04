@@ -9,7 +9,10 @@ from .core import *
 #   them into one 400-word bulletin;
 # - CNN mode: read the top twenty /news cnn stories one by one, with a
 #   150-word summary per story prepared while the previous one is playing.
-# Both modes use one male KCBS-style news host and sentence-aligned playback.
+# Both modes use two male KCBS-style voices (an energetic host and a more
+# senior David Letterman-like host) and sentence-aligned playback. CNN mode
+# gives each entire story summary to one host and alternates hosts between
+# summaries.
 LOCAL_RADIO_STATION_LIMIT = 2
 
 LOCAL_RADIO_CNN_SOURCE = "cnn"
@@ -39,11 +42,10 @@ Below is the source material: up to two current news stories with their
 title, source, summary, and full article paragraphs.
 
 Write one continuous radio bulletin of at least {words} words (between 400
-and 430 words). It will be read aloud by two professional news hosts, one
-male and one female, in the brisk, energetic style of a KCBS talk-show and
-traffic-news team, with a slightly excited and upbeat tone. The hosts
-alternate naturally, so write the words without speaker labels. Use short,
-punchy sentences that sound natural at a fast pace.
+and 430 words). It will be read aloud by a professional news host in the
+brisk, energetic style of a KCBS talk-show and traffic-news team, with a
+slightly excited and upbeat tone. Write the words without speaker labels.
+Use short, punchy sentences that sound natural at a fast pace.
 
 Rules (follow them exactly):
 - Cover every story in the source material, in order, and never invent facts
@@ -71,7 +73,8 @@ Radio bulletin:
 """
 
 LOCAL_RADIO_CNN_PROMPT = """You are writing one spoken news summary for a
-fast KCBS-style radio news team with one male and one female host.
+fast KCBS-style radio news team with two male hosts: an energetic host and a
+more senior host with a mature David Letterman-like voice.
 
 This is story {index} of {total} from CNN. Headline: {title}
 
@@ -80,9 +83,9 @@ Below is the source material for this story.
 {source}
 
 Write one continuous spoken summary of about {words} words (between 140 and
-170 words). It will be read aloud in the brisk, energetic, upbeat and
-slightly excited style of a KCBS talk-show and traffic-news team. The two
-hosts alternate naturally, so write the words without speaker labels.
+170 words). It will be read aloud by one of the two hosts in the brisk,
+energetic, upbeat and slightly excited style of a KCBS talk-show and
+traffic-news team. Write the words without speaker labels.
 
 Rules (follow them exactly):
 - Cover only this story and never invent facts that are absent from the

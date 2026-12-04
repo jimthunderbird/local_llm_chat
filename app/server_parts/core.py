@@ -209,36 +209,51 @@ def _podcast_voice_defaults() -> dict[str, str]:
     }
 
 def _radio_voice_profile() -> dict[str, object]:
-    """Pick the male/female KCBS-style news-host voices and a brisk pace.
+    """Pick the two male KCBS-style news-host voices and a brisk pace.
 
-    /local_radio_station alternates one male and one female host with a
-    similar energetic style. The speed is a multiplier understood by every
-    local TTS engine (1.0 is the engine's normal pace); the default is faster
-    than conversation for the brisk, professional delivery of a KCBS
-    talk-show and traffic-news host.
+    The team is one energetic host and one more senior host with a mature,
+    David Letterman-like voice. Both speak fast, in the brisk professional
+    style of a KCBS talk-show and traffic-news host. The speed is a multiplier
+    understood by every local TTS engine (1.0 is the engine's normal pace).
     """
     if _module_available("kokoro") and _module_available("numpy"):
-        male, female = "am_fenrir", "af_bella"
+        host, senior = "am_fenrir", "am_michael"
     elif shutil.which("say"):
-        male, female = "Daniel", "Samantha"
+        host, senior = "Daniel", "Fred"
     elif shutil.which("espeak-ng") or shutil.which("espeak"):
-        male, female = "en-us+m3", "en-us+f3"
+        host, senior = "en-us+m3", "en-us+m4"
     else:
-        male, female = "", ""
+        host, senior = "", ""
     try:
         speed = float(os.environ.get("LOCAL_RADIO_SPEED", "1.27"))
     except ValueError:
         speed = 1.27
     speed = min(2.0, max(0.5, speed))
-    male = (
-        os.environ.get("LOCAL_RADIO_MALE_VOICE")
+    host = (
+        os.environ.get("LOCAL_RADIO_HOST_VOICE")
+        or os.environ.get("LOCAL_RADIO_MALE_VOICE")
         or os.environ.get("LOCAL_RADIO_VOICE")
-        or male
+        or host
     )
-    female = os.environ.get("LOCAL_RADIO_FEMALE_VOICE") or female
+    senior = os.environ.get("LOCAL_RADIO_SENIOR_VOICE") or senior
+    try:
+        host_gain = float(
+            os.environ.get("LOCAL_RADIO_HOST_GAIN")
+            or os.environ.get("LOCAL_RADIO_MALE_GAIN", "1.0")
+        )
+    except ValueError:
+        host_gain = 1.0
+    try:
+        senior_gain = float(
+            os.environ.get("LOCAL_RADIO_SENIOR_GAIN", "1.0")
+        )
+    except ValueError:
+        senior_gain = 1.0
     return {
-        "male": _clean_voice_name(male),
-        "female": _clean_voice_name(female),
+        "host": _clean_voice_name(host),
+        "senior": _clean_voice_name(senior),
+        "host_gain": min(4.0, max(0.25, host_gain)),
+        "senior_gain": min(4.0, max(0.25, senior_gain)),
         "speed": speed,
     }
 
