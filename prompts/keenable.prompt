@@ -6,6 +6,12 @@ knowlege {
 
 api_key: {directory_of_this_prompt}/../.chat/keenable
 
+task.feature.learn_sources_in_bulk (completed) {
+  - after each answer, show a list of sources
+  - in the source list after each answer:
+    allow me to select all of them and learn all of them so that they can be used in local chat mode
+}
+
 task (completed) {
   learn from ./parallel_ai.prompt, create /keenable ask <question>, when calling the keenable mcp server, use api key {api_key}
 }

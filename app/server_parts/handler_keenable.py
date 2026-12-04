@@ -14,6 +14,37 @@ from .keenable import (
 )
 
 
+def _keenable_web_sources(cards: list[dict]) -> list[dict]:
+    """Normalize Keenable cards for the interactive source list."""
+    items: list[dict] = []
+    for index, card in enumerate(cards, 1):
+        link = str(card.get("link") or "").strip()
+        details = str(card.get("details") or "").strip()
+        if not details:
+            details = str(card.get("summary") or "").strip()
+        paragraphs = [
+            " ".join(paragraph.split())
+            for paragraph in re.split(r"\n\s*\n+", details)
+            if paragraph.strip()
+        ]
+        if not paragraphs and details:
+            paragraphs = [" ".join(details.split())]
+        items.append(
+            {
+                "index": index,
+                "title": " ".join(str(card.get("title") or "Source").split()),
+                "link": link,
+                "site": str(card.get("site") or "").strip(),
+                "published": str(card.get("published") or "").strip(),
+                "summary": " ".join(
+                    str(card.get("summary") or "").split()
+                ),
+                "paragraphs": paragraphs,
+            }
+        )
+    return items
+
+
 class HandlerKeenableMixin:
     def _command_keenable(self, argument: str) -> None:
         """Answer a question from fresh Keenable web-search results."""
@@ -202,6 +233,9 @@ class HandlerKeenableMixin:
             state.record_turn(question, resolved, message, engine="keenable")
             return
 
+        web_sources = _keenable_web_sources(cards)
+        if web_sources:
+            self._sse("web_sources", {"items": web_sources})
         state.latest_answer = answer
         state.latest_sources = []
         metrics["context_tokens"] = chat.estimate_tokens(prompt)

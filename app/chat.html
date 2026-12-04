@@ -25053,7 +25053,9 @@ function renderWebSources(entry) {
     }
     const meta = document.createElement("div");
     meta.className = "web-sources-meta";
-    meta.textContent = source.site || source.link || "";
+    meta.textContent = [source.site, source.published]
+      .filter(Boolean)
+      .join(" · ") || source.link || "";
     if (meta.textContent) main.appendChild(meta);
 
     row.appendChild(check);
@@ -26124,6 +26126,7 @@ function submitText(text, fromChoice = false) {
           title: String(item?.title || "Source").trim(),
           link: String(item?.link || "").trim(),
           site: String(item?.site || "").trim(),
+          published: String(item?.published || "").trim(),
           summary: String(item?.summary || "").trim(),
           paragraphs: Array.isArray(item?.paragraphs)
             ? item.paragraphs.map((p) => String(p || "").trim()).filter(Boolean)
