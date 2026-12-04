@@ -4,7 +4,7 @@ spec {
     - two male professional news hosts in the style of KCBS: an energetic host and a more senior host with a voice similar to David Letterman
     - both hosts speak at the same fast speed with brisk, upbeat delivery
     - do not use a female host
-    - each entire CNN news summary is read by one dedicated host; the next summary is read by the other host, and they take turns on subsequent summaries
+    - each entire news summary is read by one dedicated host; the next summary is read by the other host, and they take turns on subsequent summaries
     - a single topic bulletin is read by one host for the whole bulletin
     - fast, brisk delivery like a fast talk show and traffic news
     - upbeat and slightly excited tone
@@ -19,9 +19,11 @@ spec {
     content: use /googlenews <topic>, get the top 2 news, summarize into 400 words
     stream the {content}, once the first 20 words arrived, start reading, while reading, the rest of the words will keep streaming at the same time
   }
-  cnn_workflow {
-    content: use /news cnn, go through the top 20 news one by one
-    - sort the top 20 stories by published time, oldest first
+  news_rundown_workflow {
+    news_channels: cnn, kqed, krasia, techcrunch, yahoo_finance
+    content: use /news <channel> for each channel in {news_channels}, take the top 3 news from each channel
+    - sort each channel's stories by published time, oldest first
+    - merge the channel stories and read them oldest first
     - for each news, create a summary of 150 words and start reading according to {spec.voice}
     - while speaking on the current news, start preparing for the next news
   }
@@ -31,6 +33,12 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task (completed) {
+  - news sourcing logic change:
+    news_channels: cnn, kqed, krasia, techcrunch, yahoo_finance
+    pick top 3 news from each channel in {news_channels}, each 4 news in the channel should be sorted by published time, oldest first
+}
 
 task (completed) {
   - do not use the femaile news host, instead, add a more senior radio host with voice similar to David Letterman but speak in fast speed

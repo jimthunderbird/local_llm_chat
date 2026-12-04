@@ -7,17 +7,32 @@ from .core import *
 # /local_radio_station has two modes:
 # - with a topic: search Google News, keep the top two stories, and summarize
 #   them into one 400-word bulletin;
-# - CNN mode: read the top twenty /news cnn stories one by one, with a
+# - without a topic (rundown mode): read the top three stories from each of
+#   CNN, KQED, KrASIA, TechCrunch, and Yahoo Finance one by one, with a
 #   150-word summary per story prepared while the previous one is playing.
 # Both modes use two male KCBS-style voices (an energetic host and a more
-# senior David Letterman-like host) and sentence-aligned playback. CNN mode
-# gives each entire story summary to one host and alternates hosts between
-# summaries.
+# senior David Letterman-like host) and sentence-aligned playback. Rundown
+# mode gives each entire story summary to one host and alternates hosts
+# between summaries.
 LOCAL_RADIO_STATION_LIMIT = 2
 
-LOCAL_RADIO_CNN_SOURCE = "cnn"
+LOCAL_RADIO_NEWS_CHANNELS = (
+    "cnn",
+    "kqed",
+    "krasia",
+    "techcrunch",
+    "yahoo_finance",
+)
 
-LOCAL_RADIO_CNN_LIMIT = 20
+LOCAL_RADIO_CHANNEL_LIMIT = 3
+
+LOCAL_RADIO_CHANNEL_LABELS = {
+    "cnn": "CNN",
+    "kqed": "KQED",
+    "krasia": "KrASIA",
+    "techcrunch": "TechCrunch",
+    "yahoo_finance": "Yahoo Finance",
+}
 
 LOCAL_RADIO_CNN_WORDS = 150
 
@@ -76,7 +91,7 @@ LOCAL_RADIO_CNN_PROMPT = """You are writing one spoken news summary for a
 fast KCBS-style radio news team with two male hosts: an energetic host and a
 more senior host with a mature David Letterman-like voice.
 
-This is story {index} of {total} from CNN. Headline: {title}
+This is story {index} of {total} from {channel}. Headline: {title}
 
 Below is the source material for this story.
 

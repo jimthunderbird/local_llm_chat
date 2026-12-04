@@ -18548,11 +18548,13 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 /* ------------------------------------------------------------------ *
- *  /local_radio_station: streaming single-voice radio bulletin
+ *  /local_radio_station: streaming audio news bulletin and rundown
  *
- *  The server searches Google News, summarizes the top five stories, and
- *  streams the bulletin. Playback starts after the first 20 words and keeps
- *  consuming sentences as they arrive. CNN mode gives each entire story
+ *  With a topic, the server searches Google News, summarizes the top two
+ *  stories, and streams one bulletin. Without a topic (or with "cnn"), it
+ *  reads the newest three stories from CNN, KQED, KrASIA, TechCrunch, and
+ *  Yahoo Finance. Playback starts after the first 20 words and keeps
+ *  consuming sentences as they arrive. The rundown gives each entire story
  *  summary to one host and alternates hosts between summaries.
  *  Every word in the transcript is a dictionary lookup target.
  * ------------------------------------------------------------------ */
@@ -18596,8 +18598,13 @@ function localRadioUpdateItem(state, offset) {
   const label = current.total
     ? `Story ${current.index}/${current.total}`
     : `Story ${current.index}`;
-  state.currentItemLabel = label;
-  localRadioSetStatus(`${label}: ${current.title}`);
+  const channel = String(current.source || "").trim();
+  state.currentItemLabel = channel ? `${channel} · ${label}` : label;
+  localRadioSetStatus(
+    channel
+      ? `${channel} · ${label}: ${current.title}`
+      : `${label}: ${current.title}`
+  );
 }
 
 function localRadioSetStatus(text, isError = false) {
@@ -19004,7 +19011,7 @@ async function localRadioPlayLoop(state) {
       const host = segment.speaker === "senior"
         ? "Senior host"
         : "Host";
-      const suffix = state.mode === "cnn" && state.currentItemLabel
+      const suffix = state.mode === "rundown" && state.currentItemLabel
         ? ` · ${state.currentItemLabel}`
         : "";
       localRadioSetNow(`${host}${suffix}`);
@@ -19119,26 +19126,26 @@ function resetLocalRadioStation() {
 
 function openLocalRadioStation(topic) {
   const clean = String(topic || "").replace(/\s+/g, " ").trim();
-  const cnnMode = !clean
-    || /^(?:\/?news\s+)?cnn(?:\s+news)?$/i.test(clean);
-  const subject = cnnMode ? "CNN News" : clean;
+  const rundownMode = !clean
+    || /^(?:\/?news\s+)?(?:cnn|rundown)(?:\s+news)?$/i.test(clean);
+  const subject = rundownMode ? "News Rundown" : clean;
   if (localRadioState) resetLocalRadioStation();
   localRadioEl.hidden = false;
   openChatModal(
     localRadioEl,
     `Local Radio Station — ${subject}`,
-    cnnMode ? "CNN top 20" : clean
+    rundownMode ? "5 channels × top 3" : clean
   );
   const state = {
     topic: subject,
-    mode: cnnMode ? "cnn" : "topic",
+    mode: rundownMode ? "rundown" : "topic",
     text: "",
     cursor: 0,
     segments: [],
     items: [],
     currentItemIndex: -1,
     currentItemLabel: "",
-    topicSpeaker: cnnMode ? "host" : localRadioNextTopicSpeaker,
+    topicSpeaker: rundownMode ? "host" : localRadioNextTopicSpeaker,
     readingStart: 0,
     readingEnd: 0,
     playIndex: 0,
@@ -19161,7 +19168,7 @@ function openLocalRadioStation(topic) {
     waiters: [],
     renderTimer: 0,
   };
-  if (!cnnMode) {
+  if (!rundownMode) {
     localRadioNextTopicSpeaker = localRadioNextTopicSpeaker === "host"
       ? "senior"
       : "host";
@@ -19169,7 +19176,9 @@ function openLocalRadioStation(topic) {
   localRadioState = state;
   localRadioClearTranscript();
   localRadioSetStatus(
-    cnnMode ? "Loading the top 20 CNN stories…" : "Searching Google News…"
+    rundownMode
+      ? "Loading the top 3 stories from five news channels…"
+      : "Searching Google News…"
   );
   localRadioSetNow("Preparing the broadcast…");
   localRadioSetOnAir(false);
@@ -19177,11 +19186,16 @@ function openLocalRadioStation(topic) {
 
   streamSSE(
     "/api/local_radio_station",
-    cnnMode ? { mode: "cnn", count: 20 } : { topic: clean },
+    rundownMode ? { mode: "rundown" } : { topic: clean },
     {
       meta: (data) => {
-        if (data?.mode === "cnn") {
-          localRadioSetStatus("Loading the top 20 CNN stories…");
+        if (data?.mode === "rundown") {
+          const channels = Array.isArray(data?.channels)
+            ? data.channels.join(", ")
+            : "five news channels";
+          localRadioSetStatus(
+            `Loading the top 3 stories from ${channels}…`
+          );
         } else if (data?.topic) {
           localRadioSetStatus(`Searching Google News for “${data.topic}”…`);
         }
@@ -19200,12 +19214,19 @@ function openLocalRadioStation(topic) {
         state.speed = Number(data?.speed || 1);
         state.model = String(data?.model || "");
         const count = Number(data?.stories || 0);
-        if (data?.mode === "cnn" || state.mode === "cnn") {
+        const channelLabels = Array.isArray(data?.channel_labels)
+          ? data.channel_labels.filter(Boolean)
+          : [];
+        if (data?.mode === "rundown" || state.mode === "rundown") {
           const words = Number(data?.target_words || 150);
+          const channelText = channelLabels.length
+            ? channelLabels.join(", ")
+            : "five news channels";
           localRadioSetStatus(
-            `On air — CNN top ${count} stories, about ${words} words each.`
+            `On air — ${count} stories from ${channelText}, `
+            + `about ${words} words each.`
           );
-          localRadioSetNow("CNN News");
+          localRadioSetNow("News Rundown");
         } else {
           const words = Number(data?.target_words || 400);
           localRadioSetStatus(
@@ -19224,6 +19245,7 @@ function openLocalRadioStation(topic) {
           index,
           total,
           title: String(data?.title || "").trim(),
+          source: String(data?.source || "").trim(),
           offset: Number(data?.offset || 0),
           speaker: String(data?.speaker || ""),
         });

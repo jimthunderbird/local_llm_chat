@@ -736,31 +736,76 @@ class HandlerCommandsCMixin:
                 break
         return merged
 
-    def _handle_local_radio_station_cnn(self, payload: dict) -> None:
-        """Read the top CNN stories one by one with 150-word summaries.
+    def _local_radio_station_rundown_items(self) -> list[dict]:
+        """Load the top stories from every configured news channel.
 
-        Article bodies for the next story are fetched in a background thread
-        while the current summary is generated and streamed. The browser keeps
-        reading the previous summary during that preparation time.
+        Each channel contributes its newest three stories, sorted oldest
+        first. The merged rundown is also sorted oldest first so playback
+        moves forward in publication time across the whole broadcast.
+        """
+        items: list[dict] = []
+        seen: set[str] = set()
+        for source in LOCAL_RADIO_NEWS_CHANNELS:
+            label = LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
+            channel_items = self._local_radio_station_news_items(
+                source, LOCAL_RADIO_CHANNEL_LIMIT
+            )
+            channel_items = self._local_radio_station_sort_oldest_first(
+                channel_items
+            )
+            self._sse_text(
+                "log",
+                f"[local_radio_station: {label} contributed "
+                f"{len(channel_items)} stories]",
+            )
+            for item in channel_items:
+                link = str(item.get("link") or "").strip()
+                title = " ".join(
+                    str(item.get("title") or "").split()
+                )
+                key = link.rstrip("/") if link else title.casefold()
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                enriched = dict(item)
+                enriched["channel"] = source
+                enriched["channel_label"] = label
+                items.append(enriched)
+        return self._local_radio_station_sort_oldest_first(items)
+
+    def _handle_local_radio_station_cnn(self, payload: dict) -> None:
+        """Read a multi-channel news rundown one story at a time.
+
+        The rundown takes the newest three stories from each configured news
+        channel and reads them oldest first. Article bodies for the next
+        story are fetched in a background thread while the current summary is
+        generated and streamed. The browser keeps reading the previous
+        summary during that preparation time.
         """
         self._begin_sse()
         try:
-            limit = int(payload.get("count") or LOCAL_RADIO_CNN_LIMIT)
-            limit = max(1, min(limit, LOCAL_RADIO_CNN_LIMIT))
-            self._sse("meta", {"mode": "cnn"})
-            items = self._local_radio_station_news_items(
-                LOCAL_RADIO_CNN_SOURCE, limit
+            self._sse(
+                "meta",
+                {
+                    "mode": "rundown",
+                    "channels": list(LOCAL_RADIO_NEWS_CHANNELS),
+                },
             )
+            items = self._local_radio_station_rundown_items()
             if not items:
-                raise RuntimeError("No CNN stories were found.")
-            items = self._local_radio_station_sort_oldest_first(items)
+                raise RuntimeError("No news stories were found.")
             total = len(items)
             profile = _radio_voice_profile()
             self._sse(
                 "start",
                 {
-                    "mode": "cnn",
-                    "source": "CNN",
+                    "mode": "rundown",
+                    "source": "Multi-source news",
+                    "channels": list(LOCAL_RADIO_NEWS_CHANNELS),
+                    "channel_labels": [
+                        LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
+                        for source in LOCAL_RADIO_NEWS_CHANNELS
+                    ],
                     "model": LOCAL_RADIO_STATION_MODEL,
                     "stories": total,
                     "count": total,
@@ -779,7 +824,8 @@ class HandlerCommandsCMixin:
             )
             self._sse_text(
                 "log",
-                f"[local_radio_station: reading {total} CNN stories "
+                f"[local_radio_station: reading {total} stories from "
+                f"{len(LOCAL_RADIO_NEWS_CHANNELS)} news channels "
                 "one by one…]",
             )
             streamed_chars = 0
@@ -813,6 +859,11 @@ class HandlerCommandsCMixin:
                     title = str(
                         story.get("title") or item.get("title") or ""
                     ).strip()
+                    channel_label = str(
+                        item.get("channel_label")
+                        or item.get("source")
+                        or "News"
+                    ).strip()
                     source = self._ai_news_podcast_source([story])
                     start_offset = streamed_chars
                     speaker = "host" if index % 2 == 1 else "senior"
@@ -822,6 +873,7 @@ class HandlerCommandsCMixin:
                             "index": index,
                             "total": total,
                             "title": title,
+                            "source": channel_label,
                             "published": str(
                                 item.get("published") or ""
                             ),
@@ -837,6 +889,7 @@ class HandlerCommandsCMixin:
                     prompt = LOCAL_RADIO_CNN_PROMPT.format(
                         index=index,
                         total=total,
+                        channel=channel_label,
                         title=title or "Untitled story",
                         words=LOCAL_RADIO_CNN_WORDS,
                         source=source,
@@ -912,7 +965,7 @@ class HandlerCommandsCMixin:
             self._sse(
                 "done",
                 {
-                    "mode": "cnn",
+                    "mode": "rundown",
                     "stories": total,
                     "words": total_words,
                 },
@@ -930,17 +983,18 @@ class HandlerCommandsCMixin:
                 pass
 
     def _handle_local_radio_station(self, payload: dict) -> None:
-        """Stream a 400-word bulletin or the CNN top-20 radio rundown.
+        """Stream a topic bulletin or a multi-channel news rundown.
 
         With a topic, the top two Google News stories are summarized into one
-        bulletin. In CNN mode (no topic or mode=cnn), the top twenty /news cnn
-        stories are summarized one by one at 150 words each.
+        bulletin. In rundown mode (no topic, mode=cnn, or mode=rundown), the
+        newest three stories from each configured news channel are summarized
+        one by one at 150 words each.
         """
         requested_mode = str(payload.get("mode") or "").strip().lower()
         requested_topic = " ".join(
             str(payload.get("topic") or "").split()
         )
-        if requested_mode == "cnn" or (
+        if requested_mode in {"cnn", "rundown"} or (
             not requested_mode and not requested_topic
         ):
             self._handle_local_radio_station_cnn(payload)
@@ -1677,7 +1731,7 @@ from .article import _article_source_section, _load_article_chunks
 from .code import LINE_EXPLAIN_NUM_CTX, LINE_EXPLAIN_PROMPT, MAX_LINE_EXPLAIN_CODE_CHARS, MAX_SNIPPET_QUESTION_CODE_CHARS, SNIPPET_QUESTION_NUM_CTX, SNIPPET_QUESTION_PROMPT
 from .config import CODE_GENERATION_MODEL
 from .core import SCRIPT_DIR, _podcast_voice_defaults, _radio_voice_profile
-from .local_radio_station import LOCAL_RADIO_CNN_LIMIT, LOCAL_RADIO_CNN_NUM_PREDICT, LOCAL_RADIO_CNN_PROMPT, LOCAL_RADIO_CNN_SOURCE, LOCAL_RADIO_CNN_WORDS, LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
+from .local_radio_station import LOCAL_RADIO_CHANNEL_LABELS, LOCAL_RADIO_CHANNEL_LIMIT, LOCAL_RADIO_CNN_NUM_PREDICT, LOCAL_RADIO_CNN_PROMPT, LOCAL_RADIO_CNN_WORDS, LOCAL_RADIO_NEWS_CHANNELS, LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, ENGLISH_CORNER_DISABLED_VALUES, _load_english_corner_settings, _save_english_corner_settings, english_corner_vocabulary
 from .mathtutor import _mathtutor_latest_session, _mathtutor_load_session, _mathtutor_public_session
 from .news import _article_title_from_url, fetch_news_article
