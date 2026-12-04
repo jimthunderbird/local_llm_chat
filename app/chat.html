@@ -4450,7 +4450,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  #local-radio-play, #local-radio-stop {
+  #local-radio-play, #local-radio-pause, #local-radio-stop {
     background: #142334;
     color: var(--text);
     border: 1px solid #30465d;
@@ -4460,8 +4460,8 @@
     font-size: 12px;
     cursor: pointer;
   }
-  #local-radio-play:hover:not(:disabled), #local-radio-stop:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
-  #local-radio-play:disabled, #local-radio-stop:disabled { opacity: .55; cursor: default; }
+  #local-radio-play:hover:not(:disabled), #local-radio-pause:hover:not(:disabled), #local-radio-stop:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  #local-radio-play:disabled, #local-radio-pause:disabled, #local-radio-stop:disabled { opacity: .55; cursor: default; }
   .news-translate { flex: 0 0 auto; margin-top: 2px; }
   .news-tts {
     flex: 0 0 auto;
@@ -6833,6 +6833,7 @@
   <div class="local-radio-controls">
     <span id="local-radio-now" class="local-radio-now"></span>
     <button id="local-radio-play" type="button" disabled>Play</button>
+    <button id="local-radio-pause" type="button" disabled>Pause</button>
     <button id="local-radio-stop" type="button" disabled>Stop</button>
   </div>
 </div>
@@ -7121,6 +7122,7 @@ const localRadioStatusEl = $("#local-radio-status");
 const localRadioTranscriptEl = $("#local-radio-transcript");
 const localRadioNowEl = $("#local-radio-now");
 const localRadioPlayEl = $("#local-radio-play");
+const localRadioPauseEl = $("#local-radio-pause");
 const localRadioStopEl = $("#local-radio-stop");
 const localRadioCloseEl = $("#local-radio-close");
 const videoSummaryLoadingEl = $("#video-summary-loading");
@@ -18624,6 +18626,7 @@ function localRadioSetNow(text) {
 function localRadioSyncControls() {
   const state = localRadioState;
   const playing = Boolean(state && state.playing);
+  const paused = Boolean(state && state.paused);
   const canPlay = Boolean(
     state
     && !state.cancelled
@@ -18631,6 +18634,12 @@ function localRadioSyncControls() {
     && state.playIndex < state.segments.length
   );
   if (localRadioPlayEl) localRadioPlayEl.disabled = playing || !canPlay;
+  if (localRadioPauseEl) {
+    localRadioPauseEl.disabled = !state
+      || state.cancelled
+      || !(playing || paused);
+    localRadioPauseEl.textContent = paused ? "Resume" : "Pause";
+  }
   if (localRadioStopEl) localRadioStopEl.disabled = !state || state.cancelled;
 }
 
@@ -18948,6 +18957,8 @@ function localRadioPlayAudio(state, url) {
       audio.onerror = null;
       audio.onloadedmetadata = null;
       state.audioResolve = null;
+      state.audioArmWatchdog = null;
+      state.audioActive = false;
       if (error) reject(error);
       else resolve();
     };
@@ -18956,6 +18967,7 @@ function localRadioPlayAudio(state, url) {
       finish(new Error("Could not play the generated radio audio."));
     };
     state.audioResolve = () => finish();
+    state.audioActive = true;
     const armWatchdog = () => {
       if (settled) return;
       const duration = Number(audio.duration);
@@ -18963,8 +18975,13 @@ function localRadioPlayAudio(state, url) {
         ? Math.max(15000, duration * 1000 + 5000)
         : 60000;
       if (state.audioTimer) clearTimeout(state.audioTimer);
-      state.audioTimer = window.setTimeout(() => finish(), timeout);
+      state.audioTimer = window.setTimeout(() => {
+        state.audioTimer = 0;
+        if (state.paused) return;
+        finish();
+      }, timeout);
     };
+    state.audioArmWatchdog = armWatchdog;
     audio.pause();
     audio.src = url;
     audio.onloadedmetadata = armWatchdog;
@@ -18980,6 +18997,11 @@ function localRadioPlayAudio(state, url) {
 async function localRadioPlayLoop(state) {
   try {
     while (!state.cancelled) {
+      if (state.paused) {
+        localRadioSetOnAir(false);
+        await localRadioWait(state);
+        continue;
+      }
       if (state.playIndex >= state.segments.length) {
         if (state.done) break;
         await localRadioWait(state);
@@ -19001,6 +19023,11 @@ async function localRadioPlayLoop(state) {
         state.playIndex += 1;
         localRadioSyncControls();
         continue;
+      }
+      if (state.cancelled) return;
+      while (state.paused && !state.cancelled) {
+        localRadioSetOnAir(false);
+        await localRadioWait(state);
       }
       if (state.cancelled) return;
       state.readingStart = segment.start || 0;
@@ -19062,7 +19089,7 @@ async function localRadioPlayLoop(state) {
 }
 
 function localRadioPump(state) {
-  if (!state || state.cancelled || state.playing) return;
+  if (!state || state.cancelled || state.playing || state.paused) return;
   if (!state.segments.length) return;
   state.playing = true;
   localRadioSyncControls();
@@ -19073,9 +19100,56 @@ function localRadioPump(state) {
   });
 }
 
+function localRadioPause(state) {
+  if (!state || state.cancelled || state.paused) return;
+  state.paused = true;
+  if (state.audioTimer) {
+    clearTimeout(state.audioTimer);
+    state.audioTimer = 0;
+  }
+  if (state.audio && !state.audio.paused) state.audio.pause();
+  localRadioSetOnAir(false);
+  localRadioSetNow("Paused");
+  localRadioSetStatus("Paused. Press Resume to continue.");
+  localRadioSyncControls();
+}
+
+function localRadioResume(state) {
+  if (!state || state.cancelled || !state.paused) return;
+  state.paused = false;
+  localRadioWake(state);
+  const audio = state.audio;
+  if (state.audioActive && audio && audio.src && audio.paused) {
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        if (state.cancelled) return;
+        if (error?.name === "NotAllowedError") {
+          state.paused = true;
+          localRadioSetStatus("Press Resume to continue.", true);
+          localRadioSyncControls();
+        }
+      });
+    }
+  }
+  if (state.audioArmWatchdog) state.audioArmWatchdog();
+  localRadioSetOnAir(true);
+  localRadioSetNow(
+    state.currentItemLabel
+      ? `On air · ${state.currentItemLabel}`
+      : "On air"
+  );
+  localRadioSetStatus("Resumed. Reading now.");
+  localRadioSyncControls();
+  localRadioPump(state);
+}
+
 function localRadioCancel(state, message = "") {
   if (!state) return;
   state.cancelled = true;
+  state.paused = false;
+  state.audioArmWatchdog = null;
+  state.audioActive = false;
   try { state.controller?.abort(); } catch { /* ignore */ }
   for (const controller of state.ttsControllers) controller.abort();
   state.ttsControllers.clear();
@@ -19152,6 +19226,8 @@ function openLocalRadioStation(topic) {
     playing: false,
     done: false,
     cancelled: false,
+    paused: false,
+    audioActive: false,
     started: false,
     hostVoice: "",
     seniorVoice: "",
@@ -19330,6 +19406,12 @@ localRadioPlayEl?.addEventListener("click", () => {
   const state = localRadioState;
   if (!state || state.cancelled) return;
   localRadioPump(state);
+});
+localRadioPauseEl?.addEventListener("click", () => {
+  const state = localRadioState;
+  if (!state || state.cancelled) return;
+  if (state.paused) localRadioResume(state);
+  else localRadioPause(state);
 });
 localRadioStopEl?.addEventListener("click", () => {
   stopLocalRadioStation();

@@ -12,6 +12,7 @@ spec {
   playback {
     - sentence-aligned clips that never cut mid-sentence
     - highlight the sentence currently being read in the transcript
+    - allow pausing and resuming the reading; resume continues from the exact point where it paused
     - retry a failed TTS clip before skipping it; never leave playback stuck
     - if the stream closes early, flush the remaining text and finish the broadcast
   }
@@ -33,6 +34,10 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task (completed) {
+  please add Pause and Resume new reading capabilities
+}
 
 task (completed) {
   - news sourcing logic change:
