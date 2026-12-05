@@ -4,10 +4,14 @@ spec {
   purpose: send <question> to using google gemini api, using Gemini 2.5 Flash-Lite free tier
   fallback_model: Gemini 3.5 Flash-Lite when Gemini 2.5 Flash-Lite is unavailable to the API key
   daily_limit: 1000 requests per Pacific calendar day (override with GEMINI_DAILY_LIMIT)
-  usage_report: /gemini_search usage reports today's count and the daily history from .chat/gemini_search/usage.json
+  usage_report: /gemini_search usage reports today's count and the daily history from .chat/gemini_search/usage.json; the same report is attached after every Gemini answer
 }
 
 after finishing each task, update {spec}
+
+task (completed) {
+  please attach the usage report after each question
+}
 
 task (completed) {
   perform action according to {spec}

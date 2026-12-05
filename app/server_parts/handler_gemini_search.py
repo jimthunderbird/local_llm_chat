@@ -69,11 +69,9 @@ class HandlerGeminiSearchMixin:
                 f"[gemini_search: {GEMINI_MODEL} was unavailable; "
                 f"answered by {actual_model}]",
             )
+        # Attach the daily usage report after every Gemini answer.
         self._sse_text(
-            "log",
-            "[gemini_search: used "
-            f"{result.get('used')}/{result.get('limit')} today "
-            f"({result.get('date')}, Pacific Time)]",
+            "delta", "\n\n" + gemini_usage_report() + "\n"
         )
         self.state.latest_answer = answer
         self.state.latest_sources = []
