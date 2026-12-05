@@ -4,6 +4,10 @@ game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explor
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
 task (completed) {
+  in the the tips modal, when clicking on the word, show dictionary modal on top of the tips modal
+}
+
+task (completed) {
   refer to task.quick_fact_tips_modal {
     every words in the tips modal should be dictionary searchable
   }
