@@ -27908,6 +27908,10 @@ function submitText(text, fromChoice = false) {
       articleItem.fullArticleLoaded = true;
       openNewsModal(articleItem);
     },
+    video: (data) => {
+      const items = normalizeVideoItems([data?.item]);
+      if (items.length) openVideoModal(items[0]);
+    },
     game: (data) => {
       if (data?.type === "start" && data.start) openGameModal(data);
     },

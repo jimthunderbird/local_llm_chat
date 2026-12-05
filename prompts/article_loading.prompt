@@ -1,3 +1,7 @@
+task.bug."https://www.youtube.com/watch?v=k4V9kGRjY9U" (completed) {
+  when opening a vide using /article "https://www.youtube.com/watch?v=k4V9kGRjY9U", it seems to open an unrelated news article, why would that happen? please fix it in a systematic way
+}
+
 task.bug."/article https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" (completed) {
   the article "/article https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" is not loading in full
 }

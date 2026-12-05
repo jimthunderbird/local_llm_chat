@@ -115,6 +115,28 @@ class HandlerCommandsCMixin:
         ):
             raw_path = raw_path[1:-1]
         if re.match(r"^https?://", raw_path, re.IGNORECASE):
+            parsed = urlparse(raw_path)
+            host = (parsed.hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            if host in {
+                "youtube.com",
+                "m.youtube.com",
+                "music.youtube.com",
+                "youtu.be",
+                "youtube-nocookie.com",
+            }:
+                video_id = chat.extract_transcript_video_id(raw_path)
+                if not video_id:
+                    self._sse_text(
+                        "output",
+                        "\n/article: that YouTube URL does not identify a "
+                        "single video. Use /youtube search <keyword> to pick "
+                        "a video.\n",
+                    )
+                    return
+                self._open_article_video(raw_path, video_id)
+                return
             self._open_article_url(raw_path)
             return
         path = Path(raw_path).expanduser()
@@ -165,6 +187,74 @@ class HandlerCommandsCMixin:
             ),
         )
         self._sse("meta", state.snapshot())
+
+    def _open_article_video(self, url: str, video_id: str) -> None:
+        """Open a YouTube video URL in the video player, not the article reader.
+
+        /article used to pass every URL to the generic article extractor.  A
+        YouTube watch page is not an article, and feed extraction could return
+        an unrelated story.  A URL that names one YouTube video now opens the
+        same player as a /youtube search result, so Learn, Summary, and video
+        chat are available in the expected place.
+        """
+        watch_url = f"https://www.youtube.com/watch?v={video_id}"
+        title = ""
+        channel = ""
+        thumbnail = f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+        try:
+            response = requests.get(
+                "https://www.youtube.com/oembed",
+                params={"url": watch_url, "format": "json"},
+                timeout=(3, 10),
+            )
+        except requests.RequestException as exc:
+            self._sse_text(
+                "log",
+                f"[article: could not fetch YouTube metadata ({exc}); "
+                "opening the video by id]",
+            )
+        else:
+            try:
+                if response.status_code == 200:
+                    metadata = response.json()
+                    if isinstance(metadata, dict):
+                        title = " ".join(
+                            str(metadata.get("title") or "").split()
+                        )
+                        channel = " ".join(
+                            str(metadata.get("author_name") or "").split()
+                        )
+                        thumbnail = (
+                            str(metadata.get("thumbnail_url") or "").strip()
+                            or thumbnail
+                        )
+            finally:
+                response.close()
+        item = {
+            "id": video_id,
+            "title": title or video_id,
+            "duration": 0,
+            "channel": channel,
+            "thumbnail": thumbnail,
+            "no_thumbnail": not bool(thumbnail),
+            "upload_date": "",
+            "published": "",
+            "published_text": "",
+            "timestamp": 0,
+            "url": watch_url,
+        }
+        self._sse_text(
+            "log",
+            f"[article: {url} is a YouTube video; opening the video player "
+            "instead of the article reader]",
+        )
+        self._sse("video", {"item": item})
+        self._sse_text(
+            "output",
+            "\n/article: this URL is a YouTube video, so the video player "
+            "opened instead of the article reader. Use Learn in the player "
+            "to chat with its transcript.\n",
+        )
 
     def _open_article_url(self, url: str) -> None:
         """Populate the /news reader modal for an arbitrary article URL."""
