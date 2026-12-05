@@ -250,6 +250,7 @@ from server_parts.handler_brightdata_search import HandlerBrightDataSearchMixin
 from server_parts.handler_ornith_web_search import HandlerOrnithWebSearchMixin
 from server_parts.handler_google_ai_image_search import HandlerGoogleAIImageSearchMixin
 from server_parts.handler_google_ai_search import HandlerGoogleAISearchMixin
+from server_parts.handler_gemini_search import HandlerGeminiSearchMixin
 from server_parts.handler_claude_university import HandlerClaudeUniversityMixin
 from server_parts.handler_rust_university import HandlerRustUniversityMixin
 from server_parts.handler_web_fetch_mcp import HandlerWebFetchMCPMixin
@@ -282,6 +283,7 @@ class ChatRequestHandler(
     HandlerOrnithWebSearchMixin,
     HandlerGoogleAIImageSearchMixin,
     HandlerGoogleAISearchMixin,
+    HandlerGeminiSearchMixin,
     HandlerClaudeUniversityMixin,
     HandlerRustUniversityMixin,
     HandlerWebFetchMCPMixin,

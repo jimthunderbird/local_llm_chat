@@ -121,6 +121,7 @@ WEB_COMMANDS = {
     "/britanica": "search Encyclopædia Britannica by keywords: /britanica <keywords>",
     "/googlenews": "search Google News for the latest stories: /googlenews <keywords>",
     "/google_ai_search": "ask Google AI Mode directly in a headless browser and show its full answer; follow-up questions continue the current thread; use new to start fresh: /google_ai_search [new] <question>",
+    "/gemini_search": "send a question to Google Gemini 2.5 Flash-Lite on the free tier and stream the answer; /gemini_search usage reports daily Gemini API requests",
     "/gkg": "search the latest GDELT 2.0 Global Knowledge Graph news: /gkg <keyword>[:<location>] (the location is geocoded and searched within 15 km; for example /gkg restaurant:san francisco, ca)",
     "/howstuffworks": "search HowStuffWorks articles by keywords: /howstuffworks <keywords>",
     "/wikivoyage": "search Wikivoyage destinations by keywords: /wikivoyage <keywords>",

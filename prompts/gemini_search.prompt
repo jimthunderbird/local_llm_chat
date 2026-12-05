@@ -1,0 +1,16 @@
+spec {
+  command: /gemini_search <quetion>
+  gemini_api_key: {directory_of_this_prompt}/../.chat/gemini_search/gemini_api_key.json, the api keys json is keyed by the app_name with the corresponding api key value
+  purpose: send <question> to using google gemini api, using Gemini 2.5 Flash-Lite free tier
+  fallback_model: Gemini 3.5 Flash-Lite when Gemini 2.5 Flash-Lite is unavailable to the API key
+  daily_limit: 1000 requests per Pacific calendar day (override with GEMINI_DAILY_LIMIT)
+  usage_report: /gemini_search usage reports today's count and the daily history from .chat/gemini_search/usage.json
+}
+
+after finishing each task, update {spec}
+
+task (completed) {
+  perform action according to {spec}
+  - we need to keep track of daily gemini search limit
+  - please report how many gemini search did we use everyday
+}

@@ -1694,6 +1694,8 @@ class HandlerAskMixin:
             self._command_googlenews(argument)
         elif name == "/google_ai_search":
             self._command_google_ai_search(argument)
+        elif name == "/gemini_search":
+            self._command_gemini_search(argument)
         elif name == "/gkg":
             self._command_gkg(argument)
         elif name == "/howstuffworks":

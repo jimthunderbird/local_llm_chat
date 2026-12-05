@@ -22,6 +22,7 @@ COMMAND_ARGUMENTS = {
     "/googlenews",
     "/local_radio_station",
     "/google_ai_search",
+    "/gemini_search",
     "/gkg",
     "/howstuffworks",
     "/tablelog",

@@ -27835,13 +27835,15 @@ function submitText(text, fromChoice = false) {
     clickable: !isCommand
       || commandName === "ask"
       || commandName === "google_ai_search"
+      || commandName === "gemini_search"
       || commandName === "minimum_open_search"
       || researchWithNewsAnswer
       || anthemAnswer
       || exaAskAnswer,
     language: appState?.code_language || "",
     wikiArticle: commandName === "wiki_article",
-    learnable: commandName === "google_ai_search",
+    learnable: commandName === "google_ai_search"
+      || commandName === "gemini_search",
     label: image
       ? "Image"
       : commandName === "ask"
@@ -27854,6 +27856,8 @@ function submitText(text, fromChoice = false) {
           ? "Brave Search"
           : commandName === "google_ai_search"
           ? "Google AI Search"
+          : commandName === "gemini_search"
+          ? "Gemini Search"
           : (commandName === "britanica" || commandName === "britannica")
             ? "Britannica"
           : commandName === "wikivoyage"
