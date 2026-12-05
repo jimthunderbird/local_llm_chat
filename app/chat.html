@@ -2080,6 +2080,9 @@
     position: sticky;
     top: 0;
     z-index: 1;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
   }
   .game-quick-fact-title {
     flex: 1 1 auto;
@@ -7071,6 +7074,12 @@ const gameContextMenuEl = $("#game-context-menu");
 const gameContextSetLocationEl = $("#game-context-set-location");
 const gameContextQuickFactEl = $("#game-context-quick-fact");
 const gameQuickFactPanelEl = $("#game-quick-fact-panel");
+const gameQuickFactCardEl = gameQuickFactPanelEl?.querySelector(
+  ".game-quick-fact-card"
+);
+const gameQuickFactHeadEl = gameQuickFactPanelEl?.querySelector(
+  ".game-quick-fact-head"
+);
 const gameQuickFactTitleEl = $("#game-quick-fact-title");
 const gameQuickFactMetaEl = $("#game-quick-fact-meta");
 const gameQuickFactBodyEl = $("#game-quick-fact-body");
@@ -12420,6 +12429,69 @@ function hideGameContextMenu() {
 
 let gameQuickFactController = null;
 let gameQuickFactText = "";
+let gameQuickFactDrag = null;
+
+function resetGameQuickFactPosition() {
+  if (!gameQuickFactCardEl) return;
+  gameQuickFactCardEl.style.position = "";
+  gameQuickFactCardEl.style.left = "";
+  gameQuickFactCardEl.style.top = "";
+  gameQuickFactCardEl.style.right = "";
+  gameQuickFactCardEl.style.bottom = "";
+  gameQuickFactCardEl.style.margin = "";
+  gameQuickFactCardEl.style.transform = "";
+}
+
+function endGameQuickFactDrag() {
+  gameQuickFactDrag = null;
+  document.body.classList.remove("is-dragging-quick-fact");
+}
+
+function startGameQuickFactDrag(event) {
+  if (!gameQuickFactCardEl || event.button !== 0) return;
+  if (event.target?.closest?.("#game-quick-fact-close")) return;
+  const rect = gameQuickFactCardEl.getBoundingClientRect();
+  gameQuickFactCardEl.style.position = "fixed";
+  gameQuickFactCardEl.style.left = `${rect.left}px`;
+  gameQuickFactCardEl.style.top = `${rect.top}px`;
+  gameQuickFactCardEl.style.right = "auto";
+  gameQuickFactCardEl.style.bottom = "auto";
+  gameQuickFactCardEl.style.margin = "0";
+  gameQuickFactCardEl.style.transform = "none";
+  gameQuickFactDrag = {
+    pointerId: event.pointerId,
+    offsetX: event.clientX - rect.left,
+    offsetY: event.clientY - rect.top,
+  };
+  document.body.classList.add("is-dragging-quick-fact");
+  if (event.currentTarget?.setPointerCapture) {
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { /* pointer capture is best effort */ }
+  }
+  event.preventDefault();
+}
+
+function moveGameQuickFactDrag(event) {
+  if (!gameQuickFactDrag || event.pointerId !== gameQuickFactDrag.pointerId) {
+    return;
+  }
+  if (!gameQuickFactCardEl) return;
+  const rect = gameQuickFactCardEl.getBoundingClientRect();
+  const maxLeft = Math.max(0, window.innerWidth - rect.width);
+  const maxTop = Math.max(0, window.innerHeight - rect.height);
+  const left = Math.min(
+    maxLeft,
+    Math.max(0, event.clientX - gameQuickFactDrag.offsetX)
+  );
+  const top = Math.min(
+    maxTop,
+    Math.max(0, event.clientY - gameQuickFactDrag.offsetY)
+  );
+  gameQuickFactCardEl.style.left = `${left}px`;
+  gameQuickFactCardEl.style.top = `${top}px`;
+  event.preventDefault();
+}
 
 function closeGameQuickFact() {
   if (gameQuickFactController) {
@@ -12430,6 +12502,8 @@ function closeGameQuickFact() {
   if (gameQuickFactPanelEl) gameQuickFactPanelEl.hidden = true;
   if (gameQuickFactBodyEl) gameQuickFactBodyEl.textContent = "";
   if (gameQuickFactMetaEl) gameQuickFactMetaEl.textContent = "";
+  endGameQuickFactDrag();
+  resetGameQuickFactPosition();
 }
 
 function gameQuickFactCoordinates(place) {
@@ -12456,6 +12530,7 @@ function openGameQuickFact(place) {
   const [latitude, longitude] = latlng;
   const name = String(place.title || place.name || "Saved location").trim();
   closeGameQuickFact();
+  resetGameQuickFactPosition();
   gameQuickFactPanelEl.hidden = false;
   if (gameQuickFactTitleEl) {
     gameQuickFactTitleEl.textContent = `Quick Fact — ${name}`;
@@ -13604,6 +13679,12 @@ if (gameQuickFactPanelEl) {
     if (event.target === gameQuickFactPanelEl) closeGameQuickFact();
   });
 }
+if (gameQuickFactHeadEl) {
+  gameQuickFactHeadEl.addEventListener("pointerdown", startGameQuickFactDrag);
+}
+document.addEventListener("pointermove", moveGameQuickFactDrag);
+document.addEventListener("pointerup", endGameQuickFactDrag);
+document.addEventListener("pointercancel", endGameQuickFactDrag);
 if (gameContextMenuEl) {
   document.addEventListener("click", (event) => {
     if (gameContextMenuEl.hidden) return;

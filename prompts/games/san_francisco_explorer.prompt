@@ -3,6 +3,12 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task (completed) {
+  refer to task.quick_fact_tips_modal {
+    i should be able to drag and tips modal to anywhere on the screen
+  }
+}
+
 task.quick_fact_tips_modal (completed) {
   in the main navigation map {
     right click on a location, add a new menu item after "Set as current location" {
