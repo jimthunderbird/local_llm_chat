@@ -981,6 +981,16 @@ class HandlerCoreMixin:
             query = (params.get("q") or [""])[0]
             self._send_json({"items": self._autocomplete(kind, query)})
             return
+        if path == "/api/world_countries":
+            from .travel_on_the_globe import world_countries
+
+            try:
+                items = world_countries()
+            except RuntimeError as exc:
+                self._send_error_json(str(exc), 500)
+                return
+            self._send_json({"items": items})
+            return
         if path == "/api/code_review_graph/browse":
             params = parse_qs(parsed.query)
             target = (params.get("path") or [""])[0].strip()

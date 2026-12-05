@@ -1,0 +1,13 @@
+spec {
+  command: /travel_on_the_globe
+  presentation: full-screen game modal with a rotating 3D globe
+  countries: all UN member countries from app/world_countries.json, marked with colored points and hover labels
+  interaction: drag to rotate, scroll to zoom, click a country to focus it and show its capital and region
+}
+
+update spec after completing each task
+
+task (completed) {
+  after typing spec.command, present the game modal:
+  - present a globe with all major country marked in the globe, similar to mapcarta.com
+}

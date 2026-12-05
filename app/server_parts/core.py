@@ -127,6 +127,7 @@ WEB_COMMANDS = {
     "/wikivoyage": "search Wikivoyage destinations by keywords: /wikivoyage <keywords>",
     "/map": "geocode a location with OpenStreetMap and list nearby Wikipedia articles: /map <location>",
     "/game": "play a map explorer game: /game lists the games; /game <game_name> starts one",
+    "/travel_on_the_globe": "open an interactive 3D globe with every UN member country marked; drag to rotate, scroll to zoom, and click a country",
     "/medium": "list the latest stories from the Medium author in ~/.medium/username (optionally /medium [count])",
     "/ai_news_podcast": "show the top five stories from the last 12 hours and create a two-voice AI news podcast",
     "/local_radio_station": "read a topic bulletin or a multi-channel news rundown aloud with two KCBS-style male hosts: /local_radio_station <topic>; /local_radio_station cnn reads the top 3 stories from each of CNN, KQED, KrASIA, TechCrunch, WCCFtech, and Yahoo Finance, channel by channel",
