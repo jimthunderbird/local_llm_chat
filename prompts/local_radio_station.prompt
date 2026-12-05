@@ -35,7 +35,7 @@ spec {
     - release played client audio clips and their per-segment text copies
   }
   channel_mode {
-    - /local_radio_station <channel_name> applies {spec.news_rundown_workflow} to that one /news channel
+    - /local_radio_station <channel_name> reads every story listed in that one /news channel, oldest first
     - the modal keeps only the previous, current, and next article summaries
     - Tab after /local_radio_station opens the /news channel list
   }
@@ -45,6 +45,16 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task (completed) {
+  - in spec.channel_mode:
+  - we need to go through all stories listed in the channel
+  - but in the modal, we always show only 3 summaries to save memory:
+  1. the previous article summary
+  2. the current article summary
+  3. the next article summary
+  - the older summares will not be kept in modal
+}
 
 task (completed) {
   reference task.channel_selection_menu:
@@ -58,7 +68,7 @@ task (completed) {
 task.channel_selection_menu (completed) {
   after typing {spec.command} and hit the tab keys:
   - show a list of avaiable channels similar to /news, where I can select channels from a channels list
-    the channles list should be from /news
+  the channles list should be from /news
 }
 
 task.using_ollama_phonon (completed) {
@@ -89,8 +99,8 @@ task (completed) {
 
 task (completed) {
   - news sourcing logic change:
-    news_channels: cnn, kqed, krasia, techcrunch, yahoo_finance
-    pick top 3 news from each channel in {news_channels}, each 4 news in the channel should be sorted by published time, oldest first
+  news_channels: cnn, kqed, krasia, techcrunch, yahoo_finance
+  pick top 3 news from each channel in {news_channels}, each 4 news in the channel should be sorted by published time, oldest first
 }
 
 task (completed) {

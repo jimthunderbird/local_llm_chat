@@ -19312,7 +19312,7 @@ function openLocalRadioStation(topic) {
     localRadioEl,
     `Local Radio Station — ${subject}`,
     channelMode
-      ? `${channel.label || channel.name} · top 3`
+      ? `${channel.label || channel.name} · all stories`
       : rundownMode
         ? "5 channels × top 3"
         : clean
@@ -19363,7 +19363,7 @@ function openLocalRadioStation(topic) {
   localRadioClearTranscript();
   localRadioSetStatus(
     channelMode
-      ? `Loading the top 3 ${channel.label || channel.name} stories…`
+      ? `Loading all ${channel.label || channel.name} stories…`
       : rundownMode
         ? "Loading the first channel's top 3 stories…"
         : "Searching Google News…"
@@ -19391,7 +19391,9 @@ function openLocalRadioStation(topic) {
               ? data.channels.join(", ")
               : "news channels");
           localRadioSetStatus(
-            `Loading the top 3 stories from ${channels}…`
+            data?.mode === "channel"
+              ? `Loading all ${channels} stories…`
+              : `Loading the top 3 stories from ${channels}…`
           );
         } else if (data?.topic) {
           localRadioSetStatus(`Searching Google News for “${data.topic}”…`);
@@ -19428,8 +19430,11 @@ function openLocalRadioStation(topic) {
             ? channelLabels.join(", ")
             : "news channels";
           localRadioSetStatus(
-            `On air — up to ${count} stories from ${channelText}, `
-            + `about ${words} words each.`
+            data?.mode === "rundown"
+              ? `On air — up to ${count} stories from ${channelText}, `
+                + `about ${words} words each.`
+              : `On air — ${count} stories from ${channelText}, `
+                + `about ${words} words each.`
           );
           localRadioSetNow(
             state.mode === "channel"
