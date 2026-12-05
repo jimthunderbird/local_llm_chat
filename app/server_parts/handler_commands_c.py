@@ -854,10 +854,12 @@ class HandlerCommandsCMixin:
                     "voices": {
                         "host": profile["host"],
                         "senior": profile["senior"],
+                        "charming": profile["charming"],
                     },
                     "gains": {
                         "host": profile["host_gain"],
                         "senior": profile["senior_gain"],
+                        "charming": profile["charming_gain"],
                     },
                     "speed": profile["speed"],
                     "target_words": LOCAL_RADIO_CNN_WORDS,
@@ -945,7 +947,9 @@ class HandlerCommandsCMixin:
                     ).strip()
                     source = self._ai_news_podcast_source([story])
                     start_offset = streamed_chars
-                    speaker = "host" if index % 2 == 1 else "senior"
+                    speaker = (
+                        "host", "senior", "charming"
+                    )[(index - 1) % 3]
                     self._sse(
                         "item",
                         {
@@ -1114,10 +1118,12 @@ class HandlerCommandsCMixin:
                     "voices": {
                         "host": profile["host"],
                         "senior": profile["senior"],
+                        "charming": profile["charming"],
                     },
                     "gains": {
                         "host": profile["host_gain"],
                         "senior": profile["senior_gain"],
+                        "charming": profile["charming_gain"],
                     },
                     "speed": profile["speed"],
                     "stories": len(stories),

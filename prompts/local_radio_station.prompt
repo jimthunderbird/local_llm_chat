@@ -1,11 +1,11 @@
 spec {
   command: /local_radio_station <topic>
   voice:
-    - two male professional news hosts in the style of KCBS: an energetic host and a more senior host with a voice similar to David Letterman
-    - both hosts speak at the same fast speed with brisk, upbeat delivery
+    - three male professional news hosts in the style of KCBS: an energetic host, a more senior host with a voice similar to David Letterman, and a charming smooth-talking host in the style of Frank Abagnale Jr
+    - all hosts speak at the same fast speed with brisk, upbeat delivery
     - do not use a female host
-    - each entire news summary is read by one dedicated host; the next summary is read by the other host, and they take turns on subsequent summaries
-    - a single topic bulletin is read by one host for the whole bulletin
+    - each entire news summary is read by one dedicated host; the next summary is read by the next host, rotating through the three hosts on subsequent summaries
+    - a single topic bulletin is read by one host for the whole bulletin, rotating the starting host between invocations
     - fast, brisk delivery like a fast talk show and traffic news
     - upbeat and slightly excited tone
     - read smoothly on sentence boundaries; never clip a sentence while streaming
@@ -36,6 +36,10 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task.add_one_more_male_host (completed) {
+  please hire one more male news host to the team, his style should be similar to Frank Abagnale JR
+}
 
 task.update_news_channels (completed) {
   change news_channels to : cnn, kqed, krasia, techcrunch, wccftech, yahoo_finance

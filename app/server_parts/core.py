@@ -209,21 +209,22 @@ def _podcast_voice_defaults() -> dict[str, str]:
     }
 
 def _radio_voice_profile() -> dict[str, object]:
-    """Pick the two male KCBS-style news-host voices and a brisk pace.
+    """Pick the three male KCBS-style news-host voices and a brisk pace.
 
-    The team is one energetic host and one more senior host with a mature,
-    David Letterman-like voice. Both speak fast, in the brisk professional
+    The team is one energetic host, one more senior host with a mature,
+    David Letterman-like voice, and one charming, smooth-talking host in the
+    style of Frank Abagnale Jr. All speak fast, in the brisk professional
     style of a KCBS talk-show and traffic-news host. The speed is a multiplier
     understood by every local TTS engine (1.0 is the engine's normal pace).
     """
     if _module_available("kokoro") and _module_available("numpy"):
-        host, senior = "am_fenrir", "am_michael"
+        host, senior, charming = "am_fenrir", "am_michael", "am_puck"
     elif shutil.which("say"):
-        host, senior = "Daniel", "Fred"
+        host, senior, charming = "Daniel", "Fred", "Ralph"
     elif shutil.which("espeak-ng") or shutil.which("espeak"):
-        host, senior = "en-us+m3", "en-us+m4"
+        host, senior, charming = "en-us+m3", "en-us+m4", "en-us+m5"
     else:
-        host, senior = "", ""
+        host, senior, charming = "", "", ""
     try:
         speed = float(os.environ.get("LOCAL_RADIO_SPEED", "1.27"))
     except ValueError:
@@ -236,6 +237,7 @@ def _radio_voice_profile() -> dict[str, object]:
         or host
     )
     senior = os.environ.get("LOCAL_RADIO_SENIOR_VOICE") or senior
+    charming = os.environ.get("LOCAL_RADIO_CHARMING_VOICE") or charming
     try:
         host_gain = float(
             os.environ.get("LOCAL_RADIO_HOST_GAIN")
@@ -249,11 +251,19 @@ def _radio_voice_profile() -> dict[str, object]:
         )
     except ValueError:
         senior_gain = 1.0
+    try:
+        charming_gain = float(
+            os.environ.get("LOCAL_RADIO_CHARMING_GAIN", "1.0")
+        )
+    except ValueError:
+        charming_gain = 1.0
     return {
         "host": _clean_voice_name(host),
         "senior": _clean_voice_name(senior),
+        "charming": _clean_voice_name(charming),
         "host_gain": min(4.0, max(0.25, host_gain)),
         "senior_gain": min(4.0, max(0.25, senior_gain)),
+        "charming_gain": min(4.0, max(0.25, charming_gain)),
         "speed": speed,
     }
 

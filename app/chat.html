@@ -18556,9 +18556,9 @@ window.addEventListener("keydown", (event) => {
  *  stories, and streams one bulletin. Without a topic (or with "cnn"), it
  *  reads the newest three stories from CNN, KQED, KrASIA, TechCrunch,
  *  WCCFtech, and Yahoo Finance, channel by channel. Playback starts after
- *  the first channel is ready and keeps
- *  consuming sentences as they arrive. The rundown gives each entire story
- *  summary to one host and alternates hosts between summaries.
+ *  the first channel is ready and keeps consuming sentences as they arrive.
+ *  The rundown gives each entire story summary to one host and rotates
+ *  through the three hosts between summaries.
  *  Every word in the transcript is a dictionary lookup target.
  * ------------------------------------------------------------------ */
 const LOCAL_RADIO_START_WORDS = 20;
@@ -18579,7 +18579,11 @@ function localRadioSpeakerForOffset(state, offset) {
   let speaker = state.topicSpeaker || "host";
   for (const item of items) {
     if (Number(item.offset) <= offset) {
-      if (item.speaker === "host" || item.speaker === "senior") {
+      if (
+        item.speaker === "host"
+        || item.speaker === "senior"
+        || item.speaker === "charming"
+      ) {
         speaker = item.speaker;
       }
     } else {
@@ -18890,7 +18894,9 @@ function localRadioFetchTts(state, index) {
             text: segment.text,
             voice: segment.speaker === "senior"
               ? state.seniorVoice
-              : state.hostVoice,
+              : segment.speaker === "charming"
+                ? state.charmingVoice
+                : state.hostVoice,
             speed: state.speed,
             gain: state.gains?.[segment.speaker] || 1,
           }),
@@ -19038,7 +19044,9 @@ async function localRadioPlayLoop(state) {
       localRadioUpdateItem(state, state.readingStart);
       const host = segment.speaker === "senior"
         ? "Senior host"
-        : "Host";
+        : segment.speaker === "charming"
+          ? "Charming host"
+          : "Host";
       const suffix = state.mode === "rundown" && state.currentItemLabel
         ? ` · ${state.currentItemLabel}`
         : "";
@@ -19232,7 +19240,8 @@ function openLocalRadioStation(topic) {
     started: false,
     hostVoice: "",
     seniorVoice: "",
-    gains: { host: 1, senior: 1 },
+    charmingVoice: "",
+    gains: { host: 1, senior: 1, charming: 1 },
     speed: 1,
     model: "",
     controller: new AbortController(),
@@ -19246,9 +19255,9 @@ function openLocalRadioStation(topic) {
     renderTimer: 0,
   };
   if (!rundownMode) {
-    localRadioNextTopicSpeaker = localRadioNextTopicSpeaker === "host"
-      ? "senior"
-      : "host";
+    const order = ["host", "senior", "charming"];
+    const position = order.indexOf(localRadioNextTopicSpeaker);
+    localRadioNextTopicSpeaker = order[(position + 1) % order.length];
   }
   localRadioState = state;
   localRadioClearTranscript();
@@ -19284,9 +19293,11 @@ function openLocalRadioStation(topic) {
       start: (data) => {
         state.hostVoice = String(data?.voices?.host || data?.voice || "");
         state.seniorVoice = String(data?.voices?.senior || "");
+        state.charmingVoice = String(data?.voices?.charming || "");
         state.gains = {
           host: Number(data?.gains?.host || 1),
           senior: Number(data?.gains?.senior || 1),
+          charming: Number(data?.gains?.charming || 1),
         };
         state.speed = Number(data?.speed || 1);
         state.model = String(data?.model || "");

@@ -11,10 +11,10 @@ from .core import *
 #   CNN, KQED, KrASIA, TechCrunch, WCCFtech, and Yahoo Finance, channel by
 #   channel. The next channel is fetched while the current channel's
 #   150-word summaries are being prepared and played.
-# Both modes use two male KCBS-style voices (an energetic host and a more
-# senior David Letterman-like host) and sentence-aligned playback. Rundown
-# mode gives each entire story summary to one host and alternates hosts
-# between summaries.
+# Both modes use three male KCBS-style voices (an energetic host, a more
+# senior David Letterman-like host, and a charming Frank Abagnale Jr-like
+# host) and sentence-aligned playback. Rundown mode gives each entire story
+# summary to one host and rotates through the three hosts between summaries.
 LOCAL_RADIO_STATION_LIMIT = 2
 
 LOCAL_RADIO_NEWS_CHANNELS = (
@@ -91,8 +91,9 @@ Radio bulletin:
 """
 
 LOCAL_RADIO_CNN_PROMPT = """You are writing one spoken news summary for a
-fast KCBS-style radio news team with two male hosts: an energetic host and a
-more senior host with a mature David Letterman-like voice.
+fast KCBS-style radio news team with three male hosts: an energetic host, a
+more senior host with a mature David Letterman-like voice, and a charming,
+smooth-talking host in the style of Frank Abagnale Jr.
 
 This is story {index} of {total} from {channel}. Headline: {title}
 
@@ -101,7 +102,7 @@ Below is the source material for this story.
 {source}
 
 Write one continuous spoken summary of about {words} words (between 140 and
-170 words). It will be read aloud by one of the two hosts in the brisk,
+170 words). It will be read aloud by one of the three hosts in the brisk,
 energetic, upbeat and slightly excited style of a KCBS talk-show and
 traffic-news team. Write the words without speaker labels.
 
