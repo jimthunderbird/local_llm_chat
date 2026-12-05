@@ -2030,17 +2030,20 @@ def _game_place_question(
     """Build the canonical Keenable question for a place modal.
 
     prompts/games/san_francisco_explorer.prompt task.location_question_refactor:
-    Keenable should receive the place name followed by its coordinates, for
-    example ``Bubble Queen, Coordinates: 37.7774, -122.392``.
+    Keenable should receive the place name, coordinates, and the overview /
+    address / contact / website request, for example
+    ``Bubble Queen, Coordinates: 37.7774, -122.392, show me brief overview,
+    address, contact, website``.
     """
     place_name = _game_place_query_part(name)
     if not place_name:
         raise ValueError("Missing place name")
+    suffix = ", show me brief overview, address, contact, website"
     if latitude is None or longitude is None:
-        return place_name
+        return f"{place_name}{suffix}"
     return (
         f"{place_name}, Coordinates: "
-        f"{float(latitude):g}, {float(longitude):g}"
+        f"{float(latitude):g}, {float(longitude):g}{suffix}"
     )
 
 
