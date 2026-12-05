@@ -3,6 +3,18 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.quick_fact_tips_modal (completed) {
+  in the main navigation map {
+    right click on a location, add a new menu item after "Set as current location" {
+      name: "Quick Fact"
+      behavior: 
+      - after clicking on it, open up a tips modal, showing the answer from keenable of the following question:
+      "<the location name>, Coordinate <the coordinate>, show me brief overview, address, contact, website"
+      - the tips modal should have a cross mark that user can click on to close the modal
+    }
+  }
+}
+
 task.location_question_refactor (completed) {
   - when asking keenable for answer, the question should always be like:
   "<the location name>, Coordinate <the coordinate>, show me brief overview, address, contact, website"

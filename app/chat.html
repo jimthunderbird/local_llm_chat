@@ -2049,6 +2049,68 @@
     background: #1b2a38;
     outline: none;
   }
+  #game-quick-fact-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 96;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(2, 6, 10, .74);
+  }
+  #game-quick-fact-panel[hidden] { display: none; }
+  .game-quick-fact-card {
+    width: min(760px, 94vw);
+    max-height: 82vh;
+    overflow: auto;
+    background: #101a24;
+    color: var(--text);
+    border: 1px solid #2b4056;
+    border-radius: 9px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.72);
+  }
+  .game-quick-fact-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid #223344;
+    background: #0d1620;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  .game-quick-fact-title {
+    flex: 1 1 auto;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+  #game-quick-fact-close {
+    flex: 0 0 auto;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 3px;
+  }
+  #game-quick-fact-close:hover { color: #fff; }
+  .game-quick-fact-meta {
+    padding: 8px 16px 0;
+    color: var(--dim);
+    font-size: 12px;
+  }
+  .game-quick-fact-body {
+    padding: 10px 16px 18px;
+    min-height: 80px;
+    line-height: 1.6;
+  }
+  .game-quick-fact-error { color: #ff9b9b; }
   #game-close {
     flex: 0 0 auto;
     background: transparent;
@@ -6536,6 +6598,20 @@
 
 <div id="game-context-menu" class="game-context-menu" role="menu" hidden>
   <button id="game-context-set-location" type="button" role="menuitem">Set as current location</button>
+  <button id="game-context-quick-fact" type="button" role="menuitem">Quick Fact</button>
+</div>
+
+<div id="game-quick-fact-panel" hidden>
+  <div class="game-quick-fact-card" role="dialog" aria-modal="true"
+       aria-labelledby="game-quick-fact-title">
+    <div class="game-quick-fact-head">
+      <div id="game-quick-fact-title" class="game-quick-fact-title">Quick Fact</div>
+      <button id="game-quick-fact-close" type="button" title="Close (Esc)"
+              aria-label="Close Quick Fact">×</button>
+    </div>
+    <div id="game-quick-fact-meta" class="game-quick-fact-meta"></div>
+    <div id="game-quick-fact-body" class="markdown game-quick-fact-body"></div>
+  </div>
 </div>
 
 <div id="changelog-panel" hidden>
@@ -6993,6 +7069,12 @@ const gameLocationStatusEl = $("#game-location-status");
 const gameCloseEl = $("#game-close");
 const gameContextMenuEl = $("#game-context-menu");
 const gameContextSetLocationEl = $("#game-context-set-location");
+const gameContextQuickFactEl = $("#game-context-quick-fact");
+const gameQuickFactPanelEl = $("#game-quick-fact-panel");
+const gameQuickFactTitleEl = $("#game-quick-fact-title");
+const gameQuickFactMetaEl = $("#game-quick-fact-meta");
+const gameQuickFactBodyEl = $("#game-quick-fact-body");
+const gameQuickFactCloseEl = $("#game-quick-fact-close");
 const newsTitleEl = $("#news-title");
 const newsMetaEl = $("#news-meta");
 const newsBackEl = $("#news-back");
@@ -12336,6 +12418,96 @@ function hideGameContextMenu() {
   if (gameContextMenuEl) gameContextMenuEl.hidden = true;
 }
 
+let gameQuickFactController = null;
+let gameQuickFactText = "";
+
+function closeGameQuickFact() {
+  if (gameQuickFactController) {
+    try { gameQuickFactController.abort(); } catch { /* ignore */ }
+  }
+  gameQuickFactController = null;
+  gameQuickFactText = "";
+  if (gameQuickFactPanelEl) gameQuickFactPanelEl.hidden = true;
+  if (gameQuickFactBodyEl) gameQuickFactBodyEl.textContent = "";
+  if (gameQuickFactMetaEl) gameQuickFactMetaEl.textContent = "";
+}
+
+function gameQuickFactCoordinates(place) {
+  const latitude = Number(place?.latitude);
+  const longitude = Number(place?.longitude);
+  if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+    return [latitude, longitude];
+  }
+  return gamePlaceLatLng(place);
+}
+
+function renderGameQuickFact() {
+  if (!gameQuickFactBodyEl) return;
+  gameQuickFactBodyEl.classList.remove("game-quick-fact-error");
+  gameQuickFactBodyEl.replaceChildren(
+    renderMarkdown(gameQuickFactText || "", true)
+  );
+}
+
+function openGameQuickFact(place) {
+  if (!gameQuickFactPanelEl || !place) return;
+  const latlng = gameQuickFactCoordinates(place);
+  if (!latlng) return;
+  const [latitude, longitude] = latlng;
+  const name = String(place.title || place.name || "Saved location").trim();
+  closeGameQuickFact();
+  gameQuickFactPanelEl.hidden = false;
+  if (gameQuickFactTitleEl) {
+    gameQuickFactTitleEl.textContent = `Quick Fact — ${name}`;
+  }
+  if (gameQuickFactMetaEl) {
+    gameQuickFactMetaEl.textContent =
+      `Coordinates: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+  }
+  gameQuickFactText = "Asking Keenable…";
+  renderGameQuickFact();
+  const controller = new AbortController();
+  gameQuickFactController = controller;
+  const body = {
+    name,
+    type: String(place.category || place.section || "").trim(),
+    lat: latitude,
+    lon: longitude,
+  };
+  streamSSE("/api/game_place_summary", body, {
+    delta: (payload) => {
+      const text = String(payload?.text || "");
+      if (!text || gameQuickFactController !== controller) return;
+      if (gameQuickFactText === "Asking Keenable…") gameQuickFactText = "";
+      gameQuickFactText += text;
+      renderGameQuickFact();
+    },
+    done: (payload) => {
+      if (gameQuickFactController !== controller) return;
+      const answer = String(payload?.answer || "").trim();
+      if (answer) gameQuickFactText = answer;
+      renderGameQuickFact();
+      gameQuickFactController = null;
+    },
+    error: (payload) => {
+      if (gameQuickFactController !== controller) return;
+      gameQuickFactText = String(
+        payload?.message || "Quick Fact could not be loaded."
+      );
+      gameQuickFactBodyEl.textContent = gameQuickFactText;
+      gameQuickFactBodyEl.classList.add("game-quick-fact-error");
+      gameQuickFactController = null;
+    },
+  }, controller.signal).catch((error) => {
+    if (error?.name === "AbortError") return;
+    if (gameQuickFactController !== controller) return;
+    gameQuickFactText = String(error?.message || String(error));
+    gameQuickFactBodyEl.textContent = gameQuickFactText;
+    gameQuickFactBodyEl.classList.add("game-quick-fact-error");
+    gameQuickFactController = null;
+  });
+}
+
 function showGameContextMenu(event, place) {
   if (!gameContextMenuEl || !gameState) return;
   const original = event?.originalEvent || event;
@@ -12466,6 +12638,7 @@ function setGameCurrentLocation(place) {
 function closeGameModal() {
   gameGeneration += 1;
   hideGameContextMenu();
+  closeGameQuickFact();
   resetGameLocationSearch(true);
   if (gameState) clearGameExploration(gameState);
   if (gameState?.map) {
@@ -13408,6 +13581,27 @@ if (gameContextSetLocationEl) {
     const target = gameContextTarget;
     hideGameContextMenu();
     if (target) setGameCurrentLocation(target);
+  });
+}
+if (gameContextQuickFactEl) {
+  gameContextQuickFactEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = gameContextTarget;
+    hideGameContextMenu();
+    if (target) openGameQuickFact(target);
+  });
+}
+if (gameQuickFactCloseEl) {
+  gameQuickFactCloseEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeGameQuickFact();
+  });
+}
+if (gameQuickFactPanelEl) {
+  gameQuickFactPanelEl.addEventListener("click", (event) => {
+    if (event.target === gameQuickFactPanelEl) closeGameQuickFact();
   });
 }
 if (gameContextMenuEl) {
@@ -28845,6 +29039,12 @@ function handleKeyDown(event) {
     return;
   }
 
+  if (gameQuickFactPanelEl && !gameQuickFactPanelEl.hidden && key === "Escape") {
+    event.preventDefault();
+    closeGameQuickFact();
+    return;
+  }
+
   if (!gamePanelEl.hidden && key === "Escape") {
     event.preventDefault();
     closeGameModal();
@@ -29318,6 +29518,12 @@ document.addEventListener("keydown", (event) => {
     closeNewsModal();
     return;
   }
+  if (gameQuickFactPanelEl && !gameQuickFactPanelEl.hidden && key === "Escape") {
+    event.preventDefault();
+    closeGameQuickFact();
+    return;
+  }
+
   if (!gamePanelEl.hidden && key === "Escape") {
     event.preventDefault();
     closeGameModal();
