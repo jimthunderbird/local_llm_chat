@@ -758,9 +758,18 @@ class HandlerCommandsCMixin:
         )
         bundle: list[tuple[dict, dict]] = []
         for item in channel_items:
-            enriched = dict(item)
-            enriched["channel"] = source
-            enriched["channel_label"] = label
+            # Keep only the fields needed to fetch and summarize the story;
+            # image lists and unrelated feed metadata can be large.
+            enriched = {
+                "title": str(item.get("title") or "").strip(),
+                "link": str(item.get("link") or "").strip(),
+                "published": str(item.get("published") or "").strip(),
+                "source": str(item.get("source") or "").strip(),
+                "summary": str(item.get("summary") or "").strip(),
+                "paragraphs": list(item.get("paragraphs") or []),
+                "channel": source,
+                "channel_label": label,
+            }
             try:
                 story_list = self._ai_news_podcast_stories(
                     {"stories": [enriched]}
@@ -826,16 +835,25 @@ class HandlerCommandsCMixin:
                     )
             if not first_bundle:
                 raise RuntimeError("No news stories were found.")
-            remaining_futures = [
-                (
-                    source,
-                    pool.submit(
-                        self._local_radio_station_channel_bundle,
-                        source,
-                    ),
+            next_source = ""
+            next_future = None
+            next_cursor = first_index
+
+            def start_next_bundle() -> None:
+                """Prefetch only the next channel, not the whole rundown."""
+                nonlocal next_source, next_future, next_cursor
+                if next_cursor >= len(channels):
+                    next_source = ""
+                    next_future = None
+                    return
+                next_source = channels[next_cursor]
+                next_cursor += 1
+                next_future = pool.submit(
+                    self._local_radio_station_channel_bundle,
+                    next_source,
                 )
-                for source in channels[first_index:]
-            ]
+
+            start_next_bundle()
             profile = _radio_voice_profile()
             self._sse(
                 "start",
@@ -874,8 +892,12 @@ class HandlerCommandsCMixin:
             total_words = 0
 
             def next_bundles():
+                nonlocal next_future
                 yield first_source, first_bundle
-                for source, future in remaining_futures:
+                while next_future is not None:
+                    source = next_source
+                    future = next_future
+                    next_future = None
                     label = LOCAL_RADIO_CHANNEL_LABELS.get(
                         source, source
                     )
@@ -888,6 +910,12 @@ class HandlerCommandsCMixin:
                             f"loaded: {exc}]",
                         )
                         bundle = []
+                    # Drop the completed future so its result and worker
+                    # state can be reclaimed immediately.
+                    future = None
+                    # Start the following channel while this one is being
+                    # broadcast, keeping at most one prefetched bundle alive.
+                    start_next_bundle()
                     if bundle:
                         self._sse_text(
                             "log",
@@ -1040,6 +1068,18 @@ class HandlerCommandsCMixin:
                             "speaker": speaker,
                         },
                     )
+                    # Release this story's article body, prompt, and token
+                    # buffer now that its summary has been spoken. Only the
+                    # small metadata needed by the transcript remains.
+                    text_parts.clear()
+                    story["paragraphs"] = []
+                    story["summary"] = ""
+                    item.pop("summary", None)
+                    item.pop("images", None)
+                    summary = ""
+                    source = ""
+                    prompt = ""
+                    request = {}
                     if index < total:
                         self._sse_text("delta", "\n\n")
                         streamed_chars += 2

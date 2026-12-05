@@ -19078,6 +19078,14 @@ async function localRadioPlayLoop(state) {
         URL.revokeObjectURL(playedUrl);
         state.urls.delete(index);
       }
+      // The segment's text is already present in the transcript. Drop the
+      // per-segment copy and release the decoded audio buffer so long
+      // broadcasts do not accumulate playback memory.
+      segment.text = "";
+      if (state.audio) {
+        state.audio.removeAttribute("src");
+        state.audio.load();
+      }
       localRadioSyncControls();
     }
     if (!state.cancelled && state.done) {

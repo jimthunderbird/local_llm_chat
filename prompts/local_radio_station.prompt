@@ -29,6 +29,9 @@ spec {
     - broadcast channel by channel in {news_channels} order
     - for each news, create a summary of 150 words and start reading according to {spec.voice}
     - while speaking on the current news, start preparing for the next news
+    - keep at most one prefetched channel bundle in memory
+    - release each story's article body, prompt, and token buffer as soon as its summary has been spoken
+    - release played client audio clips and their per-segment text copies
   }
   requirement {
     - all words in the streamed content should be dictionary searchable
@@ -36,6 +39,12 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task.memory_issue_on_speech (completed) {
+  seems like the more news are ready, the slower the computer responss
+  can we apply some optimization on memeory consumption
+  for example: after one news summary finsished reading, clearn up the corresponding context, maybe we can save memory that way?
+}
 
 task.add_one_more_male_host (completed) {
   please hire one more male news host to the team, his style should be similar to Frank Abagnale JR
