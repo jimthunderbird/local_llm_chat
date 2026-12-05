@@ -2,6 +2,14 @@ task.bug."/article https://python.plainenglish.io/10-mcp-servers-that-do-things-
   the article "/article https://python.plainenglish.io/10-mcp-servers-that-do-things-i-didnt-know-mcp-could-do-c778df176349" is not loading in full
 }
 
+task.text_to_speech_support (completed) {
+  add a button with a text_to_speech icon {
+    when clicked:
+    learn from ./local_radio_station.prompt spec 
+    use the same text_to_speech model to read the article for me 
+  }
+}
+
 task.add_relearn (completed) {
   if an article is learned, next to the "Chat" button, it should have a "Relearn" button, when clicked {
     remove the related article's trunks and relearn the article again

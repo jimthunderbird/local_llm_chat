@@ -20656,6 +20656,10 @@ function appendNewsParagraph(text, className, target) {
  *  Read a news story aloud, one paragraph at a time
  * ------------------------------------------------------------------ */
 const NEWS_TTS_MAX_SEGMENT_CHARS = 1400;
+// Match the local radio station's phonon voice and brisk KCBS-style pace.
+const NEWS_TTS_ENGINE = "phonon";
+const NEWS_TTS_VOICE = "Miles";
+const NEWS_TTS_SPEED = 1.27;
 
 function newsTtsSegments(item) {
   if (!item) return [];
@@ -20757,7 +20761,12 @@ function fetchNewsTtsSegment(run, index) {
   const promise = fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: run.segments[index] }),
+    body: JSON.stringify({
+      text: run.segments[index],
+      engine: NEWS_TTS_ENGINE,
+      voice: NEWS_TTS_VOICE,
+      speed: NEWS_TTS_SPEED,
+    }),
     signal: controller.signal,
   })
     .then(async (response) => {
