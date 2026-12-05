@@ -18554,8 +18554,9 @@ window.addEventListener("keydown", (event) => {
  *
  *  With a topic, the server searches Google News, summarizes the top two
  *  stories, and streams one bulletin. Without a topic (or with "cnn"), it
- *  reads the newest three stories from CNN, KQED, KrASIA, TechCrunch, and
- *  Yahoo Finance. Playback starts after the first 20 words and keeps
+ *  reads the newest three stories from CNN, KQED, KrASIA, TechCrunch,
+ *  WCCFtech, and Yahoo Finance, channel by channel. Playback starts after
+ *  the first channel is ready and keeps
  *  consuming sentences as they arrive. The rundown gives each entire story
  *  summary to one host and alternates hosts between summaries.
  *  Every word in the transcript is a dictionary lookup target.
@@ -19253,7 +19254,7 @@ function openLocalRadioStation(topic) {
   localRadioClearTranscript();
   localRadioSetStatus(
     rundownMode
-      ? "Loading the top 3 stories from five news channels…"
+      ? "Loading the first channel's top 3 stories…"
       : "Searching Google News…"
   );
   localRadioSetNow("Preparing the broadcast…");
@@ -19268,7 +19269,7 @@ function openLocalRadioStation(topic) {
         if (data?.mode === "rundown") {
           const channels = Array.isArray(data?.channels)
             ? data.channels.join(", ")
-            : "five news channels";
+            : "news channels";
           localRadioSetStatus(
             `Loading the top 3 stories from ${channels}…`
           );
@@ -19297,9 +19298,9 @@ function openLocalRadioStation(topic) {
           const words = Number(data?.target_words || 150);
           const channelText = channelLabels.length
             ? channelLabels.join(", ")
-            : "five news channels";
+            : "news channels";
           localRadioSetStatus(
-            `On air — ${count} stories from ${channelText}, `
+            `On air — up to ${count} stories from ${channelText}, `
             + `about ${words} words each.`
           );
           localRadioSetNow("News Rundown");

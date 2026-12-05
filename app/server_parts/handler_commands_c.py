@@ -625,9 +625,13 @@ class HandlerCommandsCMixin:
 
     # ---- SSE: local radio station ------------------------------------
     def _local_radio_station_news_items(
-        self, source: str, limit: int
+        self, source: str, limit: int, announce: bool = True
     ) -> list[dict]:
-        """Load the newest items from one /news source."""
+        """Load the newest items from one /news source.
+
+        ``announce`` is disabled when this runs on a prefetch worker thread;
+        the main SSE thread emits the channel progress messages instead.
+        """
         script = SCRIPT_DIR / "news_fetch.php"
         argv = [
             "php",
@@ -639,11 +643,12 @@ class HandlerCommandsCMixin:
             "--limit",
             str(limit),
         ]
-        self._sse_text(
-            "log",
-            f"[local_radio_station: loading the top {limit} "
-            f"{source} stories…]",
-        )
+        if announce:
+            self._sse_text(
+                "log",
+                f"[local_radio_station: loading the top {limit} "
+                f"{source} stories…]",
+            )
         try:
             completed = subprocess.run(
                 argv,
@@ -736,75 +741,111 @@ class HandlerCommandsCMixin:
                 break
         return merged
 
-    def _local_radio_station_rundown_items(self) -> list[dict]:
-        """Load the top stories from every configured news channel.
+    def _local_radio_station_channel_bundle(
+        self, source: str
+    ) -> list[tuple[dict, dict]]:
+        """Load one channel's top stories and their article bodies.
 
-        Each channel contributes its newest three stories, sorted oldest
-        first. The merged rundown is also sorted oldest first so playback
-        moves forward in publication time across the whole broadcast.
+        The stories are sorted oldest first before their bodies are fetched,
+        so a channel can be broadcast as soon as this bundle is ready.
         """
-        items: list[dict] = []
-        seen: set[str] = set()
-        for source in LOCAL_RADIO_NEWS_CHANNELS:
-            label = LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
-            channel_items = self._local_radio_station_news_items(
-                source, LOCAL_RADIO_CHANNEL_LIMIT
-            )
-            channel_items = self._local_radio_station_sort_oldest_first(
-                channel_items
-            )
-            self._sse_text(
-                "log",
-                f"[local_radio_station: {label} contributed "
-                f"{len(channel_items)} stories]",
-            )
-            for item in channel_items:
-                link = str(item.get("link") or "").strip()
-                title = " ".join(
-                    str(item.get("title") or "").split()
+        label = LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
+        channel_items = self._local_radio_station_news_items(
+            source, LOCAL_RADIO_CHANNEL_LIMIT, announce=False
+        )
+        channel_items = self._local_radio_station_sort_oldest_first(
+            channel_items
+        )
+        bundle: list[tuple[dict, dict]] = []
+        for item in channel_items:
+            enriched = dict(item)
+            enriched["channel"] = source
+            enriched["channel_label"] = label
+            try:
+                story_list = self._ai_news_podcast_stories(
+                    {"stories": [enriched]}
                 )
-                key = link.rstrip("/") if link else title.casefold()
-                if not key or key in seen:
-                    continue
-                seen.add(key)
-                enriched = dict(item)
-                enriched["channel"] = source
-                enriched["channel_label"] = label
-                items.append(enriched)
-        return self._local_radio_station_sort_oldest_first(items)
+            except Exception:
+                story_list = []
+            if story_list:
+                bundle.append((enriched, story_list[0]))
+        return bundle
 
     def _handle_local_radio_station_cnn(self, payload: dict) -> None:
-        """Read a multi-channel news rundown one story at a time.
+        """Read a multi-channel news rundown channel by channel.
 
-        The rundown takes the newest three stories from each configured news
-        channel and reads them oldest first. Article bodies for the next
-        story are fetched in a background thread while the current summary is
-        generated and streamed. The browser keeps reading the previous
-        summary during that preparation time.
+        The top three stories from the first channel are loaded and sorted
+        oldest first before broadcasting starts. The remaining channels are
+        fetched in the background while the current channel is being read, so
+        the rundown can begin without waiting for every source.
         """
         self._begin_sse()
         try:
+            channels = list(LOCAL_RADIO_NEWS_CHANNELS)
+            total = len(channels) * LOCAL_RADIO_CHANNEL_LIMIT
             self._sse(
                 "meta",
                 {
                     "mode": "rundown",
-                    "channels": list(LOCAL_RADIO_NEWS_CHANNELS),
+                    "channels": channels,
                 },
             )
-            items = self._local_radio_station_rundown_items()
-            if not items:
+            pool = ThreadPoolExecutor(max_workers=1)
+            first_bundle: list[tuple[dict, dict]] = []
+            first_source = channels[0]
+            first_index = 0
+            while first_index < len(channels) and not first_bundle:
+                first_source = channels[first_index]
+                label = LOCAL_RADIO_CHANNEL_LABELS.get(
+                    first_source, first_source
+                )
+                self._sse_text(
+                    "log",
+                    f"[local_radio_station: loading the top "
+                    f"{LOCAL_RADIO_CHANNEL_LIMIT} {label} stories…]",
+                )
+                first_future = pool.submit(
+                    self._local_radio_station_channel_bundle,
+                    first_source,
+                )
+                try:
+                    first_bundle = first_future.result()
+                except Exception as exc:
+                    self._sse_text(
+                        "log",
+                        f"[local_radio_station: {label} could not be "
+                        f"loaded: {exc}]",
+                    )
+                    first_bundle = []
+                first_index += 1
+                if first_bundle:
+                    self._sse_text(
+                        "log",
+                        f"[local_radio_station: {label} contributed "
+                        f"{len(first_bundle)} stories]",
+                    )
+            if not first_bundle:
                 raise RuntimeError("No news stories were found.")
-            total = len(items)
+            remaining_futures = [
+                (
+                    source,
+                    pool.submit(
+                        self._local_radio_station_channel_bundle,
+                        source,
+                    ),
+                )
+                for source in channels[first_index:]
+            ]
             profile = _radio_voice_profile()
             self._sse(
                 "start",
                 {
                     "mode": "rundown",
                     "source": "Multi-source news",
-                    "channels": list(LOCAL_RADIO_NEWS_CHANNELS),
+                    "channels": channels,
                     "channel_labels": [
                         LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
-                        for source in LOCAL_RADIO_NEWS_CHANNELS
+                        for source in channels
                     ],
                     "model": LOCAL_RADIO_STATION_MODEL,
                     "stories": total,
@@ -824,38 +865,76 @@ class HandlerCommandsCMixin:
             )
             self._sse_text(
                 "log",
-                f"[local_radio_station: reading {total} stories from "
-                f"{len(LOCAL_RADIO_NEWS_CHANNELS)} news channels "
-                "one by one…]",
+                f"[local_radio_station: reading up to {total} stories "
+                f"from {len(channels)} news channels, channel by channel…]",
             )
             streamed_chars = 0
             total_words = 0
 
-            def fetch_story(item: dict) -> list[dict]:
-                return self._ai_news_podcast_stories(
-                    {"stories": [item]}
-                )
-
-            pool = ThreadPoolExecutor(max_workers=1)
-            try:
-                next_future = pool.submit(fetch_story, items[0])
-                for index, item in enumerate(items, 1):
-                    story_list: list[dict] = []
+            def next_bundles():
+                yield first_source, first_bundle
+                for source, future in remaining_futures:
+                    label = LOCAL_RADIO_CHANNEL_LABELS.get(
+                        source, source
+                    )
                     try:
-                        story_list = next_future.result()
+                        bundle = future.result()
                     except Exception as exc:
                         self._sse_text(
                             "log",
-                            f"[local_radio_station: story {index} "
-                            f"could not be prepared: {exc}]",
+                            f"[local_radio_station: {label} could not be "
+                            f"loaded: {exc}]",
                         )
-                    if index < total:
-                        next_future = pool.submit(
-                            fetch_story, items[index]
+                        bundle = []
+                    if bundle:
+                        self._sse_text(
+                            "log",
+                            f"[local_radio_station: {label} contributed "
+                            f"{len(bundle)} stories]",
                         )
-                    if not story_list:
+                    else:
+                        self._sse_text(
+                            "log",
+                            f"[local_radio_station: {label} had no "
+                            "usable stories]",
+                        )
+                    yield source, bundle
+
+            def iter_stories():
+                seen: set[str] = set()
+                story_index = 0
+                for _source, bundle in next_bundles():
+                    if not bundle:
                         continue
-                    story = story_list[0]
+                    label = LOCAL_RADIO_CHANNEL_LABELS.get(
+                        _source, _source
+                    )
+                    self._sse_text(
+                        "log",
+                        f"[local_radio_station: broadcasting {label} "
+                        "stories…]",
+                    )
+                    for item, story in bundle:
+                        link = str(item.get("link") or "").strip()
+                        title = " ".join(
+                            str(item.get("title") or "").split()
+                        )
+                        key = (
+                            link.rstrip("/")
+                            if link
+                            else title.casefold()
+                        )
+                        if key and key in seen:
+                            continue
+                        if key:
+                            seen.add(key)
+                        story_index += 1
+                        yield story_index, item, story
+
+            broadcast_count = 0
+            try:
+                for index, item, story in iter_stories():
+                    broadcast_count = index
                     title = str(
                         story.get("title") or item.get("title") or ""
                     ).strip()
@@ -966,7 +1045,7 @@ class HandlerCommandsCMixin:
                 "done",
                 {
                     "mode": "rundown",
-                    "stories": total,
+                    "stories": broadcast_count,
                     "words": total_words,
                 },
             )

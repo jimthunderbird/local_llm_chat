@@ -21,10 +21,12 @@ spec {
     stream the {content}, once the first 20 words arrived, start reading, while reading, the rest of the words will keep streaming at the same time
   }
   news_rundown_workflow {
-    news_channels: cnn, kqed, krasia, techcrunch, yahoo_finance
+    news_channels: cnn, kqed, krasia, techcrunch, wccftech, yahoo_finance
     content: use /news <channel> for each channel in {news_channels}, take the top 3 news from each channel
     - sort each channel's stories by published time, oldest first
-    - merge the channel stories and read them oldest first
+    - start broadcasting as soon as the first channel's top 3 stories are ready
+    - while broadcasting a channel, fetch the top 3 stories of the next channel
+    - broadcast channel by channel in {news_channels} order
     - for each news, create a summary of 150 words and start reading according to {spec.voice}
     - while speaking on the current news, start preparing for the next news
   }
@@ -34,6 +36,14 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task.update_news_channels (completed) {
+  change news_channels to : cnn, kqed, krasia, techcrunch, wccftech, yahoo_finance
+  each channel will take the top 3 news
+  once all 3 news finished fetching for one channel, we can start broadcasting.
+  when broadcasting, we can fetch the 3 news in the next channel
+  so the news summary broadcasting subsequence is channel by channel, an in each channel, news stories are sorted by published time, oldest first
+}
 
 task (completed) {
   please add Pause and Resume new reading capabilities

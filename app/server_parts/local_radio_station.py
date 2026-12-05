@@ -8,8 +8,9 @@ from .core import *
 # - with a topic: search Google News, keep the top two stories, and summarize
 #   them into one 400-word bulletin;
 # - without a topic (rundown mode): read the top three stories from each of
-#   CNN, KQED, KrASIA, TechCrunch, and Yahoo Finance one by one, with a
-#   150-word summary per story prepared while the previous one is playing.
+#   CNN, KQED, KrASIA, TechCrunch, WCCFtech, and Yahoo Finance, channel by
+#   channel. The next channel is fetched while the current channel's
+#   150-word summaries are being prepared and played.
 # Both modes use two male KCBS-style voices (an energetic host and a more
 # senior David Letterman-like host) and sentence-aligned playback. Rundown
 # mode gives each entire story summary to one host and alternates hosts
@@ -21,6 +22,7 @@ LOCAL_RADIO_NEWS_CHANNELS = (
     "kqed",
     "krasia",
     "techcrunch",
+    "wccftech",
     "yahoo_finance",
 )
 
@@ -31,6 +33,7 @@ LOCAL_RADIO_CHANNEL_LABELS = {
     "kqed": "KQED",
     "krasia": "KrASIA",
     "techcrunch": "TechCrunch",
+    "wccftech": "WCCFtech",
     "yahoo_finance": "Yahoo Finance",
 }
 

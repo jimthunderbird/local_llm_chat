@@ -128,7 +128,7 @@ WEB_COMMANDS = {
     "/game": "play a map explorer game: /game lists the games; /game <game_name> starts one",
     "/medium": "list the latest stories from the Medium author in ~/.medium/username (optionally /medium [count])",
     "/ai_news_podcast": "show the top five stories from the last 12 hours and create a two-voice AI news podcast",
-    "/local_radio_station": "read a topic bulletin or a multi-channel news rundown aloud with two KCBS-style male hosts: /local_radio_station <topic>; /local_radio_station cnn reads the top 3 stories from CNN, KQED, KrASIA, TechCrunch, and Yahoo Finance",
+    "/local_radio_station": "read a topic bulletin or a multi-channel news rundown aloud with two KCBS-style male hosts: /local_radio_station <topic>; /local_radio_station cnn reads the top 3 stories from each of CNN, KQED, KrASIA, TechCrunch, WCCFtech, and Yahoo Finance, channel by channel",
     "/gutenberg": "search Project Gutenberg books: /gutenberg search <keywords>; click a book to read it and ask questions",
     "/openlibrary": "search inside Open Library books: /openlibrary search <keywords>",
     "/internet_archive": "search Internet Archive digitized texts and catalogue metadata: /internet_archive <keywords>",
