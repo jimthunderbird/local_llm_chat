@@ -3,6 +3,13 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task.location_question_refactor (completed) {
+  - when asking keenable for answer, the question should always be like:
+  <the location name>, Coordinate <the coordinate>
+  for example:
+  Bubble Queen, Coordinates: 37.7774, -122.392
+}
+
 task.no_loading_bar (completed) {
   in the "From Keenable" section:
   - remove the loading bar

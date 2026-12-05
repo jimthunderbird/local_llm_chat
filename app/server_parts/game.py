@@ -2022,6 +2022,28 @@ def _game_web_place_images(
     return list(result)
 
 
+def _game_place_question(
+    name: str,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> str:
+    """Build the canonical Keenable question for a place modal.
+
+    prompts/games/san_francisco_explorer.prompt task.location_question_refactor:
+    Keenable should receive the place name followed by its coordinates, for
+    example ``Bubble Queen, Coordinates: 37.7774, -122.392``.
+    """
+    place_name = _game_place_query_part(name)
+    if not place_name:
+        raise ValueError("Missing place name")
+    if latitude is None or longitude is None:
+        return place_name
+    return (
+        f"{place_name}, Coordinates: "
+        f"{float(latitude):g}, {float(longitude):g}"
+    )
+
+
 def _game_place_web_query(
     name: str,
     place_type: str = "",
@@ -2113,9 +2135,10 @@ def search_game_place_summary(
     running ``/keenable <place name>`` -- search Keenable for the place name,
     use the shared Keenable answer prompt, and stream the uncapped answer.
     """
-    question = " ".join(str(name or "").split())
-    if not question:
+    place_name = " ".join(str(name or "").split())
+    if not place_name:
         raise ValueError("Missing place name")
+    question = _game_place_question(place_name, latitude, longitude)
     try:
         cards = _game_place_keenable_search(
             question,
@@ -2144,7 +2167,7 @@ def search_game_place_summary(
     # the "From Keenable" section shows only the answer, not a source list.
     return {
         "query": question,
-        "place_name": question,
+        "place_name": place_name,
         "place_type": place_type,
         "location": location,
         "answer": answer,
@@ -2168,9 +2191,13 @@ def search_game_place_web_search(
     query, name, place_type, location = _game_place_web_query(
         name, place_type, location, latitude, longitude
     )
+    if latitude is not None and longitude is not None:
+        query = _game_place_question(name, latitude, longitude)
     try:
         cards = _game_place_keenable_search(
-            f"tell me about {query}",
+            f"tell me about {query}"
+            if latitude is None or longitude is None
+            else query,
         )
     except Exception as exc:
         raise RuntimeError(f"Keenable search failed: {exc}") from exc
