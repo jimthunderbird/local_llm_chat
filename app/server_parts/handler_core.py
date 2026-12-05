@@ -1828,6 +1828,45 @@ class HandlerCoreMixin:
                     text = ""
                 if not text:
                     text = " ".join(str(raw.get("summary") or "").split())
+                if not text and link:
+                    # Google AI Mode only exposes source links, not their
+                    # article bodies. Fetch the publisher page on demand so
+                    # the same source list can be learned into Local mode.
+                    from .google_ai_search import source_target_url
+
+                    fetch_url = source_target_url(link)
+                    try:
+                        article = fetch_news_article(
+                            fetch_url, title, timeout=45
+                        )
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        subprocess.SubprocessError,
+                    ) as exc:
+                        errors.append(
+                            {
+                                "index": index,
+                                "error": (
+                                    "Could not read the source: "
+                                    f"{exc}"
+                                ),
+                            }
+                        )
+                        continue
+                    paragraphs = [
+                        " ".join(str(paragraph).split())
+                        for paragraph in (article.get("paragraphs") or [])
+                        if str(paragraph).strip()
+                    ]
+                    if paragraphs:
+                        text = "\n\n".join(paragraphs)
+                    if not title:
+                        title = " ".join(
+                            str(article.get("title") or "").split()
+                        )
+                    link = str(article.get("link") or link).strip()
                 if not text:
                     errors.append(
                         {

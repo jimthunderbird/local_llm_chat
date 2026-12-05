@@ -784,6 +784,109 @@ def _format_images_markdown(images: object) -> str:
     return "### Images\n\n" + "\n\n".join(blocks)
 
 
+def source_target_url(value: str) -> str:
+    """Return the publisher URL behind a Google redirect source link."""
+    url = _clean_url(value)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
+    host = parsed.netloc.lower().split(":", 1)[0]
+    if host in {"google.com", "www.google.com"} and parsed.path in {
+        "/goto",
+        "/url",
+    }:
+        query = parse_qs(parsed.query)
+        for key in ("url", "q", "u"):
+            candidates = query.get(key) or []
+            for candidate in candidates:
+                target = _clean_url(candidate)
+                if _is_external_url(target):
+                    return target
+    return url
+
+
+def _is_source_link(url: str) -> bool:
+    """Accept direct publisher links and Google source redirectors.
+
+    AI Mode sometimes wraps a publisher in an opaque
+    ``/goto?url=<encrypted>`` redirect that cannot be decoded in Python.
+    The redirect is still a valid source link (and the article fetcher can
+    follow it), so keep it in the interactive source list.
+    """
+    if _is_external_url(url):
+        return True
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    host = parsed.netloc.lower().split(":", 1)[0]
+    if host not in {"google.com", "www.google.com"}:
+        return False
+    if parsed.path not in {"/goto", "/url"}:
+        return False
+    query = parse_qs(parsed.query)
+    return any(query.get(key) for key in ("url", "q", "u"))
+
+
+def _normalize_web_sources(sources: object) -> list[dict]:
+    """Normalize AI Mode source links for the interactive source list."""
+    if not isinstance(sources, list):
+        return []
+    items: list[dict] = []
+    seen: set[str] = set()
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        link = _clean_url(item.get("url") or item.get("link") or "")
+        if not link or not _is_source_link(link):
+            continue
+        if link in seen:
+            continue
+        seen.add(link)
+        title = " ".join(str(item.get("title") or "").split())
+        target = source_target_url(link)
+        if target != link:
+            site = urlparse(target).netloc
+        else:
+            site = urlparse(link).netloc
+        items.append(
+            {
+                "index": len(items) + 1,
+                "title": title or site or link,
+                "link": link,
+                "site": site,
+                "summary": "",
+                "paragraphs": [],
+            }
+        )
+        if len(items) >= 12:
+            break
+    return items
+
+
+def _sources_from_answer(answer: str) -> list[dict]:
+    """Recover the appended ``### Sources`` markdown for cached answers."""
+    sources: list[dict] = []
+    in_sources = False
+    for raw_line in str(answer or "").splitlines():
+        line = raw_line.strip()
+        if line.casefold() in {"### sources", "**sources**", "sources:"}:
+            in_sources = True
+            continue
+        if not in_sources:
+            continue
+        match = re.match(
+            r"^[-*]\s+\[([^\]]+)\]\((https?://[^\s)]+)\)\s*$",
+            line,
+            re.IGNORECASE,
+        )
+        if not match:
+            continue
+        sources.append({"title": match.group(1), "url": match.group(2)})
+    return _normalize_web_sources(sources)
+
+
 def _format_sources_markdown(sources: object) -> str:
     if not isinstance(sources, list):
         return ""
@@ -840,10 +943,16 @@ def _load_cached_answer(question: str) -> dict | None:
     answer = str(data.get("answer") or "").strip()
     if not answer or time.time() - saved_at > ttl:
         return None
+    cached_sources = _normalize_web_sources(data.get("sources"))
+    if not cached_sources:
+        cached_sources = _sources_from_answer(answer)
+    data["sources"] = cached_sources
     return data
 
 
-def _save_cached_answer(question: str, answer: str) -> None:
+def _save_cached_answer(
+    question: str, answer: str, sources: object = None
+) -> None:
     if _cache_ttl_seconds() <= 0:
         return
     path = _answer_cache_path(question)
@@ -856,6 +965,7 @@ def _save_cached_answer(question: str, answer: str) -> None:
                     "cache_version": CACHE_VERSION,
                     "question": question,
                     "answer": answer,
+                    "sources": _normalize_web_sources(sources),
                     "saved_at": time.time(),
                 },
                 ensure_ascii=False,
@@ -1035,6 +1145,7 @@ def google_ai_search(
             "cached": True,
             "complete": True,
             "images": [],
+            "sources": list(cached.get("sources") or []),
             "steps": steps,
         }
 
@@ -1155,6 +1266,14 @@ def google_ai_search(
         answer = answer.rstrip() + "\n\n" + sources_markdown
         source_count = sources_markdown.count("\n- ")
         add_step(f"Appended {source_count} clickable source link(s).")
+    web_sources = _normalize_web_sources(result.get("sources"))
+    if not web_sources:
+        web_sources = _sources_from_answer(answer)
+    if web_sources:
+        add_step(
+            f"Prepared {len(web_sources)} source(s) for the learnable "
+            "source list."
+        )
     answer_complete = result.get("answer_complete") is not False
     is_followup = bool(result.get("followup"))
     cache_enabled = _cache_ttl_seconds() > 0
@@ -1168,7 +1287,7 @@ def google_ai_search(
             "Skipped caching the thread-dependent follow-up answer."
         )
     elif cache_enabled:
-        _save_cached_answer(question, answer)
+        _save_cached_answer(question, answer, web_sources)
         add_step("Cached the answer for future identical questions.")
     else:
         add_step(
@@ -1184,6 +1303,7 @@ def google_ai_search(
         "native_thread": native_available,
         "session_id": session_id,
         "images": images,
+        "sources": web_sources,
         "screenshot": str(result.get("screenshot") or ""),
         "ai_mode_available": True,
         "blocked": False,
@@ -1311,10 +1431,14 @@ def google_ai_image_search(
         answer = answer.rstrip() + "\n\n" + sources_markdown
         source_count = sources_markdown.count("\n- ")
         add_step(f"Appended {source_count} clickable source link(s).")
+    web_sources = _normalize_web_sources(result.get("sources"))
+    if not web_sources:
+        web_sources = _sources_from_answer(answer)
     add_step("Returning the Google AI Mode image-search answer.")
     return {
         "answer": answer,
         "images": [],
+        "sources": web_sources,
         "screenshot": str(result.get("screenshot") or ""),
         "complete": result.get("answer_complete") is not False,
         "followup": False,

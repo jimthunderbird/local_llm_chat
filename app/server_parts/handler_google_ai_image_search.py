@@ -68,6 +68,18 @@ class HandlerGoogleAIImageSearchMixin:
             ),
         )
         self._sse_text("delta", answer + "\n")
+        sources = [
+            source
+            for source in (result.get("sources") or [])
+            if isinstance(source, dict) and source.get("link")
+        ]
+        if sources:
+            self._sse("web_sources", {"items": sources})
+            self._sse_text(
+                "log",
+                f"[google_ai_image_search: {len(sources)} source(s) "
+                "available to learn]",
+            )
         images = result.get("images")
         if isinstance(images, list) and images:
             self._sse("gallery", {"items": images})

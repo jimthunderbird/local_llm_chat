@@ -4,6 +4,12 @@ task (completed) {
   actual: AI Mode is not available because Google returned a robot/unusual-traffic page on every attempted route.
 }
 
+task.learn_all_source (completed) {
+  - after each answer, show a list of sources
+  - in the source list after each answer:
+  allow me to select all of them and learn all of them so that they can be used in local chat mode
+}
+
 task.cleanup_screenshots (completed) {
   do we clean up the screenshots that capture the answer in google ai search?
   if not, please make sure to clean them up after the answer is completely displayed in the chat
@@ -74,9 +80,9 @@ task.no_fallback (completed) {
 task (completed) {
   create command: /google_ai_search <question>:
   - please use a headless browser to open up https://www.google.com/
-    - simulate a click on "AI Mode"
-    - simulate a type on the search box with the following text:
-      I want to know the answer of "<question>", show me only one most relevant url that contains the answer, return the raw url in plaintext only
-    - capture the screenshot
-    - extract the url from the screenshot and display the url in the chat
+  - simulate a click on "AI Mode"
+  - simulate a type on the search box with the following text:
+  I want to know the answer of "<question>", show me only one most relevant url that contains the answer, return the raw url in plaintext only
+  - capture the screenshot
+  - extract the url from the screenshot and display the url in the chat
 }
