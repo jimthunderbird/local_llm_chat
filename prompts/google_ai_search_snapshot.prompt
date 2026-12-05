@@ -1,4 +1,8 @@
 task (completed) {
+  please add a "Learn" button to each answer, similar to article learning
+}
+
+task (completed) {
   question: laravel in rust
   expect: a valid answer
   actual: AI Mode is not available because Google returned a robot/unusual-traffic page on every attempted route.

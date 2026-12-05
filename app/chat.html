@@ -26668,16 +26668,12 @@ function resetAnswerSourceStatus() {
   }
 }
 
-function onlineKnowledgeModeActive() {
-  return Boolean(appState?.exa_mode || appState?.research_with_news_mode);
-}
-
 function syncLearnButton(entry) {
   const button = entry.learnBtn;
   if (!button) return;
-  const online = onlineKnowledgeModeActive();
-  button.hidden = !online;
-  if (!online) return;
+  // Every completed assistant answer can be learned into Local mode,
+  // including Google AI Mode answers when Online routing is not sticky.
+  button.hidden = false;
   if (entry.learning) {
     button.textContent = "Learning…";
     button.disabled = true;
