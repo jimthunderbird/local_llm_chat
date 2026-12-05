@@ -215,6 +215,12 @@
     user-select: none;
   }
   .command-label { color: var(--warn); }
+  .command-label.learnable-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .command-label.learnable-label .learn-answer-btn { margin-left: auto; }
   .system-label { color: var(--dim); }
   .assistant-label {
     display: flex;
@@ -10206,8 +10212,27 @@ function makeEntry(kind, options = {}) {
     const labelText = options.label ?? "Output";
     if (labelText) {
       const label = document.createElement("div");
-      label.className = "command-label";
-      label.textContent = labelText;
+      label.className = options.learnable
+        ? "command-label learnable-label"
+        : "command-label";
+      const labelTextEl = document.createElement("span");
+      labelTextEl.textContent = labelText;
+      label.appendChild(labelTextEl);
+      if (options.learnable) {
+        const learnBtn = document.createElement("button");
+        learnBtn.type = "button";
+        learnBtn.className = "translate-btn learn-answer-btn";
+        learnBtn.textContent = "Learn";
+        learnBtn.hidden = true;
+        learnBtn.title = "Learn this answer as Local-mode knowledge";
+        learnBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          learnAnswerAsKnowledge(entry);
+        });
+        entry.learnBtn = learnBtn;
+        label.appendChild(learnBtn);
+      }
       entry.el.appendChild(label);
     }
   } else if (kind === "system") {
@@ -27816,6 +27841,7 @@ function submitText(text, fromChoice = false) {
       || exaAskAnswer,
     language: appState?.code_language || "",
     wikiArticle: commandName === "wiki_article",
+    learnable: commandName === "google_ai_search",
     label: image
       ? "Image"
       : commandName === "ask"

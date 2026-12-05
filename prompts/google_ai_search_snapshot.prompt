@@ -1,3 +1,8 @@
+task.bug (completed) {
+  after typing: /google_ai_search <question>
+  i expect the "Learn" button exist in the top right of the <question, I don't see it
+}
+
 task (completed) {
   please add a "Learn" button to each answer, similar to article learning
 }
