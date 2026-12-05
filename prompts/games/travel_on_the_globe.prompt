@@ -1,13 +1,22 @@
 spec {
   command: /travel_on_the_globe
-  presentation: full-screen game modal with a rotating 3D globe
+  presentation: full-screen game modal with an interactive 3D globe
   countries: all UN member countries from app/world_countries.json, marked with colored points and hover labels
-  interaction: drag to rotate, scroll to zoom, click a country to focus it and show its capital and region
+  interaction: drag to rotate, scroll or click the +/− buttons to zoom, click a country to focus it and show its capital and region
+  default_view: the globe stays still until the user interacts; there is no auto-rotation
   country_quick_fact: clicking a country marker also asks Keenable about that country at its coordinates and streams the answer into the explorer Quick Fact modal
   game_command: /game travel_on_the_globe opens the same globe modal and the game is listed as playable
 }
 
 update spec after completing each task
+
+task (completed) {
+  i should be able to zoom in the gobal
+}
+
+task.no_auto_rotate (completed) {
+  the global should not rote by default, it should stay still by default
+}
 
 task.bug (completed) {
   /game travel_on_the_globe

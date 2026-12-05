@@ -2161,6 +2161,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .travel-globe-zoom {
+    flex: 0 0 auto;
+    background: #142334;
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 1;
+    min-width: 28px;
+    height: 25px;
+    cursor: pointer;
+    padding: 0 7px;
+  }
+  .travel-globe-zoom:hover { border-color: var(--accent-2); color: #fff; }
   #travel-globe-close {
     flex: 0 0 auto;
     background: transparent;
@@ -6726,7 +6741,11 @@
        aria-labelledby="travel-globe-title">
     <div class="travel-globe-head">
       <div id="travel-globe-title" class="travel-globe-title">Travel on the Globe</div>
-      <div class="travel-globe-subtitle">Drag to rotate · scroll to zoom · click a country marker</div>
+      <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker</div>
+      <button id="travel-globe-zoom-out" class="travel-globe-zoom" type="button"
+              title="Zoom out" aria-label="Zoom out">−</button>
+      <button id="travel-globe-zoom-in" class="travel-globe-zoom" type="button"
+              title="Zoom in" aria-label="Zoom in">+</button>
       <button id="travel-globe-close" type="button" title="Close (Esc)"
               aria-label="Close Travel on the Globe">×</button>
     </div>
@@ -7216,6 +7235,8 @@ const travelGlobeInfoEl = $("#travel-globe-info");
 const travelGlobeInfoTitleEl = $("#travel-globe-info-title");
 const travelGlobeInfoMetaEl = $("#travel-globe-info-meta");
 const travelGlobeCloseEl = $("#travel-globe-close");
+const travelGlobeZoomInEl = $("#travel-globe-zoom-in");
+const travelGlobeZoomOutEl = $("#travel-globe-zoom-out");
 const newsTitleEl = $("#news-title");
 const newsMetaEl = $("#news-meta");
 const newsBackEl = $("#news-back");
@@ -12696,6 +12717,19 @@ function showTravelGlobeCountry(country) {
   }
 }
 
+function zoomTravelGlobe(factor) {
+  if (!travelGlobeInstance) return;
+  try {
+    const view = travelGlobeInstance.pointOfView() || {};
+    const current = Number(view.altitude);
+    const altitude = Math.min(
+      2.5,
+      Math.max(0.35, (Number.isFinite(current) ? current : 1.8) * factor)
+    );
+    travelGlobeInstance.pointOfView({ altitude }, 220);
+  } catch { /* the globe may be closing while the button is pressed */ }
+}
+
 function resizeTravelGlobe() {
   if (!travelGlobeInstance || !travelGlobeViewEl) return;
   const width = Math.max(280, travelGlobeViewEl.clientWidth);
@@ -12795,9 +12829,12 @@ function openTravelOnTheGlobe() {
           if (item) showTravelGlobeCountry(item);
         });
       const controls = travelGlobeInstance.controls();
-      controls.autoRotate = true;
-      controls.autoRotateSpeed = 0.38;
+      // The globe stays still until the user drags it, zooms, or selects a
+      // country. Scroll and the +/- buttons both zoom the view.
+      controls.autoRotate = false;
+      controls.autoRotateSpeed = 0;
       controls.enableZoom = true;
+      controls.zoomSpeed = 1.1;
       controls.minDistance = 130;
       controls.maxDistance = 420;
       resizeTravelGlobe();
@@ -13992,6 +14029,20 @@ if (travelGlobeCloseEl) {
     event.preventDefault();
     event.stopPropagation();
     closeTravelOnTheGlobe();
+  });
+}
+if (travelGlobeZoomInEl) {
+  travelGlobeZoomInEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    zoomTravelGlobe(0.78);
+  });
+}
+if (travelGlobeZoomOutEl) {
+  travelGlobeZoomOutEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    zoomTravelGlobe(1.28);
   });
 }
 if (travelGlobePanelEl) {
