@@ -1,6 +1,7 @@
 spec {
   command: /local_radio_station <topic>
   voice:
+    - voice and text-to-speech model: ollama local model phonon:latest
     - three male professional news hosts in the style of KCBS: an energetic host, a more senior host with a voice similar to David Letterman, and a charming smooth-talking host in the style of Frank Abagnale Jr
     - all hosts speak at the same fast speed with brisk, upbeat delivery
     - do not use a female host
@@ -39,6 +40,10 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task.using_ollama_phonon (completed) {
+  for the actual voice and text-to-speech model, use ollama local model phonon:latest
+}
 
 task.memory_issue_on_speech (completed) {
   seems like the more news are ready, the slower the computer responss

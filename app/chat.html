@@ -18897,6 +18897,7 @@ function localRadioFetchTts(state, index) {
               : segment.speaker === "charming"
                 ? state.charmingVoice
                 : state.hostVoice,
+            engine: state.engine,
             speed: state.speed,
             gain: state.gains?.[segment.speaker] || 1,
           }),
@@ -19251,6 +19252,7 @@ function openLocalRadioStation(topic) {
     charmingVoice: "",
     gains: { host: 1, senior: 1, charming: 1 },
     speed: 1,
+    engine: "phonon",
     model: "",
     controller: new AbortController(),
     audio: null,
@@ -19308,6 +19310,7 @@ function openLocalRadioStation(topic) {
           charming: Number(data?.gains?.charming || 1),
         };
         state.speed = Number(data?.speed || 1);
+        state.engine = String(data?.engine || "phonon");
         state.model = String(data?.model || "");
         const count = Number(data?.stories || 0);
         const channelLabels = Array.isArray(data?.channel_labels)

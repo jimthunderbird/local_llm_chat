@@ -866,6 +866,7 @@ class HandlerCommandsCMixin:
                         for source in channels
                     ],
                     "model": LOCAL_RADIO_STATION_MODEL,
+                    "engine": profile["engine"],
                     "stories": total,
                     "count": total,
                     "voice": profile["host"],
@@ -1154,6 +1155,7 @@ class HandlerCommandsCMixin:
                 {
                     "topic": topic,
                     "model": LOCAL_RADIO_STATION_MODEL,
+                    "engine": profile["engine"],
                     "voice": profile["host"],
                     "voices": {
                         "host": profile["host"],

@@ -14,6 +14,12 @@ TTS_CACHE_DIR = SCRIPT_DIR / ".chat" / "tts_cache"
 
 TTS_ENGINE = os.environ.get("TTS_ENGINE", "auto").strip().lower()
 
+TTS_PHONON_MODEL = os.environ.get(
+    "TTS_PHONON_MODEL", "phonon:latest"
+).strip() or "phonon:latest"
+
+TTS_PHONON_VOICE = os.environ.get("TTS_PHONON_VOICE", "Miles").strip() or "Miles"
+
 TTS_MAX_CHARS = 12_000
 
 TTS_CACHE_LOCK = threading.Lock()
@@ -48,12 +54,33 @@ def _tts_gain(value=None) -> float:
     return min(4.0, max(0.25, gain))
 
 
+def _tts_engine(override: str = "") -> str:
+    """Return the requested TTS engine, with phonon as an opt-in engine."""
+    value = str(override or TTS_ENGINE).strip().lower()
+    return value or "auto"
+
+
+def _engine_voice(engine: str, voice: str = "") -> str:
+    """Resolve a voice name with an engine-appropriate default."""
+    value = _tts_voice(voice)
+    if value:
+        return value
+    if engine == "phonon":
+        return TTS_PHONON_VOICE
+    return os.environ.get("KOKORO_VOICE", "").strip()
+
+
 def _tts_cache_path(
-    text: str, voice: str = "", speed: float = 1.0, gain: float = 1.0
+    text: str,
+    voice: str = "",
+    speed: float = 1.0,
+    gain: float = 1.0,
+    engine: str = "",
 ) -> Path:
-    voice = _tts_voice(voice) or os.environ.get("KOKORO_VOICE", "").strip()
+    engine = _tts_engine(engine)
+    voice = _engine_voice(engine, voice)
     digest = hashlib.sha256(
-        f"{TTS_ENGINE}\0{voice}\0{_tts_speed(speed):.3f}"
+        f"{engine}\0{voice}\0{_tts_speed(speed):.3f}"
         f"\0{_tts_gain(gain):.3f}\0{text}".encode("utf-8")
     ).hexdigest()
     return TTS_CACHE_DIR / f"{digest}.wav"
@@ -99,6 +126,114 @@ def _synthesize_kokoro(
         wav.setsampwidth(2)
         wav.setframerate(24_000)
         wav.writeframes(pcm.tobytes())
+
+def _repair_wav_sizes(path: Path) -> None:
+    """Fix streaming WAV headers whose RIFF/data sizes are all ones.
+
+    Ollama's speech endpoint streams a valid PCM WAV but writes
+    ``0xFFFFFFFF`` as the RIFF and data sizes. Browsers and Python's
+    ``wave`` module need the real lengths.
+    """
+    try:
+        data = bytearray(path.read_bytes())
+    except OSError:
+        return
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return
+    data[4:8] = (len(data) - 8).to_bytes(4, "little")
+    position = 12
+    while position + 8 <= len(data):
+        chunk_id = bytes(data[position : position + 4])
+        size = int.from_bytes(data[position + 4 : position + 8], "little")
+        if chunk_id == b"data":
+            data[position + 4 : position + 8] = (
+                len(data) - (position + 8)
+            ).to_bytes(4, "little")
+            break
+        if size in (0, 0xFFFFFFFF):
+            break
+        position += 8 + size + (size & 1)
+    try:
+        path.write_bytes(data)
+    except OSError:
+        pass
+
+
+def _apply_wav_speed(path: Path, speed: float = 1.0) -> None:
+    """Speed up or slow down a 16-bit PCM WAV in place.
+
+    Ollama's OpenAI-compatible speech endpoint does not accept a ``speed``
+    field, so the radio's brisk pace is applied by resampling the returned
+    WAV. The pitch follows the speed, which suits the fast news-host voice.
+    """
+    speed = _tts_speed(speed)
+    if abs(speed - 1.0) < 0.01:
+        return
+    try:
+        import numpy as np  # type: ignore
+    except Exception:
+        return
+    try:
+        with wave.open(str(path), "rb") as reader:
+            params = reader.getparams()
+            frames = reader.readframes(reader.getnframes())
+    except (OSError, wave.Error):
+        return
+    if params.sampwidth != 2 or not frames:
+        return
+    samples = np.frombuffer(frames, dtype="<i2").astype(np.float32)
+    channels = max(1, int(params.nchannels))
+    samples = samples.reshape(-1, channels)
+    if len(samples) < 2:
+        return
+    target_length = max(1, int(round(len(samples) / speed)))
+    positions = np.linspace(0, len(samples) - 1, target_length)
+    lower = np.floor(positions).astype(np.int64)
+    upper = np.minimum(lower + 1, len(samples) - 1)
+    fraction = (positions - lower).astype(np.float32).reshape(-1, 1)
+    resampled = samples[lower] * (1.0 - fraction) + samples[upper] * fraction
+    pcm = np.clip(np.round(resampled), -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as writer:
+        writer.setparams(params)
+        writer.writeframes(pcm.tobytes())
+
+
+def _synthesize_phonon(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
+    """Render speech with Ollama's local phonon TTS model."""
+    voice = _engine_voice("phonon", voice)
+    payload = {
+        "model": TTS_PHONON_MODEL,
+        "input": text,
+        "voice": voice,
+        "response_format": "wav",
+    }
+    try:
+        response = requests.post(
+            f"{chat.OLLAMA_HOST}/v1/audio/speech",
+            json=payload,
+            timeout=(5, 180),
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"could not reach Ollama phonon at {chat.OLLAMA_HOST}: {exc}"
+        ) from exc
+    if response.status_code >= 400:
+        detail = " ".join(response.text.split())[:300]
+        response.close()
+        raise RuntimeError(
+            f"phonon returned HTTP {response.status_code}"
+            + (f": {detail}" if detail else "")
+        )
+    content = response.content
+    response.close()
+    if not content:
+        raise RuntimeError("phonon produced no audio")
+    out_path.write_bytes(content)
+    _repair_wav_sizes(out_path)
+    _apply_wav_speed(out_path, speed)
+
 
 def _synthesize_macos(
     text: str, out_path: Path, voice: str = "", speed: float = 1.0
@@ -182,9 +317,19 @@ def _synthesize_to_file(
     voice: str = "",
     speed: float = 1.0,
     gain: float = 1.0,
+    engine: str = "",
 ) -> None:
-    engine = TTS_ENGINE
+    engine = _tts_engine(engine)
     errors: list[str] = []
+
+    if engine == "phonon":
+        try:
+            _synthesize_phonon(text, out_path, voice, speed)
+            _apply_wav_gain(out_path, gain)
+            return
+        except Exception as exc:
+            errors.append(f"phonon: {exc}")
+            raise RuntimeError("; ".join(errors)) from exc
 
     if engine in {"auto", "kokoro"}:
         try:
@@ -259,7 +404,11 @@ def _keepalive_watchdog() -> None:
                 pass
 
 def synthesize_speech(
-    text: str, voice: str = "", speed: float = 1.0, gain: float = 1.0
+    text: str,
+    voice: str = "",
+    speed: float = 1.0,
+    gain: float = 1.0,
+    engine: str = "",
 ) -> bytes:
     """Return a cached WAV for one article paragraph, synthesizing if needed."""
     text = " ".join(str(text or "").split())
@@ -272,9 +421,10 @@ def synthesize_speech(
         )
     speed = _tts_speed(speed)
     gain = _tts_gain(gain)
+    engine = _tts_engine(engine)
 
     TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = _tts_cache_path(text, voice, speed, gain)
+    cache_path = _tts_cache_path(text, voice, speed, gain, engine)
     with _tts_key_lock(cache_path.name):
         try:
             cached = cache_path.read_bytes()
@@ -287,7 +437,9 @@ def synthesize_speech(
             f".{cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.wav"
         )
         try:
-            _synthesize_to_file(text, temp_path, voice, speed, gain)
+            _synthesize_to_file(
+                text, temp_path, voice, speed, gain, engine
+            )
             if not temp_path.exists() or temp_path.stat().st_size <= 44:
                 raise RuntimeError("The text-to-speech engine produced no audio")
             os.replace(temp_path, cache_path)

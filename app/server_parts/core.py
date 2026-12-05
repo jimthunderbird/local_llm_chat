@@ -217,7 +217,15 @@ def _radio_voice_profile() -> dict[str, object]:
     style of a KCBS talk-show and traffic-news host. The speed is a multiplier
     understood by every local TTS engine (1.0 is the engine's normal pace).
     """
-    if _module_available("kokoro") and _module_available("numpy"):
+    engine = (
+        os.environ.get("LOCAL_RADIO_TTS_ENGINE", "phonon").strip().lower()
+        or "phonon"
+    )
+    if engine == "phonon":
+        # phonon:latest voices: an energetic host, a mature senior host, and
+        # a smooth, charming host. Override with LOCAL_RADIO_*_VOICE.
+        host, senior, charming = "Miles", "Russell", "Preston"
+    elif _module_available("kokoro") and _module_available("numpy"):
         host, senior, charming = "am_fenrir", "am_michael", "am_puck"
     elif shutil.which("say"):
         host, senior, charming = "Daniel", "Fred", "Ralph"
@@ -258,6 +266,7 @@ def _radio_voice_profile() -> dict[str, object]:
     except ValueError:
         charming_gain = 1.0
     return {
+        "engine": engine,
         "host": _clean_voice_name(host),
         "senior": _clean_voice_name(senior),
         "charming": _clean_voice_name(charming),

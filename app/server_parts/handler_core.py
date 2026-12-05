@@ -2020,10 +2020,18 @@ class HandlerCoreMixin:
             voice = str(payload.get("voice") or "")
             speed = payload.get("speed")
             gain = payload.get("gain")
+            engine = str(payload.get("engine") or "").strip().lower()
+            if engine and not re.fullmatch(r"[a-z0-9_-]{1,32}", engine):
+                self._send_error_json("Invalid text-to-speech engine", 400)
+                return
             try:
                 self._send_wav(
                     synthesize_speech(
-                        text, voice=voice, speed=speed, gain=gain
+                        text,
+                        voice=voice,
+                        speed=speed,
+                        gain=gain,
+                        engine=engine,
                     )
                 )
             except ValueError as exc:
