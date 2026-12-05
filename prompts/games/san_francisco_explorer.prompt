@@ -5,6 +5,12 @@ exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
 task (completed) {
   refer to task.quick_fact_tips_modal {
+    every words in the tips modal should be dictionary searchable
+  }
+}
+
+task (completed) {
+  refer to task.quick_fact_tips_modal {
     i should be able to drag and tips modal to anywhere on the screen
   }
 }
@@ -42,7 +48,7 @@ task (completed) {
   in the "From Keenable" section:
   - do not extract images anymore
   - we can simply send the place information to keenable and get the answer without listing the sources
-    the answer should be the same as /keenable <the_place_name>
+  the answer should be the same as /keenable <the_place_name>
 }
 
 task.do_not_list_sources (completed) {
@@ -58,7 +64,7 @@ task.sources_from_keenable (completed) {
 task.one_single_keenable_request (completed) {
   in the "From Keenable" section:
   - seems like we issue more than one request to Keenable
-    please make it so that we only issue one single request to Keenable!
+  please make it so that we only issue one single request to Keenable!
 }
 
 task.use_keenable (completed) {
@@ -147,7 +153,7 @@ task.refactor.using_exa (completed) {
   - remove section "From Wikipedia"
   - remove section "Brave Search"
   - replace them with section "From EXA"
-    - use /exa search <The Place Name>, <The Place Type>, <The Place Location> and display the result
+  - use /exa search <The Place Name>, <The Place Type>, <The Place Location> and display the result
 }
 
 task (completed) {
@@ -194,7 +200,7 @@ task.zillow_integration (completed) {
 task.current_location_hinting_with_places (completed) {
   reference task.set_current_location_with_auto_hinting_dropdown:
   - please add places auto hinting on top of the existing auto hinting
-    for example: I should be able to auto hint on "Land End Trail"
+  for example: I should be able to auto hint on "Land End Trail"
 }
 
 task.remove_top_link (completed) {

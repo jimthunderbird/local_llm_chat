@@ -13674,6 +13674,22 @@ if (gameQuickFactCloseEl) {
     closeGameQuickFact();
   });
 }
+if (gameQuickFactBodyEl) {
+  gameQuickFactBodyEl.dataset.clickable = "true";
+  gameQuickFactBodyEl.addEventListener("click", (event) => {
+    const wordEl = event.target.closest(".word");
+    if (!wordEl) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && String(selection).trim()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openDictionaryPopup(
+      wordEl.dataset.word || wordEl.textContent,
+      gameQuickFactText,
+      wordEl
+    );
+  });
+}
 if (gameQuickFactPanelEl) {
   gameQuickFactPanelEl.addEventListener("click", (event) => {
     if (event.target === gameQuickFactPanelEl) closeGameQuickFact();
