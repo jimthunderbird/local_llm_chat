@@ -18662,14 +18662,15 @@ function localRadioDisplayRange(state) {
   if (state?.mode !== "channel" || !items.length) {
     return { start: 0, end: textLength };
   }
-  // A single-channel broadcast keeps three summaries in the modal:
-  // the previous, the current, and the next one.
+  // A single-channel broadcast keeps two summaries in the modal:
+  // the previous one and the current one. The next story is prepared in the
+  // background while the current summary is being read, but its summary is
+  // not shown until it becomes current.
   const position = localRadioItemPosition(state);
   const first = Math.max(0, position - 1);
-  const last = Math.min(items.length - 1, position + 1);
   const start = Math.max(0, Number(items[first]?.offset) || 0);
-  const end = last + 1 < items.length
-    ? Math.max(start, Number(items[last + 1].offset) || textLength)
+  const end = position + 1 < items.length
+    ? Math.max(start, Number(items[position + 1].offset) || textLength)
     : textLength;
   return { start, end };
 }

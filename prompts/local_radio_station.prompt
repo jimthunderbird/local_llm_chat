@@ -36,7 +36,9 @@ spec {
   }
   channel_mode {
     - /local_radio_station <channel_name> reads every story listed in that one /news channel, oldest first
-    - the modal keeps only the previous, current, and next article summaries
+    - the modal keeps only the previous and current article summaries
+    - the current summary advances to the next article as playback moves on
+    - the next article's summary is prepared while the current summary is being read
     - Tab after /local_radio_station opens the /news channel list
   }
   requirement {
@@ -45,6 +47,13 @@ spec {
 }
 
 please update {spec} after each task is completed
+
+task (completed) {
+  in spec.channel_mode:
+  - in a modal, just keep 2 summaries: current article summary and previous article summary
+  - the current article summary will keep updating to the next article
+  - the next article's summary should be preparing when the current article summary is being read
+}
 
 task (completed) {
   - in spec.channel_mode:
