@@ -34,12 +34,32 @@ spec {
     - release each story's article body, prompt, and token buffer as soon as its summary has been spoken
     - release played client audio clips and their per-segment text copies
   }
+  channel_mode {
+    - /local_radio_station <channel_name> applies {spec.news_rundown_workflow} to that one /news channel
+    - the modal keeps only the previous, current, and next article summaries
+    - Tab after /local_radio_station opens the /news channel list
+  }
   requirement {
     - all words in the streamed content should be dictionary searchable
   }
 }
 
 please update {spec} after each task is completed
+
+task (completed) {
+  reference task.channel_selection_menu:
+  after typing {spec.command} <channel_name> and hit enter key:
+  - apply same logic as {spec.news_rundown_workflow}, but since each channel might have a lot of news articles, please only keep the past 3 rolling article summaries at anytime in the modal so that we can lower the memory consumption:
+  1. the previous article summary
+  2. the current article summary
+  3. the next article summary
+}
+
+task.channel_selection_menu (completed) {
+  after typing {spec.command} and hit the tab keys:
+  - show a list of avaiable channels similar to /news, where I can select channels from a channels list
+    the channles list should be from /news
+}
 
 task.using_ollama_phonon (completed) {
   for the actual voice and text-to-speech model, use ollama local model phonon:latest

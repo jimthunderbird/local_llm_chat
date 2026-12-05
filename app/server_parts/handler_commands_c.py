@@ -880,13 +880,23 @@ class HandlerCommandsCMixin:
         """
         self._begin_sse()
         try:
-            channels = list(LOCAL_RADIO_NEWS_CHANNELS)
+            requested_channel = str(payload.get("channel") or "").strip().lower()
+            mode = "channel" if requested_channel else "rundown"
+            channels = (
+                [requested_channel]
+                if requested_channel
+                else list(LOCAL_RADIO_NEWS_CHANNELS)
+            )
             total = len(channels) * LOCAL_RADIO_CHANNEL_LIMIT
             self._sse(
                 "meta",
                 {
-                    "mode": "rundown",
+                    "mode": mode,
                     "channels": channels,
+                    "channel_labels": [
+                        LOCAL_RADIO_CHANNEL_LABELS.get(source, NEWS_SOURCES.get(source, source))
+                        for source in channels
+                    ],
                 },
             )
             pool = ThreadPoolExecutor(max_workers=1)
@@ -948,11 +958,19 @@ class HandlerCommandsCMixin:
             self._sse(
                 "start",
                 {
-                    "mode": "rundown",
-                    "source": "Multi-source news",
+                    "mode": mode,
+                    "source": (
+                        LOCAL_RADIO_CHANNEL_LABELS.get(
+                            channels[0], NEWS_SOURCES.get(channels[0], channels[0])
+                        )
+                        if requested_channel
+                        else "Multi-source news"
+                    ),
                     "channels": channels,
                     "channel_labels": [
-                        LOCAL_RADIO_CHANNEL_LABELS.get(source, source)
+                        LOCAL_RADIO_CHANNEL_LABELS.get(
+                            source, NEWS_SOURCES.get(source, source)
+                        )
                         for source in channels
                     ],
                     "model": LOCAL_RADIO_STATION_MODEL,
@@ -977,7 +995,9 @@ class HandlerCommandsCMixin:
             self._sse_text(
                 "log",
                 f"[local_radio_station: reading up to {total} stories "
-                f"from {len(channels)} news channels, channel by channel…]",
+                f"from {len(channels)} news "
+                f"{'channel' if len(channels) == 1 else 'channels'}, "
+                "channel by channel…]",
             )
             streamed_chars = 0
             total_words = 0
@@ -1179,7 +1199,7 @@ class HandlerCommandsCMixin:
             self._sse(
                 "done",
                 {
-                    "mode": "rundown",
+                    "mode": mode,
                     "stories": broadcast_count,
                     "words": total_words,
                 },
@@ -1205,10 +1225,21 @@ class HandlerCommandsCMixin:
         one by one at 150 words each.
         """
         requested_mode = str(payload.get("mode") or "").strip().lower()
+        requested_channel = str(payload.get("channel") or "").strip().lower()
         requested_topic = " ".join(
             str(payload.get("topic") or "").split()
         )
-        if requested_mode in {"cnn", "rundown"} or (
+        if requested_channel and requested_channel not in NEWS_SOURCES:
+            self._begin_sse()
+            self._sse_text(
+                "output",
+                f"\n/local_radio_station: unknown news channel "
+                f"{requested_channel!r}. Press Tab after the command to "
+                "choose a channel from the /news list.\n",
+            )
+            self._sse("done", {})
+            return
+        if requested_mode in {"channel", "cnn", "rundown"} or (
             not requested_mode and not requested_topic
         ):
             self._handle_local_radio_station_cnn(payload)
@@ -1949,6 +1980,7 @@ from .code import LINE_EXPLAIN_NUM_CTX, LINE_EXPLAIN_PROMPT, MAX_LINE_EXPLAIN_CO
 from .config import CODE_GENERATION_MODEL
 from .core import SCRIPT_DIR, _podcast_voice_defaults, _radio_voice_profile
 from .local_radio_station import LOCAL_RADIO_CHANNEL_LABELS, LOCAL_RADIO_CHANNEL_LIMIT, LOCAL_RADIO_CNN_NUM_PREDICT, LOCAL_RADIO_CNN_PROMPT, LOCAL_RADIO_CNN_WORDS, LOCAL_RADIO_NEWS_CHANNELS, LOCAL_RADIO_STATION_LIMIT, LOCAL_RADIO_STATION_MODEL, LOCAL_RADIO_STATION_NUM_CTX, LOCAL_RADIO_STATION_NUM_PREDICT, LOCAL_RADIO_STATION_PROMPT, LOCAL_RADIO_STATION_WORDS
+from .news_research import NEWS_SOURCES
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, ENGLISH_CORNER_DISABLED_VALUES, _load_english_corner_settings, _save_english_corner_settings, english_corner_vocabulary
 from .mathtutor import _mathtutor_latest_session, _mathtutor_load_session, _mathtutor_public_session
 from .news import _article_title_from_url, fetch_news_article

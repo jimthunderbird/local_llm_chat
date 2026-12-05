@@ -1423,7 +1423,11 @@ class HandlerCoreMixin:
                 if name.startswith(lowered)
             ]
 
-        if kind in {"news_sources", "news_subcommands"}:
+        if kind in {
+            "news_sources",
+            "news_subcommands",
+            "radio_channels",
+        }:
             lowered = query.lower()
             items = []
             if kind == "news_subcommands" and "search".startswith(lowered):
@@ -1433,11 +1437,17 @@ class HandlerCoreMixin:
                         "description": "search Google News by keywords",
                     }
                 )
-            items.extend(
-                {"value": name, "description": label}
-                for name, label in sorted(NEWS_SOURCES.items())
-                if name.startswith(lowered)
-            )
+            for name, label in sorted(NEWS_SOURCES.items()):
+                if kind == "radio_channels":
+                    if lowered and not (
+                        name.startswith(lowered)
+                        or label.lower().startswith(lowered)
+                        or lowered in label.lower()
+                    ):
+                        continue
+                elif not name.startswith(lowered):
+                    continue
+                items.append({"value": name, "description": label})
             return items
 
         if kind == "paths":

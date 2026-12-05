@@ -18648,6 +18648,63 @@ function localRadioSyncControls() {
   if (localRadioStopEl) localRadioStopEl.disabled = !state || state.cancelled;
 }
 
+function localRadioItemPosition(state) {
+  const items = Array.isArray(state?.items) ? state.items : [];
+  const position = items.findIndex(
+    (item) => item.index === state.currentItemIndex
+  );
+  return position < 0 ? 0 : position;
+}
+
+function localRadioDisplayRange(state) {
+  const textLength = String(state.text || "").length;
+  const items = Array.isArray(state?.items) ? state.items : [];
+  if (state?.mode !== "channel" || !items.length) {
+    return { start: 0, end: textLength };
+  }
+  // A single-channel broadcast keeps three summaries in the modal:
+  // the previous, the current, and the next one.
+  const position = localRadioItemPosition(state);
+  const first = Math.max(0, position - 1);
+  const last = Math.min(items.length - 1, position + 1);
+  const start = Math.max(0, Number(items[first]?.offset) || 0);
+  const end = last + 1 < items.length
+    ? Math.max(start, Number(items[last + 1].offset) || textLength)
+    : textLength;
+  return { start, end };
+}
+
+function localRadioTrimTranscript(state) {
+  if (!state || state.mode !== "channel") return;
+  const items = Array.isArray(state.items) ? state.items : [];
+  if (items.length < 2) return;
+  const position = localRadioItemPosition(state);
+  if (position < 1) return;
+  const trimStart = Number(items[position - 1].offset) || 0;
+  if (trimStart <= 0) return;
+  // Only discard a prefix that has already been read, so pending audio and
+  // the highlight offsets still refer to text present in the modal.
+  if (Number(state.readingStart || 0) < trimStart) return;
+  const segment = state.segments?.[state.playIndex];
+  if (segment && Number(segment.start || 0) < trimStart) return;
+  state.text = String(state.text || "").slice(trimStart);
+  state.cursor = Math.max(0, Number(state.cursor || 0) - trimStart);
+  state.readingStart = Math.max(
+    0, Number(state.readingStart || 0) - trimStart
+  );
+  state.readingEnd = Math.max(0, Number(state.readingEnd || 0) - trimStart);
+  for (const item of items) {
+    item.offset = Number(item.offset || 0) - trimStart;
+  }
+  for (const segmentEntry of state.segments || []) {
+    segmentEntry.start = Number(segmentEntry.start || 0) - trimStart;
+    segmentEntry.end = Number(segmentEntry.end || 0) - trimStart;
+  }
+  const keepFrom = Math.max(0, position - 1);
+  if (keepFrom > 0) items.splice(0, keepFrom);
+  state.trimOffset = Number(state.trimOffset || 0) + trimStart;
+}
+
 function localRadioClearTranscript() {
   if (!localRadioTranscriptEl) return;
   localRadioTranscriptEl.textContent = "";
@@ -18659,7 +18716,9 @@ function localRadioClearTranscript() {
 
 function localRadioRender(state) {
   if (!localRadioTranscriptEl || !state) return;
-  const text = String(state.text || "");
+  localRadioTrimTranscript(state);
+  const range = localRadioDisplayRange(state);
+  const text = String(state.text || "").slice(range.start, range.end);
   if (!text.trim()) {
     localRadioClearTranscript();
     return;
@@ -18673,7 +18732,7 @@ function localRadioRender(state) {
   const body = document.createElement("div");
   body.className = "markdown local-radio-text";
   body.dataset.clickable = "true";
-  let cursor = 0;
+  let cursor = range.start;
   for (const part of text.split(/(\n{2,})/)) {
     if (!part) continue;
     if (/^\n{2,}$/.test(part)) {
@@ -19029,6 +19088,8 @@ async function localRadioPlayLoop(state) {
           true
         );
         state.playIndex += 1;
+        localRadioTrimTranscript(state);
+        localRadioScheduleRender(state);
         localRadioSyncControls();
         continue;
       }
@@ -19048,7 +19109,9 @@ async function localRadioPlayLoop(state) {
         : segment.speaker === "charming"
           ? "Charming host"
           : "Host";
-      const suffix = state.mode === "rundown" && state.currentItemLabel
+      const suffix = (
+        state.mode === "rundown" || state.mode === "channel"
+      ) && state.currentItemLabel
         ? ` · ${state.currentItemLabel}`
         : "";
       localRadioSetNow(`${host}${suffix}`);
@@ -19069,11 +19132,15 @@ async function localRadioPlayLoop(state) {
           true
         );
         state.playIndex += 1;
+        localRadioTrimTranscript(state);
+        localRadioScheduleRender(state);
         localRadioSyncControls();
         continue;
       }
       if (state.cancelled) return;
       state.playIndex += 1;
+      localRadioTrimTranscript(state);
+      localRadioScheduleRender(state);
       const playedUrl = state.urls.get(index);
       if (playedUrl) {
         URL.revokeObjectURL(playedUrl);
@@ -19216,28 +19283,51 @@ function resetLocalRadioStation() {
   if (localRadioEl) localRadioEl.hidden = true;
 }
 
+function localRadioChannelEntry(value) {
+  const clean = String(value || "").trim().toLowerCase();
+  if (!clean) return null;
+  for (const source of newsSourceEntries()) {
+    const name = String(source?.name || "").trim().toLowerCase();
+    const label = String(source?.label || "").trim().toLowerCase();
+    if (clean === name || clean === label) return source;
+  }
+  return null;
+}
+
 function openLocalRadioStation(topic) {
   const clean = String(topic || "").replace(/\s+/g, " ").trim();
+  const channel = localRadioChannelEntry(clean);
   const rundownMode = !clean
-    || /^(?:\/?news\s+)?(?:cnn|rundown)(?:\s+news)?$/i.test(clean);
-  const subject = rundownMode ? "News Rundown" : clean;
+    || /^(?:\/?news\s+)?rundown(?:\s+news)?$/i.test(clean);
+  const channelMode = Boolean(channel) && !rundownMode;
+  const mode = channelMode ? "channel" : rundownMode ? "rundown" : "topic";
+  const subject = channelMode
+    ? String(channel.label || channel.name || clean)
+    : rundownMode
+      ? "News Rundown"
+      : clean;
   if (localRadioState) resetLocalRadioStation();
   localRadioEl.hidden = false;
   openChatModal(
     localRadioEl,
     `Local Radio Station — ${subject}`,
-    rundownMode ? "5 channels × top 3" : clean
+    channelMode
+      ? `${channel.label || channel.name} · top 3`
+      : rundownMode
+        ? "5 channels × top 3"
+        : clean
   );
   const state = {
     topic: subject,
-    mode: rundownMode ? "rundown" : "topic",
+    channel: channelMode ? String(channel.name || "") : "",
+    mode,
     text: "",
     cursor: 0,
     segments: [],
     items: [],
     currentItemIndex: -1,
     currentItemLabel: "",
-    topicSpeaker: rundownMode ? "host" : localRadioNextTopicSpeaker,
+    topicSpeaker: mode === "topic" ? localRadioNextTopicSpeaker : "host",
     readingStart: 0,
     readingEnd: 0,
     playIndex: 0,
@@ -19264,7 +19354,7 @@ function openLocalRadioStation(topic) {
     waiters: [],
     renderTimer: 0,
   };
-  if (!rundownMode) {
+  if (mode === "topic") {
     const order = ["host", "senior", "charming"];
     const position = order.indexOf(localRadioNextTopicSpeaker);
     localRadioNextTopicSpeaker = order[(position + 1) % order.length];
@@ -19272,9 +19362,11 @@ function openLocalRadioStation(topic) {
   localRadioState = state;
   localRadioClearTranscript();
   localRadioSetStatus(
-    rundownMode
-      ? "Loading the first channel's top 3 stories…"
-      : "Searching Google News…"
+    channelMode
+      ? `Loading the top 3 ${channel.label || channel.name} stories…`
+      : rundownMode
+        ? "Loading the first channel's top 3 stories…"
+        : "Searching Google News…"
   );
   localRadioSetNow("Preparing the broadcast…");
   localRadioSetOnAir(false);
@@ -19282,13 +19374,22 @@ function openLocalRadioStation(topic) {
 
   streamSSE(
     "/api/local_radio_station",
-    rundownMode ? { mode: "rundown" } : { topic: clean },
+    channelMode
+      ? { mode: "channel", channel: channel.name }
+      : rundownMode
+        ? { mode: "rundown" }
+        : { topic: clean },
     {
       meta: (data) => {
-        if (data?.mode === "rundown") {
-          const channels = Array.isArray(data?.channels)
-            ? data.channels.join(", ")
-            : "news channels";
+        if (data?.mode === "channel" || data?.mode === "rundown") {
+          const labels = Array.isArray(data?.channel_labels)
+            ? data.channel_labels.filter(Boolean)
+            : [];
+          const channels = labels.length
+            ? labels.join(", ")
+            : (Array.isArray(data?.channels)
+              ? data.channels.join(", ")
+              : "news channels");
           localRadioSetStatus(
             `Loading the top 3 stories from ${channels}…`
           );
@@ -19316,7 +19417,12 @@ function openLocalRadioStation(topic) {
         const channelLabels = Array.isArray(data?.channel_labels)
           ? data.channel_labels.filter(Boolean)
           : [];
-        if (data?.mode === "rundown" || state.mode === "rundown") {
+        if (
+          data?.mode === "rundown"
+          || data?.mode === "channel"
+          || state.mode === "rundown"
+          || state.mode === "channel"
+        ) {
           const words = Number(data?.target_words || 150);
           const channelText = channelLabels.length
             ? channelLabels.join(", ")
@@ -19325,7 +19431,11 @@ function openLocalRadioStation(topic) {
             `On air — up to ${count} stories from ${channelText}, `
             + `about ${words} words each.`
           );
-          localRadioSetNow("News Rundown");
+          localRadioSetNow(
+            state.mode === "channel"
+              ? `${channelText} · rundown`
+              : "News Rundown"
+          );
         } else {
           const words = Number(data?.target_words || 400);
           localRadioSetStatus(
@@ -19340,14 +19450,19 @@ function openLocalRadioStation(topic) {
         const index = Number(data?.index || 0);
         const total = Number(data?.total || 0);
         if (!index) return;
+        const itemOffset = Math.max(
+          0,
+          Number(data?.offset || 0) - Number(state.trimOffset || 0)
+        );
         state.items.push({
           index,
           total,
           title: String(data?.title || "").trim(),
           source: String(data?.source || "").trim(),
-          offset: Number(data?.offset || 0),
+          offset: itemOffset,
           speaker: String(data?.speaker || ""),
         });
+        localRadioTrimTranscript(state);
         const segment = state.segments[state.playIndex];
         if (segment) localRadioUpdateItem(state, segment.start || 0);
       },
@@ -28059,26 +28174,60 @@ function hideCompletion() {
   completion.kind = null;
 }
 
+let newsSourcePickerMode = "news";
+
 function hideNewsSourcePicker() {
   newsSourcePicker.hidden = true;
   newsSourceOptionsEl.textContent = "";
+  newsSourcePickerMode = "news";
 }
 
 function newsSourceEntries() {
   return Array.isArray(appState?.news_sources) ? appState.news_sources : [];
 }
 
-function openNewsSourcePicker() {
+function newsSourcePickerElements() {
+  return {
+    title: newsSourcePicker.querySelector(".news-source-picker-title"),
+    note: newsSourcePicker.querySelector(".news-source-picker-note"),
+  };
+}
+
+function openNewsSourcePicker(mode = "news") {
   const sources = newsSourceEntries();
   if (!sources.length) return false;
+  newsSourcePickerMode = mode === "radio" ? "radio" : "news";
+  const radio = newsSourcePickerMode === "radio";
+  const { title, note } = newsSourcePickerElements();
+  if (title) title.textContent = radio ? "Radio channels" : "News sources";
+  if (note) {
+    note.textContent = radio
+      ? "Select one channel and press Enter to broadcast"
+      : "Enter loads the checked sources";
+  }
+  newsSourceAllBtn.hidden = radio;
+  newsSourceNoneBtn.hidden = radio;
+  newsSourceLoadBtn.textContent = radio ? "Start broadcast" : "Load selected";
+  newsSourceOptionsEl.setAttribute(
+    "aria-label",
+    radio ? "Radio channels" : "News sources"
+  );
   newsSourceOptionsEl.textContent = "";
-  for (const source of sources) {
+  sources.forEach((source, index) => {
     const option = document.createElement("label");
     option.className = "news-source-option";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.value = source.name;
-    checkbox.checked = true;
+    checkbox.checked = radio ? index === 0 : true;
+    checkbox.addEventListener("change", () => {
+      if (newsSourcePickerMode !== "radio" || !checkbox.checked) return;
+      for (const other of newsSourceOptionsEl.querySelectorAll(
+        'input[type="checkbox"]'
+      )) {
+        if (other !== checkbox) other.checked = false;
+      }
+    });
     const name = document.createElement("span");
     name.className = "src-name";
     name.textContent = source.label || source.name;
@@ -28089,18 +28238,20 @@ function openNewsSourcePicker() {
     option.appendChild(name);
     option.appendChild(key);
     newsSourceOptionsEl.appendChild(option);
-  }
+  });
   hideCompletion();
   newsSourcePicker.hidden = false;
-  // All sources start checked, so Enter immediately loads everything while
-  // still letting the browser's native checkbox keys pick a subset.
+  // /news starts with every source checked; the radio picker starts on the
+  // first channel and keeps exactly one selected.
   newsSourceOptionsEl.querySelector('input[type="checkbox"]')?.focus();
   return true;
 }
 
 function maybeOpenNewsSourcePicker() {
-  if (inputEl.value.trim() !== "/news") return false;
-  return openNewsSourcePicker();
+  const value = inputEl.value.trim();
+  if (value === "/news") return openNewsSourcePicker("news");
+  if (value === "/local_radio_station") return openNewsSourcePicker("radio");
+  return false;
 }
 
 function setAllNewsSources(checked) {
@@ -28114,10 +28265,19 @@ function submitNewsSourceSelection() {
     newsSourceOptionsEl.querySelectorAll('input[type="checkbox"]:checked')
   ).map((checkbox) => checkbox.value);
   if (!selected.length) {
-    toast("Select at least one news source.");
+    toast(
+      newsSourcePickerMode === "radio"
+        ? "Select a radio channel."
+        : "Select at least one news source."
+    );
     return;
   }
+  const mode = newsSourcePickerMode;
   hideNewsSourcePicker();
+  if (mode === "radio") {
+    submitText(`/local_radio_station ${selected[0]}`);
+    return;
+  }
   submitText(`/news ${selected.join(" ")}`);
 }
 
@@ -28230,6 +28390,14 @@ function completionContext() {
       args.lastIndexOf(",")
     );
     start = firstSpace + 1 + lastSeparator + 1;
+  }
+  else if (name === "/local_radio_station") {
+    // The argument is one /news channel name; Tab with no argument opens
+    // the radio channel picker instead.
+    const args = value.slice(firstSpace + 1, caret);
+    if (args.search(/\s/) >= 0) return null;
+    kind = "radio_channels";
+    start = firstSpace + 1;
   }
   else if (name === "/game") {
     // The first argument is one of the prompts in ./prompts/games.
@@ -28974,8 +29142,11 @@ inputEl.addEventListener("input", () => {
     vim.lastValue = inputEl.value;
   }
   syncInputDisplay();
-  if (!newsSourcePicker.hidden && inputEl.value.trim() !== "/news") {
-    hideNewsSourcePicker();
+  if (!newsSourcePicker.hidden) {
+    const expected = newsSourcePickerMode === "radio"
+      ? "/local_radio_station"
+      : "/news";
+    if (inputEl.value.trim() !== expected) hideNewsSourcePicker();
   }
   if (completion.lastApplied !== null && inputEl.value !== completion.lastApplied) {
     hideCompletion();
