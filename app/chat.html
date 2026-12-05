@@ -12781,6 +12781,15 @@ function openTravelOnTheGlobe() {
           travelGlobeInstance.pointOfView(
             { lat: item.lat, lng: item.lng, altitude: 1.45 }, 700
           );
+          // Reuse the explorer's Quick Fact modal: ask Keenable about the
+          // country at this exact coordinate and stream the answer on top.
+          openGameQuickFact({
+            name: String(item.name || "Country"),
+            title: String(item.name || "Country"),
+            latitude: Number(item.lat),
+            longitude: Number(item.lng),
+            category: "Country",
+          });
         })
         .onPointHover((item) => {
           if (item) showTravelGlobeCountry(item);

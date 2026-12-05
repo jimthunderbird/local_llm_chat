@@ -3,9 +3,16 @@ spec {
   presentation: full-screen game modal with a rotating 3D globe
   countries: all UN member countries from app/world_countries.json, marked with colored points and hover labels
   interaction: drag to rotate, scroll to zoom, click a country to focus it and show its capital and region
+  country_quick_fact: clicking a country marker also asks Keenable about that country at its coordinates and streams the answer into the explorer Quick Fact modal
 }
 
 update spec after completing each task
+
+task (completed) {
+  when clicking on each location spot {
+    - ask keenable about this location and display the result in a modal, learn from ./san_francisco_explorer.prompt 
+  }
+}
 
 task (completed) {
   after typing spec.command, present the game modal:
