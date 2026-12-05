@@ -12661,6 +12661,8 @@ function closeGameQuickFact() {
 
 let travelGlobeInstance = null;
 let travelGlobeCountryItems = [];
+let travelGlobeCityItems = [];
+let travelGlobeCitiesVisible = false;
 let travelGlobeLoadPromise = null;
 let travelGlobeResizeObserver = null;
 let travelGlobeOpening = false;
@@ -12753,6 +12755,8 @@ function closeTravelOnTheGlobe() {
   }
   if (travelGlobeCanvasEl) travelGlobeCanvasEl.replaceChildren();
   travelGlobeCountryItems = [];
+  travelGlobeCityItems = [];
+  travelGlobeCitiesVisible = false;
   if (travelGlobePanelEl) travelGlobePanelEl.hidden = true;
   travelGlobeOpening = false;
 }
@@ -12780,12 +12784,19 @@ function openTravelOnTheGlobe() {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
     }),
+    fetch("/api/world_cities", { cache: "force-cache" }).then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    }),
   ])
-    .then(([Globe, data]) => {
+    .then(([Globe, data, cityData]) => {
       if (travelGlobePanelEl.hidden) return;
       const items = Array.isArray(data?.items) ? data.items : [];
       if (!items.length) throw new Error("No country markers are available.");
       travelGlobeCountryItems = items;
+      travelGlobeCityItems = Array.isArray(cityData?.items)
+        ? cityData.items
+        : [];
       travelGlobeInstance = Globe()(travelGlobeCanvasEl)
         .backgroundColor("rgba(0,0,0,0)")
         .globeImageUrl(
@@ -12833,6 +12844,47 @@ function openTravelOnTheGlobe() {
         })
         .onPointHover((item) => {
           if (item) showTravelGlobeCountry(item);
+        })
+        .labelsData([])
+        .labelLat("lat")
+        .labelLng("lng")
+        .labelText("name")
+        .labelSize((item) =>
+          Math.max(
+            0.08,
+            Math.min(0.22, Math.sqrt(Number(item.population) || 0) / 9000)
+          )
+        )
+        .labelDotRadius((item) =>
+          Math.max(
+            0.03,
+            Math.min(0.09, Math.sqrt(Number(item.population) || 0) / 23000)
+          )
+        )
+        .labelColor(() => "rgba(235, 247, 255, 0.92)")
+        .labelAltitude(0.004)
+        .labelResolution(1)
+        .labelsTransitionDuration(220)
+        .onLabelClick((item) => {
+          travelGlobeInstance.pointOfView(
+            { lat: item.lat, lng: item.lng, altitude: 0.55 }, 650
+          );
+          openGameQuickFact({
+            name: String(item.name || "City"),
+            title: String(item.name || "City"),
+            latitude: Number(item.lat),
+            longitude: Number(item.lng),
+            category: "City",
+          });
+        })
+        .onZoom(({ altitude }) => {
+          if (!travelGlobeInstance) return;
+          const showCities = Number(altitude) < 0.92;
+          if (showCities === travelGlobeCitiesVisible) return;
+          travelGlobeCitiesVisible = showCities;
+          travelGlobeInstance.labelsData(
+            showCities ? travelGlobeCityItems : []
+          );
         });
       const controls = travelGlobeInstance.controls();
       // The globe stays still until the user drags it, zooms, or selects a

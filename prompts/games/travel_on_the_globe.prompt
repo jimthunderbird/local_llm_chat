@@ -5,11 +5,16 @@ spec {
   interaction: drag to rotate, scroll or click the +/− buttons to zoom, click a country to focus it and show its capital and region
   default_view: the globe stays still until the user interacts; there is no auto-rotation
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
+  city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
   country_quick_fact: clicking a country marker also asks Keenable about that country at its coordinates and streams the answer into the explorer Quick Fact modal
   game_command: /game travel_on_the_globe opens the same globe modal and the game is listed as playable
 }
 
 update spec after completing each task
+
+task (completed) {
+  as I zoom in more, show the related city maps
+}
 
 task (completed) {
   as I zoom in, show more detail maps
