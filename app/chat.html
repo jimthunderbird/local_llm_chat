@@ -28691,6 +28691,10 @@ function submitText(text, fromChoice = false) {
       if (items.length) openVideoModal(items[0]);
     },
     game: (data) => {
+      if (data?.type === "travel_on_the_globe") {
+        openTravelOnTheGlobe();
+        return;
+      }
       if (data?.type === "start" && data.start) openGameModal(data);
     },
     news: (data) => addNewsEvent(entry, data || {}),

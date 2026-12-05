@@ -549,6 +549,19 @@ class HandlerCommandsAMixin:
             )
             return
 
+        if match["name"] == "travel_on_the_globe":
+            # /travel_on_the_globe is a browser-only 3D globe game. Keep the
+            # same command discovery and naming as /game while opening the
+            # globe modal instead of the Leaflet explorer.
+            self._sse(
+                "game",
+                {
+                    "type": "travel_on_the_globe",
+                    "game": match["name"],
+                    "title": match["title"],
+                },
+            )
+            return
         start = GAME_START_LOCATIONS.get(match["name"])
         if start is None:
             self._sse_text(
