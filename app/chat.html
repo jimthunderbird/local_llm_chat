@@ -6741,7 +6741,7 @@
        aria-labelledby="travel-globe-title">
     <div class="travel-globe-head">
       <div id="travel-globe-title" class="travel-globe-title">Travel on the Globe</div>
-      <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker</div>
+      <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker · © OpenStreetMap</div>
       <button id="travel-globe-zoom-out" class="travel-globe-zoom" type="button"
               title="Zoom out" aria-label="Zoom out">−</button>
       <button id="travel-globe-zoom-in" class="travel-globe-zoom" type="button"
@@ -12794,6 +12794,12 @@ function openTravelOnTheGlobe() {
         .bumpImageUrl(
           "https://unpkg.com/three-globe@2.45.7/example/img/earth-topology.png"
         )
+        // Use OpenStreetMap slippy tiles so zooming reveals progressively
+        // detailed country borders, roads, and local features.
+        .globeTileEngineUrl(
+          (x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`
+        )
+        .globeTileEngineMaxLevel(18)
         .showAtmosphere(true)
         .atmosphereColor("#79c0ff")
         .atmosphereAltitude(0.16)
