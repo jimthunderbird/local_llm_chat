@@ -12726,7 +12726,7 @@ function zoomTravelGlobe(factor) {
     const current = Number(view.altitude);
     const altitude = Math.min(
       2.5,
-      Math.max(0.35, (Number.isFinite(current) ? current : 1.8) * factor)
+      Math.max(0.02, (Number.isFinite(current) ? current : 1.8) * factor)
     );
     travelGlobeInstance.pointOfView({ altitude }, 220);
   } catch { /* the globe may be closing while the button is pressed */ }
@@ -12810,7 +12810,7 @@ function openTravelOnTheGlobe() {
         .globeTileEngineUrl(
           (x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`
         )
-        .globeTileEngineMaxLevel(18)
+        .globeTileEngineMaxLevel(19)
         .showAtmosphere(true)
         .atmosphereColor("#79c0ff")
         .atmosphereAltitude(0.16)
@@ -12867,7 +12867,7 @@ function openTravelOnTheGlobe() {
         .labelsTransitionDuration(220)
         .onLabelClick((item) => {
           travelGlobeInstance.pointOfView(
-            { lat: item.lat, lng: item.lng, altitude: 0.55 }, 650
+            { lat: item.lat, lng: item.lng, altitude: 0.08 }, 750
           );
           openGameQuickFact({
             name: String(item.name || "City"),
@@ -12893,8 +12893,13 @@ function openTravelOnTheGlobe() {
       controls.autoRotateSpeed = 0;
       controls.enableZoom = true;
       controls.zoomSpeed = 1.1;
-      controls.minDistance = 130;
-      controls.maxDistance = 420;
+      const globeRadius = Number(
+        travelGlobeInstance.getGlobeRadius?.() || 100
+      );
+      // Allow the camera to descend to street level; the OSM tile engine then
+      // switches to its highest-detail zoom levels.
+      controls.minDistance = globeRadius * 1.02;
+      controls.maxDistance = globeRadius * 4.2;
       resizeTravelGlobe();
       if (typeof ResizeObserver === "function") {
         travelGlobeResizeObserver = new ResizeObserver(resizeTravelGlobe);
