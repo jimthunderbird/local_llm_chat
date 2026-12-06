@@ -3710,6 +3710,13 @@
     font-weight: 700;
   }
   .video-list-note { color: var(--dim); font-size: 11px; font-weight: 400; }
+  .video-list-query {
+    color: var(--dim);
+    font-size: 11px;
+    line-height: 1.4;
+    margin: 0 0 9px;
+    overflow-wrap: anywhere;
+  }
   .video-cards {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -11097,6 +11104,7 @@ function makeNewsItem(entry, data) {
     yelpDetails: null,
     yelpError: "",
     mapVideos: [],
+    mapVideosQuery: "",
     mapVideosLoading: false,
     mapVideosFetched: false,
     mapVideosError: "",
@@ -25878,6 +25886,7 @@ function ensureMapVideos(item) {
   mapVideoRequest(item)
     .then((data) => {
       item.mapVideosFetched = true;
+      item.mapVideosQuery = String(data?.keyword || "").trim();
       item.mapVideos = normalizeVideoItems(data?.items);
       item.mapVideosHasMore = Boolean(data?.has_more);
     })
@@ -25898,6 +25907,7 @@ function loadMoreMapVideos(item) {
   const seen = new Set((item.mapVideos || []).map((video) => video.id));
   mapVideoRequest(item, [...seen])
     .then((data) => {
+      item.mapVideosQuery = String(data?.keyword || "").trim();
       const items = normalizeVideoItems(data?.items).filter(
         (video) => !seen.has(video.id)
       );
@@ -27215,6 +27225,14 @@ function renderMapVideos(item) {
   head.appendChild(label);
   head.appendChild(note);
   section.appendChild(head);
+
+  const query = String(item.mapVideosQuery || "").trim();
+  if (query) {
+    const question = document.createElement("div");
+    question.className = "video-list-query";
+    question.textContent = `Search: ${query}`;
+    section.appendChild(question);
+  }
 
   if (videos.length) {
     const cards = document.createElement("div");
