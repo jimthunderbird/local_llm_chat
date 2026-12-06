@@ -10,7 +10,8 @@ spec {
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
   navigation: double-click zooms in; Escape zooms out
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
-  city_map: at city-level altitude the view switches to a full 2D Leaflet OpenStreetMap map; the large 3D labels, country dots, and location ring are hidden so they do not cover the map; the map zooms through level 21 using upscaled OSM tiles, shows current-location and nearby-place markers, and its × button returns to the globe
+  city_map: at city-level altitude the view switches to a full 2D Leaflet OpenStreetMap map; the large 3D labels, country dots, location ring, and globe animation are stopped so they do not cover or slow the map; the map zooms through level 21 using upscaled OSM tiles, shows current-location, nearby-place, and restaurant markers, and its × button returns to the globe
+  city_place_modal: clicking a nearby place or restaurant marker opens the same full place modal as the San Francisco explorer, including lazy OSM/Wikipedia details, local news, website, videos, properties, and Keenable Quick Fact
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
   city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
   street_detail: the camera can descend to close street level; OpenStreetMap tiles cover zoom 19 and CARTO Voyager tiles extend city-street detail through zoom 21
@@ -19,6 +20,11 @@ spec {
 }
 
 update spec after completing each task
+
+task.clone_features_in_san_francisco_explorer (completed) {
+  once we are in the city level, please clone all features in the /game san_francisco_explorer
+  and at the city level, we do not need to have all the data points in the globe, that might be able to speed things up! again, attention is all we need
+}
 
 task.city_level_map_optimization (completed) {
   once we zoom close to the city level:

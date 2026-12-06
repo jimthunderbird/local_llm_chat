@@ -2622,6 +2622,7 @@
   /* A place modal opened from the /game explorer must sit above the explorer
    * overlay while keeping the game (and its map state) alive underneath. */
   #news-panel.is-over-game { z-index: 70; }
+  #news-panel.is-over-globe { z-index: 88; }
   /* Place details opened from the /game explorer use the shared news card,
    * which is already 20% wider by default; the overlay only changes z-index.
    * /game type is 20% larger too, so the rules below scale its fonts while
@@ -12949,6 +12950,7 @@ let travelGlobeInstance = null;
 let travelGlobeCountryItems = [];
 let travelGlobeCityItems = [];
 let travelGlobeNearbyItems = [];
+let travelGlobeNearbyRestaurants = [];
 let travelGlobeCurrentLocation = null;
 let travelGlobeAltitude = 2.5;
 let travelGlobeCountryDotsVisible = true;
@@ -13055,6 +13057,7 @@ function closeTravelOnTheGlobe() {
   travelGlobeCountryItems = [];
   travelGlobeCityItems = [];
   travelGlobeNearbyItems = [];
+  travelGlobeNearbyRestaurants = [];
   travelGlobeCurrentLocation = null;
   travelGlobeAltitude = 2.5;
   travelGlobeCountryDotsVisible = true;
@@ -13154,7 +13157,7 @@ function travelGlobeVisibleItems(items, radiusDegrees, maxItems) {
 }
 
 function travelGlobeUpdateLabels() {
-  if (!travelGlobeInstance) return;
+  if (!travelGlobeInstance || travelGlobeCityMapFull) return;
   const altitude = Number(travelGlobeAltitude) || 2.5;
   const radius = travelGlobeLabelRadius();
   const maxItems = Math.max(80, Math.min(320, Math.round(radius * 12)));
@@ -13224,27 +13227,49 @@ function travelGlobeCityMapZoom() {
   return 13;
 }
 
+function travelGlobeParseRestaurants(items) {
+  const restaurants = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== "object") continue;
+    const parts = String(item.coordinates || "").split(",");
+    const latitude = Number(parts[0]);
+    const longitude = Number(parts[1]);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    restaurants.push({
+      ...item,
+      kind: "restaurant",
+      latitude,
+      longitude,
+      lat: latitude,
+      lng: longitude,
+      name: String(item.title || item.name || "Restaurant"),
+    });
+  }
+  return restaurants;
+}
+
 function travelGlobeUpdateCityMapMarkers() {
   if (!travelGlobeCityMap || !travelGlobeCityMapMarkers || !window.L) return;
   travelGlobeCityMapMarkers.clearLayers();
   const addMarker = (latitude, longitude, label, item) => {
+    const isRestaurant = item?.kind === "restaurant";
+    const color = item ? (isRestaurant ? "#ff8c69" : "#ffd166") : "#79c0ff";
     const marker = window.L.circleMarker([latitude, longitude], {
       radius: item ? 6 : 7,
-      color: item ? "#ffd166" : "#79c0ff",
+      color,
       weight: 2,
-      fillColor: item ? "#ffd166" : "#79c0ff",
+      fillColor: color,
       fillOpacity: 0.78,
     });
     marker.bindTooltip(label, { direction: "top" });
     if (item) {
       marker.on("click", (event) => {
         window.L.DomEvent.stopPropagation(event);
-        openGameQuickFact({
-          name: String(item.title || item.name || "Nearby place"),
-          title: String(item.title || item.name || "Nearby place"),
+        openGamePlaceModal({
+          ...item,
+          title: String(item.title || item.name || "Place"),
           latitude,
           longitude,
-          category: "Nearby place",
         });
       });
     }
@@ -13267,6 +13292,14 @@ function travelGlobeUpdateCityMapMarkers() {
       latitude,
       longitude,
       String(item.title || item.name || "Nearby place"),
+      item
+    );
+  }
+  for (const item of travelGlobeNearbyRestaurants.slice(0, 40)) {
+    addMarker(
+      Number(item.latitude),
+      Number(item.longitude),
+      String(item.title || item.name || "Restaurant"),
       item
     );
   }
@@ -13341,10 +13374,14 @@ async function travelGlobeRefreshCityMap() {
           lat: Number(item.latitude),
           lng: Number(item.longitude),
         }));
+      travelGlobeNearbyRestaurants = travelGlobeParseRestaurants(
+        data?.restaurants
+      );
       travelGlobeUpdateLabels();
     } catch (error) {
       // Keep the base map usable even if the nearby lookup fails.
       travelGlobeNearbyItems = [];
+      travelGlobeNearbyRestaurants = [];
       travelGlobeUpdateLabels();
       toast(`Nearby city map places unavailable: ${error?.message || String(error)}`);
     }
@@ -13386,6 +13423,7 @@ function travelGlobeEnterCityMapView() {
   travelGlobeInstance?.labelsData([]);
   travelGlobeInstance?.pointsData([]);
   travelGlobeInstance?.ringsData([]);
+  try { travelGlobeInstance?.pauseAnimation?.(); } catch { /* best effort */ }
   window.requestAnimationFrame(() => {
     if (!travelGlobeCityMap) return;
     travelGlobeCityMap.invalidateSize();
@@ -13397,6 +13435,7 @@ function travelGlobeExitCityMapView() {
   if (travelGlobeViewEl) travelGlobeViewEl.classList.remove("is-city-map");
   if (travelGlobeCityMapPanelEl) travelGlobeCityMapPanelEl.hidden = true;
   travelGlobeCityMapFull = false;
+  try { travelGlobeInstance?.resumeAnimation?.(); } catch { /* best effort */ }
   travelGlobeRestoreGlobeLayers();
 }
 
@@ -13466,6 +13505,9 @@ async function setTravelGlobeCurrentLocation(place) {
         lat: Number(item.latitude),
         lng: Number(item.longitude),
       }));
+    travelGlobeNearbyRestaurants = travelGlobeParseRestaurants(
+      data?.restaurants
+    );
     travelGlobeCityMapFetchCenter = { lat: latitude, lng: longitude };
     travelGlobeCityMapFetchAt = Date.now();
     travelGlobeUpdateLabels();
@@ -14476,7 +14518,10 @@ function openGamePlaceModal(place) {
   // The detail request fills the modal with the OSM tags and any linked
   // Wikipedia extract; keep it lazy so right-clicking stays immediate.
   item.articleFetched = false;
-  openNewsModal(item, { overGame: true });
+  openNewsModal(item, {
+    overGame: true,
+    overGlobe: Boolean(travelGlobePanelEl && !travelGlobePanelEl.hidden),
+  });
 }
 
 function loadGameNearby(place) {
@@ -25469,6 +25514,10 @@ function openNewsModal(item, options = {}) {
   newsPanelEl.classList.toggle(
     "is-over-game",
     Boolean(options.overGame) || Boolean(gamePanelEl && !gamePanelEl.hidden)
+  );
+  newsPanelEl.classList.toggle(
+    "is-over-globe",
+    Boolean(options.overGlobe)
   );
   resetNewsTts();
   resetNewsTranslation();
