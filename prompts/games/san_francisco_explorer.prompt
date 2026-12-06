@@ -6,7 +6,7 @@ exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 task.location_question_refactor.add_yelp_review (completed) {
   reference task.quick_fact_tips_modal:
   - the question to ask keenable should be:
-  "<the location name>, Coordinate <the coordinate>, show me brief overview, address, contact, website, yelp reiview, nearby business,organization,park,playground"
+  "<the location name>, Coordinate <the coordinate>, show me brief overview, address, contact, website, nearby business,organization,park,playground, show me yelp reviews"
 }
 
 task.location_question_refactor (completed) {
