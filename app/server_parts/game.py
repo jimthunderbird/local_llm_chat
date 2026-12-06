@@ -2025,6 +2025,95 @@ def _game_web_place_images(
     return list(result)
 
 
+_GAME_VIDEO_LOCATION_CACHE: dict[tuple[float, float], tuple[float, tuple[str, str]]] = {}
+_GAME_VIDEO_LOCATION_CACHE_LOCK = threading.Lock()
+_GAME_VIDEO_LOCATION_CACHE_TTL_SECONDS = 3600.0
+_GAME_VIDEO_LOCATION_CACHE_MAX_ITEMS = 256
+
+
+def _game_video_location(
+    latitude: float, longitude: float
+) -> tuple[str, str]:
+    """Return the city and state/region Nominatim assigns to a coordinate."""
+    key = (round(float(latitude), 5), round(float(longitude), 5))
+    now = time.monotonic()
+    with _GAME_VIDEO_LOCATION_CACHE_LOCK:
+        cached = _GAME_VIDEO_LOCATION_CACHE.get(key)
+        if cached and now - cached[0] <= _GAME_VIDEO_LOCATION_CACHE_TTL_SECONDS:
+            return cached[1]
+    try:
+        response = requests.get(
+            NOMINATIM_REVERSE_URL,
+            params={
+                "lat": f"{latitude:.6f}",
+                "lon": f"{longitude:.6f}",
+                "format": "jsonv2",
+                "zoom": 10,
+                "addressdetails": 1,
+            },
+            headers={
+                **chat.HTTP_HEADERS,
+                "User-Agent": MAP_USER_AGENT,
+                "Accept-Language": "en",
+            },
+            timeout=(10, 30),
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (requests.RequestException, ValueError):
+        return "", ""
+    address = data.get("address") if isinstance(data, dict) else None
+    address = address if isinstance(address, dict) else {}
+    city = _map_plain_text(
+        address.get("city")
+        or address.get("town")
+        or address.get("village")
+        or address.get("municipality")
+        or address.get("hamlet")
+    )
+    state = _map_plain_text(
+        address.get("state")
+        or address.get("province")
+        or address.get("region")
+    )
+    value = (city, state)
+    with _GAME_VIDEO_LOCATION_CACHE_LOCK:
+        if len(_GAME_VIDEO_LOCATION_CACHE) >= _GAME_VIDEO_LOCATION_CACHE_MAX_ITEMS:
+            _GAME_VIDEO_LOCATION_CACHE.pop(
+                next(iter(_GAME_VIDEO_LOCATION_CACHE)), None
+            )
+        _GAME_VIDEO_LOCATION_CACHE[key] = (now, value)
+    return value
+
+
+def game_place_video_keyword(
+    name: str,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> str:
+    """Build the place-modal YouTube query as ``<name>, <city>, <state>``.
+
+    prompts/games/san_francisco_explorer.prompt
+    task.youtube_video_list_refactor: a place modal should search for the
+    location name plus its city and state, for example ``The Truhlsen-Marmor
+    Museum of the Eye, San Francisco, California``.
+    """
+    place_name = _game_place_query_part(name)
+    if not place_name:
+        return ""
+    if latitude is None or longitude is None:
+        return place_name
+    city, state = _game_video_location(float(latitude), float(longitude))
+    parts = [place_name]
+    seen = {place_name.casefold()}
+    for value in (city, state):
+        key = value.casefold()
+        if value and key not in seen:
+            parts.append(value)
+            seen.add(key)
+    return ", ".join(parts)
+
+
 def _game_place_question(
     name: str,
     latitude: float | None = None,

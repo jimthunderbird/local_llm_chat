@@ -25841,23 +25841,27 @@ function ensureNewsArticle(item, options = {}) {
  * cards, playlists, Learn, and Summary behave identically. */
 function mapVideoRequest(item, exclude = []) {
   // Game prompts can declare a search prefix (for example "San Francisco")
-  // so a place modal lists videos for "San Francisco <place name>" rather
-  // than for the bare place name. Quote the combined phrase so it is sent as
-  // one keyword argument, matching `/youtube search "<prefix> <place>"`.
-  // The API strips the surrounding quotes exactly like the slash command
-  // before querying YouTube.
+  // so a place modal has a usable fallback keyword. For explorer places the
+  // server replaces it with "<place name>, <city>, <state>" by reverse
+  // geocoding the coordinates. Quote the fallback phrase so it is sent as one
+  // keyword argument, matching `/youtube search "<prefix> <place>"`.
   const prefix = String(item.youtubeVideoSearchPrefix || "").trim();
   const phrase = `${prefix} ${item.title || ""}`.trim().replace(/"/g, "");
   const keyword = prefix && phrase
     ? `"${phrase}"`
     : item.title || "";
+  const body = { keyword, exclude };
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+  if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+    body.place_name = String(item.title || "").trim();
+    body.lat = latitude;
+    body.lon = longitude;
+  }
   return fetch("/api/youtube_more", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      keyword,
-      exclude,
-    }),
+    body: JSON.stringify(body),
   }).then((response) => response.json().then((data) => {
     if (!response.ok) {
       throw new Error(data?.error || `HTTP ${response.status}`);

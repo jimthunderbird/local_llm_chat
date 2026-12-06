@@ -2398,6 +2398,30 @@ class HandlerCoreMixin:
             keyword = strip_surrounding_search_quotes(
                 str(payload.get("keyword") or "")
             )
+            # Explorer place modals send the place name and coordinates so
+            # the keyword can be built as "<name>, <city>, <state>". Keep the
+            # supplied keyword as a fallback when reverse geocoding fails.
+            place_name = str(payload.get("place_name") or "").strip()
+            raw_latitude = payload.get("lat")
+            raw_longitude = payload.get("lon")
+            if place_name and raw_latitude not in (None, "") and raw_longitude not in (None, ""):
+                try:
+                    latitude = float(raw_latitude)
+                    longitude = float(raw_longitude)
+                except (TypeError, ValueError):
+                    latitude = None
+                    longitude = None
+                if (
+                    latitude is not None
+                    and longitude is not None
+                    and -90 <= latitude <= 90
+                    and -180 <= longitude <= 180
+                ):
+                    localized = game_place_video_keyword(
+                        place_name, latitude, longitude
+                    )
+                    if localized:
+                        keyword = localized
             raw_exclude = payload.get("exclude")
             exclude = (
                 {str(value) for value in raw_exclude}
@@ -2539,7 +2563,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_osm_summary, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, game_place_video_keyword, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_osm_summary, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key
