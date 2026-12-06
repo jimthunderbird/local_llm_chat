@@ -12530,6 +12530,7 @@ async function openStockCompanyModal(symbol) {
 let gameState = null;
 let gameGeneration = 0;
 let gameContextTarget = null;
+let gameContextSource = "game";
 let gameLocationSearch = { items: [], active: -1, requestId: 0, timer: null };
 
 function gamePlaceLatLng(place) {
@@ -12786,6 +12787,7 @@ function clearGameExploration(state) {
 
 function hideGameContextMenu() {
   gameContextTarget = null;
+  gameContextSource = "game";
   if (gameContextMenuEl) gameContextMenuEl.hidden = true;
 }
 
@@ -12871,7 +12873,10 @@ function closeGameQuickFact() {
 let travelGlobeInstance = null;
 let travelGlobeCountryItems = [];
 let travelGlobeCityItems = [];
-let travelGlobeCitiesVisible = false;
+let travelGlobeNearbyItems = [];
+let travelGlobeCurrentLocation = null;
+let travelGlobeAltitude = 2.5;
+let travelGlobeCountryDotsVisible = true;
 let travelGlobeLoadPromise = null;
 let travelGlobeResizeObserver = null;
 let travelGlobeOpening = false;
@@ -12965,7 +12970,11 @@ function closeTravelOnTheGlobe() {
   if (travelGlobeCanvasEl) travelGlobeCanvasEl.replaceChildren();
   travelGlobeCountryItems = [];
   travelGlobeCityItems = [];
-  travelGlobeCitiesVisible = false;
+  travelGlobeNearbyItems = [];
+  travelGlobeCurrentLocation = null;
+  travelGlobeAltitude = 2.5;
+  travelGlobeCountryDotsVisible = true;
+  hideGameContextMenu();
   if (travelGlobePanelEl) travelGlobePanelEl.hidden = true;
   travelGlobeOpening = false;
 }
@@ -12980,7 +12989,15 @@ function travelGlobeSelectCountry(value, duration = 800) {
     (item) => String(item.name || "").trim().toLowerCase().startsWith(wanted)
   );
   if (!country) return false;
-  if (travelGlobeCountryInputEl) {
+  if (travelGlobeCanvasEl) {
+  travelGlobeCanvasEl.addEventListener("dblclick", (event) => {
+    if (!travelGlobeInstance || travelGlobePanelEl.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    zoomTravelGlobe(0.76);
+  });
+}
+if (travelGlobeCountryInputEl) {
     travelGlobeCountryInputEl.value = country.name;
   }
   showTravelGlobeCountry(country);
@@ -12989,6 +13006,89 @@ function travelGlobeSelectCountry(value, duration = 800) {
     Math.max(0, Number(duration) || 0)
   );
   return true;
+}
+
+function travelGlobeUpdateLabels() {
+  if (!travelGlobeInstance) return;
+  const altitude = Number(travelGlobeAltitude) || 2.5;
+  const cityItems = altitude < 0.92
+    ? travelGlobeCityItems.map((item) => ({ ...item, kind: "city" }))
+    : [];
+  const nearbyItems = altitude < 0.35
+    ? travelGlobeNearbyItems.map((item) => ({ ...item, kind: "nearby" }))
+    : [];
+  travelGlobeInstance.labelsData([...cityItems, ...nearbyItems]);
+}
+
+async function setTravelGlobeCurrentLocation(place) {
+  if (!travelGlobeInstance || !place) return;
+  const latitude = Number(place.latitude);
+  const longitude = Number(place.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+  const name = String(place.title || place.name || "Current location").trim();
+  travelGlobeCurrentLocation = {
+    name,
+    title: name,
+    latitude,
+    longitude,
+    category: String(place.category || "Custom location"),
+  };
+  travelGlobeInstance.ringsData([{ lat: latitude, lng: longitude }]);
+  travelGlobeNearbyItems = [];
+  travelGlobeUpdateLabels();
+  travelGlobeInstance.pointOfView(
+    { lat: latitude, lng: longitude, altitude: 0.12 }, 750
+  );
+  if (travelGlobeInfoEl) {
+    travelGlobeInfoEl.hidden = false;
+    if (travelGlobeInfoTitleEl) {
+      travelGlobeInfoTitleEl.textContent = `Current location · ${name}`;
+    }
+    if (travelGlobeInfoMetaEl) {
+      travelGlobeInfoMetaEl.textContent =
+        `${latitude.toFixed(5)}, ${longitude.toFixed(5)} · loading nearby places…`;
+    }
+  }
+  try {
+    const params = new URLSearchParams({
+      lat: String(latitude),
+      lon: String(longitude),
+      radius: "1500",
+      limit: "16",
+    });
+    const response = await fetch(`/api/game_nearby?${params.toString()}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    travelGlobeNearbyItems = items
+      .filter((item) => (
+        Number.isFinite(Number(item.latitude))
+        && Number.isFinite(Number(item.longitude))
+      ))
+      .map((item) => ({
+        ...item,
+        kind: "nearby",
+        name: String(item.title || item.name || "Nearby place"),
+        lat: Number(item.latitude),
+        lng: Number(item.longitude),
+      }));
+    travelGlobeUpdateLabels();
+    if (travelGlobeInfoMetaEl) {
+      travelGlobeInfoMetaEl.textContent =
+        `${latitude.toFixed(5)}, ${longitude.toFixed(5)} · `
+        + `${travelGlobeNearbyItems.length} nearby place${
+          travelGlobeNearbyItems.length === 1 ? "" : "s"
+        }`;
+    }
+  } catch (error) {
+    if (travelGlobeInfoMetaEl) {
+      travelGlobeInfoMetaEl.textContent =
+        `${latitude.toFixed(5)}, ${longitude.toFixed(5)} · `
+        + `nearby places unavailable (${error?.message || String(error)})`;
+    }
+  }
 }
 
 function openTravelOnTheGlobe() {
@@ -13089,46 +13189,76 @@ function openTravelOnTheGlobe() {
         .onPointHover((item) => {
           if (item) showTravelGlobeCountry(item);
         })
+        .onGlobeRightClick(({ lat, lng }, event) => {
+          showGameContextMenu(event, {
+            name: "Saved location",
+            title: "Saved location",
+            latitude: lat,
+            longitude: lng,
+            category: "Custom location",
+            link: (
+              `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}`
+              + `&mlon=${lng.toFixed(6)}#map=18/${lat.toFixed(6)}/${lng.toFixed(6)}`
+            ),
+          }, "globe");
+        })
+        .ringsData([])
+        .ringColor(() => (t) => `rgba(255, 209, 102, ${Math.sqrt(Math.max(0, 1 - t))})`)
+        .ringMaxRadius(3.5)
+        .ringPropagationSpeed(2)
+        .ringRepeatPeriod(1400)
         .labelsData([])
         .labelLat("lat")
         .labelLng("lng")
-        .labelText("name")
-        .labelSize((item) =>
-          Math.max(
-            0.08,
-            Math.min(0.22, Math.sqrt(Number(item.population) || 0) / 9000)
-          )
-        )
-        .labelDotRadius((item) =>
-          Math.max(
-            0.03,
-            Math.min(0.09, Math.sqrt(Number(item.population) || 0) / 23000)
-          )
-        )
-        .labelColor(() => "rgba(235, 247, 255, 0.92)")
+        .labelText((item) => String(item.name || item.title || ""))
+        .labelSize((item) => (
+          item.kind === "nearby"
+            ? 0.09
+            : Math.max(
+              0.08,
+              Math.min(0.22, Math.sqrt(Number(item.population) || 0) / 9000)
+            )
+        ))
+        .labelDotRadius((item) => (
+          item.kind === "nearby"
+            ? 0.035
+            : Math.max(
+              0.03,
+              Math.min(0.09, Math.sqrt(Number(item.population) || 0) / 23000)
+            )
+        ))
+        .labelColor((item) => (
+          item.kind === "nearby"
+            ? "rgba(255, 209, 102, 0.95)"
+            : "rgba(235, 247, 255, 0.92)"
+        ))
         .labelAltitude(0.004)
         .labelResolution(1)
         .labelsTransitionDuration(220)
         .onLabelClick((item) => {
           travelGlobeInstance.pointOfView(
-            { lat: item.lat, lng: item.lng, altitude: 0.08 }, 750
+            { lat: item.lat, lng: item.lng, altitude: item.kind === "nearby" ? 0.06 : 0.08 },
+            750
           );
           openGameQuickFact({
-            name: String(item.name || "City"),
-            title: String(item.name || "City"),
+            name: String(item.name || item.title || "Location"),
+            title: String(item.name || item.title || "Location"),
             latitude: Number(item.lat),
             longitude: Number(item.lng),
-            category: "City",
+            category: item.kind === "nearby" ? "Nearby place" : "City",
           });
         })
         .onZoom(({ altitude }) => {
           if (!travelGlobeInstance) return;
-          const showCities = Number(altitude) < 0.92;
-          if (showCities === travelGlobeCitiesVisible) return;
-          travelGlobeCitiesVisible = showCities;
-          travelGlobeInstance.labelsData(
-            showCities ? travelGlobeCityItems : []
-          );
+          travelGlobeAltitude = Number(altitude) || 2.5;
+          const hideCountryDots = travelGlobeAltitude < 0.28;
+          if (hideCountryDots !== travelGlobeCountryDotsVisible) {
+            travelGlobeCountryDotsVisible = hideCountryDots;
+            travelGlobeInstance.pointsData(
+              hideCountryDots ? [] : travelGlobeCountryItems
+            );
+          }
+          travelGlobeUpdateLabels();
         });
       const controls = travelGlobeInstance.controls();
       // The globe stays still until the user drags it, zooms, or selects a
@@ -13241,8 +13371,13 @@ function openGameQuickFact(place) {
   });
 }
 
-function showGameContextMenu(event, place) {
-  if (!gameContextMenuEl || !gameState) return;
+function showGameContextMenu(event, place, source = "game") {
+  if (!gameContextMenuEl) return;
+  if (source === "game" && !gameState) return;
+  if (source === "globe" && (!travelGlobePanelEl || travelGlobePanelEl.hidden)) {
+    return;
+  }
+  gameContextSource = source;
   const original = event?.originalEvent || event;
   if (original?.preventDefault) original.preventDefault();
   if (original?.stopPropagation) original.stopPropagation();
@@ -14312,8 +14447,11 @@ if (gameContextSetLocationEl) {
     event.preventDefault();
     event.stopPropagation();
     const target = gameContextTarget;
+    const source = gameContextSource;
     hideGameContextMenu();
-    if (target) setGameCurrentLocation(target);
+    if (!target) return;
+    if (source === "globe") setTravelGlobeCurrentLocation(target);
+    else setGameCurrentLocation(target);
   });
 }
 if (gameContextQuickFactEl) {
@@ -30523,7 +30661,8 @@ function handleKeyDown(event) {
 
   if (!travelGlobePanelEl.hidden && key === "Escape") {
     event.preventDefault();
-    closeTravelOnTheGlobe();
+    event.stopPropagation();
+    zoomTravelGlobe(1.28);
     return;
   }
 
@@ -31008,7 +31147,8 @@ document.addEventListener("keydown", (event) => {
 
   if (!travelGlobePanelEl.hidden && key === "Escape") {
     event.preventDefault();
-    closeTravelOnTheGlobe();
+    event.stopPropagation();
+    zoomTravelGlobe(1.28);
     return;
   }
 
