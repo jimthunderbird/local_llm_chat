@@ -6908,7 +6908,7 @@
        aria-labelledby="travel-globe-title">
     <div class="travel-globe-head">
       <div id="travel-globe-title" class="travel-globe-title">Travel on the Globe</div>
-      <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker · © OpenStreetMap</div>
+      <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker · © OpenStreetMap © CARTO</div>
       <button id="travel-globe-zoom-out" class="travel-globe-zoom" type="button"
               title="Zoom out" aria-label="Zoom out">−</button>
       <button id="travel-globe-zoom-in" class="travel-globe-zoom" type="button"
@@ -12898,7 +12898,7 @@ function zoomTravelGlobe(factor) {
     const current = Number(view.altitude);
     const altitude = Math.min(
       2.5,
-      Math.max(0.02, (Number.isFinite(current) ? current : 1.8) * factor)
+      Math.max(0.005, (Number.isFinite(current) ? current : 1.8) * factor)
     );
     travelGlobeInstance.pointOfView({ altitude }, 220);
   } catch { /* the globe may be closing while the button is pressed */ }
@@ -12979,10 +12979,15 @@ function openTravelOnTheGlobe() {
         )
         // Use OpenStreetMap slippy tiles so zooming reveals progressively
         // detailed country borders, roads, and local features.
-        .globeTileEngineUrl(
-          (x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`
-        )
-        .globeTileEngineMaxLevel(19)
+        .globeTileEngineUrl((x, y, l) => {
+          // OSM supplies the normal street levels. CARTO Voyager continues
+          // to zoom levels 20-21 for closer city-street inspection.
+          if (l <= 19) {
+            return `https://tile.openstreetmap.org/${l}/${x}/${y}.png`;
+          }
+          return `https://a.basemaps.cartocdn.com/rastertiles/voyager/${l}/${x}/${y}.png`;
+        })
+        .globeTileEngineMaxLevel(21)
         .showAtmosphere(true)
         .atmosphereColor("#79c0ff")
         .atmosphereAltitude(0.16)
@@ -13070,7 +13075,7 @@ function openTravelOnTheGlobe() {
       );
       // Allow the camera to descend to street level; the OSM tile engine then
       // switches to its highest-detail zoom levels.
-      controls.minDistance = globeRadius * 1.02;
+      controls.minDistance = globeRadius * 1.005;
       controls.maxDistance = globeRadius * 4.2;
       resizeTravelGlobe();
       if (typeof ResizeObserver === "function") {
