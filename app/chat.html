@@ -2161,6 +2161,34 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .travel-globe-country-picker {
+    flex: 0 1 280px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 190px;
+  }
+  .travel-globe-country-picker label {
+    flex: 0 0 auto;
+    color: var(--dim);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+  }
+  #travel-globe-country-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: #0a121a;
+    color: var(--text);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  #travel-globe-country-input:focus {
+    outline: 1px solid var(--accent-2);
+  }
   .travel-globe-zoom {
     flex: 0 0 auto;
     background: #142334;
@@ -6909,6 +6937,13 @@
     <div class="travel-globe-head">
       <div id="travel-globe-title" class="travel-globe-title">Travel on the Globe</div>
       <div class="travel-globe-subtitle">Drag to rotate · scroll or +/− to zoom · click a country marker · © OpenStreetMap © CARTO</div>
+      <div class="travel-globe-country-picker">
+        <label for="travel-globe-country-input">Country</label>
+        <input id="travel-globe-country-input" type="text"
+               list="travel-globe-country-list" autocomplete="off"
+               spellcheck="false" placeholder="Search UN countries…">
+        <datalist id="travel-globe-country-list"></datalist>
+      </div>
       <button id="travel-globe-zoom-out" class="travel-globe-zoom" type="button"
               title="Zoom out" aria-label="Zoom out">−</button>
       <button id="travel-globe-zoom-in" class="travel-globe-zoom" type="button"
@@ -7405,6 +7440,8 @@ const travelGlobeInfoEl = $("#travel-globe-info");
 const travelGlobeInfoTitleEl = $("#travel-globe-info-title");
 const travelGlobeInfoMetaEl = $("#travel-globe-info-meta");
 const travelGlobeCloseEl = $("#travel-globe-close");
+const travelGlobeCountryInputEl = $("#travel-globe-country-input");
+const travelGlobeCountryListEl = $("#travel-globe-country-list");
 const travelGlobeZoomInEl = $("#travel-globe-zoom-in");
 const travelGlobeZoomOutEl = $("#travel-globe-zoom-out");
 const newsTitleEl = $("#news-title");
@@ -12933,11 +12970,33 @@ function closeTravelOnTheGlobe() {
   travelGlobeOpening = false;
 }
 
+function travelGlobeSelectCountry(value, duration = 800) {
+  if (!travelGlobeInstance) return false;
+  const wanted = String(value || "").trim().toLowerCase();
+  if (!wanted) return false;
+  const country = travelGlobeCountryItems.find(
+    (item) => String(item.name || "").trim().toLowerCase() === wanted
+  ) || travelGlobeCountryItems.find(
+    (item) => String(item.name || "").trim().toLowerCase().startsWith(wanted)
+  );
+  if (!country) return false;
+  if (travelGlobeCountryInputEl) {
+    travelGlobeCountryInputEl.value = country.name;
+  }
+  showTravelGlobeCountry(country);
+  travelGlobeInstance.pointOfView(
+    { lat: country.lat, lng: country.lng, altitude: 1.35 },
+    Math.max(0, Number(duration) || 0)
+  );
+  return true;
+}
+
 function openTravelOnTheGlobe() {
   if (!travelGlobePanelEl || !travelGlobeViewEl || !travelGlobeCanvasEl) return;
   if (travelGlobeInstance) {
     travelGlobePanelEl.hidden = false;
     resizeTravelGlobe();
+    travelGlobeSelectCountry("United States", 0);
     return;
   }
   if (travelGlobeOpening) return;
@@ -12969,6 +13028,14 @@ function openTravelOnTheGlobe() {
       travelGlobeCityItems = Array.isArray(cityData?.items)
         ? cityData.items
         : [];
+      if (travelGlobeCountryListEl) {
+        travelGlobeCountryListEl.replaceChildren();
+        for (const item of items) {
+          const option = document.createElement("option");
+          option.value = String(item.name || "");
+          travelGlobeCountryListEl.appendChild(option);
+        }
+      }
       travelGlobeInstance = Globe()(travelGlobeCanvasEl)
         .backgroundColor("rgba(0,0,0,0)")
         .globeImageUrl(
@@ -13078,6 +13145,7 @@ function openTravelOnTheGlobe() {
       controls.minDistance = globeRadius * 1.005;
       controls.maxDistance = globeRadius * 4.2;
       resizeTravelGlobe();
+      travelGlobeSelectCountry("United States", 0);
       if (typeof ResizeObserver === "function") {
         travelGlobeResizeObserver = new ResizeObserver(resizeTravelGlobe);
         travelGlobeResizeObserver.observe(travelGlobeViewEl);
@@ -14269,6 +14337,17 @@ if (travelGlobeCloseEl) {
     event.preventDefault();
     event.stopPropagation();
     closeTravelOnTheGlobe();
+  });
+}
+if (travelGlobeCountryInputEl) {
+  const selectFromInput = () => {
+    travelGlobeSelectCountry(travelGlobeCountryInputEl.value, 900);
+  };
+  travelGlobeCountryInputEl.addEventListener("change", selectFromInput);
+  travelGlobeCountryInputEl.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    selectFromInput();
   });
 }
 if (travelGlobeZoomInEl) {

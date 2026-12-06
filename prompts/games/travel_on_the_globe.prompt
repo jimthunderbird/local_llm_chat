@@ -3,7 +3,8 @@ spec {
   presentation: full-screen game modal with an interactive 3D globe
   countries: all UN member countries from app/world_countries.json, marked with colored points and hover labels
   interaction: drag to rotate, scroll or click the +/− buttons to zoom, click a country to focus it and show its capital and region
-  default_view: the globe stays still until the user interacts; there is no auto-rotation
+  default_view: the globe starts centered on the United States and stays still until the user interacts; there is no auto-rotation
+  country_picker: a searchable auto-hinting list of all UN countries sits at the top of the modal; selecting a country jumps the globe to it
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
   city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
   street_detail: the camera can descend to close street level; OpenStreetMap tiles cover zoom 19 and CARTO Voyager tiles extend city-street detail through zoom 21
@@ -12,6 +13,12 @@ spec {
 }
 
 update spec after completing each task
+
+task (completed) {
+  on top of the globe modal, show a list of all countries in the UN with auto hinting
+  default country is The United States
+  when selecting a country in the list, the globl will jump to that particular country
+}
 
 task (completed) {
   we should allow more detail street map
