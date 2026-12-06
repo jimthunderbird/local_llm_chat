@@ -6151,6 +6151,73 @@
   }
   .rust-history-regenerate:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
   .rust-history-regenerate:disabled { opacity: .45; cursor: default; }
+  .rust-history-followup {
+    align-self: flex-start;
+    background: transparent;
+    border: 0;
+    color: var(--accent-2);
+    font-size: 9.5px;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
+  }
+  .rust-history-followup:hover { color: #fff; }
+  .video-chat-msg.rust-followup-question {
+    margin-left: 16px;
+    background: #122131;
+    border-color: #263f56;
+  }
+  .video-chat-msg.rust-followup-answer {
+    margin-left: 16px;
+    border-left-color: #3a6a8a;
+  }
+  .rust-university-followup-open {
+    align-self: flex-start;
+    background: transparent;
+    border: 1px solid #2b4056;
+    border-radius: 5px;
+    color: var(--accent-2);
+    font-size: 10px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+  .rust-university-followup-open:hover { border-color: var(--accent-2); color: #fff; }
+  .rust-followup-compose {
+    align-self: stretch;
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    margin: 4px 0 0 16px;
+    padding: 7px;
+    background: #0a121a;
+    border: 1px solid #263f56;
+    border-radius: 6px;
+  }
+  .rust-followup-compose textarea {
+    flex: 1;
+    min-height: 36px;
+    max-height: 110px;
+    resize: vertical;
+    background: #071019;
+    color: var(--text);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .rust-followup-compose button {
+    flex: 0 0 auto;
+    background: #142334;
+    color: var(--text);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 5px 9px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+  .rust-followup-compose button:hover { border-color: var(--accent-2); color: #fff; }
   .chat-history-empty {
     color: var(--dim);
     font-size: 11px;
@@ -18846,6 +18913,143 @@ function rustUniversityShowLiveChat() {
   syncRustUniversityAnswerAgainButton();
 }
 
+function rustUniversityAppendFollowUpThread(entry) {
+  for (const item of Array.isArray(entry?.follow_ups) ? entry.follow_ups : []) {
+    if (!item || !item.question || !item.answer) continue;
+    rustUniversityAppendUser(item.question);
+    const lastUser = rustUniversityMessagesEl?.lastElementChild;
+    lastUser?.classList.add("rust-followup-question");
+    const answer = rustUniversityAppendAssistant();
+    answer.thinking = false;
+    answer.streaming = false;
+    answer.text = String(item.answer || "");
+    answer.el.classList.add("rust-followup-answer");
+    rustUniversityRenderMessage(answer);
+  }
+}
+
+function rustUniversityShowFollowUpComposer(entry) {
+  if (!entry || !rustUniversityMessagesEl) return;
+  rustUniversityMessagesEl.querySelector(".rust-followup-compose")?.remove();
+  const compose = document.createElement("div");
+  compose.className = "rust-followup-compose";
+  const input = document.createElement("textarea");
+  input.rows = 2;
+  input.placeholder = "Write a follow-up to this answer…";
+  const send = document.createElement("button");
+  send.type = "button";
+  send.textContent = "Send";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "Cancel";
+  compose.appendChild(input);
+  compose.appendChild(send);
+  compose.appendChild(cancel);
+  rustUniversityMessagesEl.appendChild(compose);
+  const submit = () => {
+    const question = String(input.value || "").trim();
+    if (!question || rustUniversityBusy) return;
+    compose.remove();
+    rustUniversitySendFollowUp(entry, question);
+  };
+  send.addEventListener("click", (event) => {
+    event.preventDefault();
+    submit();
+  });
+  cancel.addEventListener("click", (event) => {
+    event.preventDefault();
+    compose.remove();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    submit();
+  });
+  rustUniversityScrollToBottom();
+  input.focus({ preventScroll: true });
+}
+
+function rustUniversitySendFollowUp(entry, question) {
+  if (!entry?.id || !question || rustUniversityBusy) return;
+  rustUniversityAppendUser(question);
+  const lastUser = rustUniversityMessagesEl?.lastElementChild;
+  lastUser?.classList.add("rust-followup-question");
+  const message = rustUniversityAppendAssistant();
+  message.el.classList.add("rust-followup-answer");
+  const generation = rustUniversityGeneration;
+  const isCurrent = () => generation === rustUniversityGeneration;
+  const controller = new AbortController();
+  rustUniversityController = controller;
+  rustUniversityBusy = true;
+  rustUniversityAnswerAgainBusy = true;
+  if (rustUniversitySendEl) rustUniversitySendEl.disabled = true;
+  syncRustUniversityAnswerAgainButton();
+  rustUniversityScrollToBottom();
+
+  const finish = () => {
+    if (!isCurrent()) return;
+    if (rustUniversityController === controller) {
+      rustUniversityController = null;
+    }
+    rustUniversityBusy = false;
+    rustUniversityAnswerAgainBusy = false;
+    if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
+    syncRustUniversityAnswerAgainButton();
+    rustUniversityInputEl?.focus({ preventScroll: true });
+  };
+
+  streamSSE(
+    "/api/rust_university_chat",
+    {
+      question,
+      history: [],
+      followup_id: entry.id,
+    },
+    {
+      delta: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.text += String(data?.text || "");
+        scheduleRustUniversityRender(message);
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.streaming = false;
+        message.error = data?.message || "Unknown server error.";
+        scheduleRustUniversityRender(message);
+      },
+      done: (data) => {
+        if (!isCurrent()) return;
+        const answer = String(data?.answer || message.text || "").trim();
+        if (answer && answer !== message.text) message.text = answer;
+        message.thinking = false;
+        message.streaming = false;
+        rustUniversityRenderMessage(message);
+        rustUniversityScrollToBottom();
+        loadRustUniversityHistory().then(() => {
+          if (rustUniversityCachedEntry?.id !== entry.id) return;
+          const activeRow = chatHistoryListEl?.querySelector(
+            `.rust-university-history-item[data-entry-id="${entry.id}"]`
+          );
+          rustUniversityOpenHistoryEntry(
+            { id: entry.id, question: entry.question },
+            activeRow || null
+          );
+        });
+      },
+    },
+    controller.signal
+  ).catch((error) => {
+    if (!isCurrent() || error?.name === "AbortError") return;
+    message.thinking = false;
+    message.streaming = false;
+    message.error = error?.message || String(error);
+    rustUniversityRenderMessage(message);
+  }).finally(finish);
+}
+
 function rustUniversityShowCachedEntry(entry, button) {
   if (!entry || !rustUniversityMessagesEl) return;
   if (rustUniversityBusy) return;
@@ -18864,6 +19068,18 @@ function rustUniversityShowCachedEntry(entry, button) {
   message.streaming = false;
   message.text = String(entry.answer || "");
   rustUniversityRenderMessage(message);
+  rustUniversityAppendFollowUpThread(entry);
+  const followUp = document.createElement("button");
+  followUp.type = "button";
+  followUp.className = "rust-university-followup-open";
+  followUp.textContent = "Follow Up";
+  followUp.title = "Ask a follow-up about this answer";
+  followUp.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    rustUniversityShowFollowUpComposer(entry);
+  });
+  rustUniversityMessagesEl.appendChild(followUp);
   rustUniversityScrollToBottom();
   rustUniversityClearHistorySelection();
   rustUniversityHistoryActiveEl = button || null;
@@ -18881,12 +19097,14 @@ async function rustUniversityOpenHistoryEntry(entry, button) {
     const data = await response.json();
     if (!data?.item) throw new Error("Missing cached answer");
     rustUniversityShowCachedEntry(data.item, button);
+    return data.item;
   } catch (error) {
     toast(
       `Could not load Rust chat history: ${
         error?.message || String(error)
       }`
     );
+    return null;
   }
 }
 
@@ -19036,7 +19254,22 @@ function renderRustUniversityHistory(errorMessage = "") {
     open.addEventListener("click", () => {
       rustUniversityOpenHistoryEntry(entry, row);
     });
+    const followUp = document.createElement("button");
+    followUp.type = "button";
+    followUp.className = "rust-history-followup";
+    const followUpCount = Number(entry.follow_up_count) || 0;
+    followUp.textContent = followUpCount
+      ? `Follow Up (${followUpCount})`
+      : "Follow Up";
+    followUp.title = "Ask a follow-up about this saved answer";
+    followUp.addEventListener("click", async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const full = await rustUniversityOpenHistoryEntry(entry, row);
+      if (full) rustUniversityShowFollowUpComposer(full);
+    });
     main.appendChild(open);
+    main.appendChild(followUp);
     row.appendChild(checkbox);
     row.appendChild(main);
     if (rustUniversityCachedEntry?.id === id) {
@@ -19105,9 +19338,17 @@ function rustUniversityAnswerAgain() {
     const assistantEls = rustUniversityMessagesEl?.querySelectorAll(
       ".video-chat-msg.assistant"
     );
-    const lastAssistant = assistantEls?.[assistantEls.length - 1];
-    if (lastAssistant) lastAssistant.remove();
-    const message = rustUniversityAppendAssistant();
+    const mainAssistant = assistantEls?.[0];
+    let message = mainAssistant?._rustUniversityMessage;
+    if (!message) {
+      message = rustUniversityAppendAssistant();
+    } else {
+      message.text = "";
+      message.error = "";
+      message.thinking = true;
+      message.streaming = true;
+      rustUniversityRenderMessage(message);
+    }
     const generation = rustUniversityGeneration;
     const isCurrent = () => generation === rustUniversityGeneration;
     const controller = new AbortController();

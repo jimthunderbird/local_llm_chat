@@ -29,6 +29,79 @@ def _rust_history_id(value: str) -> str:
     return entry_id
 
 
+def _normalize_rust_followups(value) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    items: list[dict] = []
+    for raw in value:
+        if not isinstance(raw, dict):
+            continue
+        question = " ".join(str(raw.get("question") or "").split())
+        answer = str(raw.get("answer") or "").strip()
+        if not question or not answer:
+            continue
+        try:
+            created = float(raw.get("created_at") or 0.0)
+        except (TypeError, ValueError):
+            created = 0.0
+        items.append(
+            {
+                "id": str(raw.get("id") or "").strip(),
+                "question": question,
+                "answer": answer,
+                "model": str(raw.get("model") or "").strip(),
+                "created_at": created,
+            }
+        )
+    return items
+
+
+def _read_history_entry(entry_id: str) -> dict:
+    entry_id = _rust_history_id(entry_id)
+    path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Rust University history entry not found: {entry_id}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"Rust University history entry is invalid: {entry_id}"
+        )
+    question = " ".join(str(data.get("question") or "").split())
+    answer = str(data.get("answer") or "").strip()
+    if not question or not answer:
+        raise ValueError(
+            f"Rust University history entry is incomplete: {entry_id}"
+        )
+    try:
+        created = float(data.get("created_at") or 0.0)
+    except (TypeError, ValueError):
+        created = 0.0
+    return {
+        "id": entry_id,
+        "question": question,
+        "answer": answer,
+        "model": str(data.get("model") or "").strip(),
+        "created_at": created,
+        "follow_ups": _normalize_rust_followups(data.get("follow_ups")),
+    }
+
+
+def _write_history_entry(entry: dict) -> None:
+    entry_id = _rust_history_id(str(entry.get("id") or ""))
+    RUST_UNIVERSITY_CHAT_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
+    temporary = path.with_suffix(".json.tmp")
+    with _RUST_UNIVERSITY_HISTORY_LOCK:
+        temporary.write_text(
+            json.dumps(entry, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+
+
 def save_rust_university_chat(
     question: str,
     answer: str,
@@ -53,22 +126,50 @@ def save_rust_university_chat(
             f"{question}\0{answer}".encode("utf-8")
         ).hexdigest()[:10]
         entry_id = f"{int(created * 1000)}-{digest}"
+    follow_ups: list[dict] = []
+    if entry_id:
+        try:
+            follow_ups = _read_history_entry(entry_id).get("follow_ups") or []
+        except ValueError:
+            follow_ups = []
     entry = {
         "id": entry_id,
         "question": question,
         "answer": answer,
         "model": str(model or "").strip(),
         "created_at": created,
+        "follow_ups": follow_ups,
     }
-    RUST_UNIVERSITY_CHAT_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-    path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
-    temporary = path.with_suffix(".json.tmp")
-    with _RUST_UNIVERSITY_HISTORY_LOCK:
-        temporary.write_text(
-            json.dumps(entry, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(path)
+    _write_history_entry(entry)
+    return entry
+
+
+def add_rust_university_followup(
+    entry_id: str,
+    question: str,
+    answer: str,
+    model: str = RUST_UNIVERSITY_MODEL,
+) -> dict:
+    """Append one follow-up comment to a cached main Rust question."""
+    entry = _read_history_entry(entry_id)
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        raise ValueError("Missing Rust University follow-up question or answer")
+    created = time.time()
+    digest = hashlib.md5(
+        f"{entry_id}\0{question}\0{answer}".encode("utf-8")
+    ).hexdigest()[:10]
+    entry["follow_ups"].append(
+        {
+            "id": f"{int(created * 1000)}-{digest}",
+            "question": question,
+            "answer": answer,
+            "model": str(model or "").strip(),
+            "created_at": created,
+        }
+    )
+    _write_history_entry(entry)
     return entry
 
 
@@ -104,6 +205,9 @@ def list_rust_university_chats(
                     "question": question,
                     "preview": " ".join(answer.split())[:180],
                     "created_at": created,
+                    "follow_up_count": len(
+                        _normalize_rust_followups(data.get("follow_ups"))
+                    ),
                 }
             )
     entries.sort(key=lambda item: item.get("created_at", 0.0), reverse=True)
@@ -161,12 +265,14 @@ def load_rust_university_chat(entry_id: str) -> dict:
         "answer": answer,
         "model": str(data.get("model") or "").strip(),
         "created_at": float(data.get("created_at") or 0.0),
+        "follow_ups": _normalize_rust_followups(data.get("follow_ups")),
     }
 
 
 __all__ = [
     "RUST_UNIVERSITY_CHAT_HISTORY_DIR",
     "RUST_UNIVERSITY_MODEL",
+    "add_rust_university_followup",
     "build_rust_university_messages",
     "delete_rust_university_chats",
     "list_rust_university_chats",

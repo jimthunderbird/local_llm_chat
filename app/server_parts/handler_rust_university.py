@@ -6,7 +6,9 @@ from .core import *
 from .retrieval import ClientDisconnected
 from .rust_university import (
     RUST_UNIVERSITY_MODEL,
+    add_rust_university_followup,
     build_rust_university_messages,
+    load_rust_university_chat,
     save_rust_university_chat,
     stream_rust_university_answer,
 )
@@ -18,7 +20,11 @@ from .rust_university_graph import (
 
 class HandlerRustUniversityMixin:
     def _handle_rust_university_chat(
-        self, question: str, history=None, regenerate_id: str = ""
+        self,
+        question: str,
+        history=None,
+        regenerate_id: str = "",
+        followup_id: str = "",
     ) -> None:
         """Stream one Rust University answer from the Rust-specialized model."""
         question = str(question or "").strip()
@@ -53,8 +59,36 @@ class HandlerRustUniversityMixin:
                     f"{len(context)} characters of Rust documentation "
                     "context]",
                 )
+            effective_history = history
+            if followup_id:
+                main_entry = load_rust_university_chat(followup_id)
+                effective_history = [
+                    {
+                        "role": "user",
+                        "content": str(main_entry.get("question") or ""),
+                    },
+                    {
+                        "role": "assistant",
+                        "content": str(main_entry.get("answer") or ""),
+                    },
+                ]
+                for item in main_entry.get("follow_ups") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    effective_history.append(
+                        {
+                            "role": "user",
+                            "content": str(item.get("question") or ""),
+                        }
+                    )
+                    effective_history.append(
+                        {
+                            "role": "assistant",
+                            "content": str(item.get("answer") or ""),
+                        }
+                    )
             messages = build_rust_university_messages(
-                question, history, context=context
+                question, effective_history, context=context
             )
             answer = stream_rust_university_answer(
                 messages,
@@ -63,11 +97,18 @@ class HandlerRustUniversityMixin:
             history_entry = None
             if answer:
                 try:
-                    history_entry = save_rust_university_chat(
-                        question,
-                        answer,
-                        entry_id=regenerate_id,
-                    )
+                    if followup_id:
+                        history_entry = add_rust_university_followup(
+                            followup_id,
+                            question,
+                            answer,
+                        )
+                    else:
+                        history_entry = save_rust_university_chat(
+                            question,
+                            answer,
+                            entry_id=regenerate_id,
+                        )
                 except Exception as exc:
                     self._sse_text(
                         "log",

@@ -2207,6 +2207,7 @@ class HandlerCoreMixin:
                 question,
                 payload.get("history"),
                 regenerate_id=str(payload.get("regenerate_id") or "").strip(),
+                followup_id=str(payload.get("followup_id") or "").strip(),
             )
             return
         if parsed.path == "/api/rust_university_history_delete":

@@ -18,10 +18,19 @@ spec {
     view: clicking a saved question shows its cached answer; the Current button returns to the live conversation
     answer_again: an Answer Again button sits at the top right of the chat content box; it clears the current answer in the UI, streams the regenerated answer into the UI, and overwrites the same cached entry
     remove: checkboxes select individual or all history items; Remove selected deletes them
+    follow_up: each saved-question card has a Follow Up button; follow-up questions and streamed answers are cached in the main entry's follow_ups list and shown as comment threads under the main answer
   }
 }
 
 tests {
+  behavior.followup_question {
+    under each question, add a "Follow Up" button, when click {
+      it should allow me to ask a follow up question
+      the mainn question and the folow up questions should all be cached under the main query cache entry
+      it should behave similar to the "Comment" feature in social media, we comment on the main question's answer
+    }
+  }
+
   behavior.regenerate_answer {
     - there should be "Answer Again" button on top right of the chat content box, when click {
       clear the current answer's content
