@@ -306,13 +306,11 @@ def _counts(tokens: list[str]) -> dict[str, int]:
 
 def _is_version_question(question: str) -> bool:
     lowered = str(question or "").lower()
-    return (
-        "rust" in lowered
-        and "version" in lowered
-        and any(
-            word in lowered
-            for word in ("current", "latest", "newest", "stable", "release")
-        )
+    if "version" not in lowered:
+        return False
+    return "rust" in lowered or any(
+        word in lowered
+        for word in ("current", "latest", "newest", "stable", "release")
     )
 
 
