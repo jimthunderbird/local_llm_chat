@@ -6060,6 +6060,76 @@
     font-size: 9.5px;
     margin-top: 3px;
   }
+  .rust-history-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 3px 7px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid #1d2e3e;
+    color: var(--dim);
+    font-size: 10px;
+  }
+  .rust-history-toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .rust-history-toolbar input[type="checkbox"] { accent-color: var(--accent-2); }
+  .rust-history-remove {
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid #5a3030;
+    border-radius: 5px;
+    color: #ffb2b2;
+    font-size: 10px;
+    padding: 2px 6px;
+    cursor: pointer;
+  }
+  .rust-history-remove:hover:not(:disabled) { border-color: #ff8a8a; color: #fff; }
+  .rust-history-remove:disabled { opacity: .45; cursor: default; }
+  .rust-university-history-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    cursor: default;
+  }
+  .rust-university-history-item > input[type="checkbox"] {
+    margin-top: 3px;
+    accent-color: var(--accent-2);
+    flex: 0 0 auto;
+    cursor: pointer;
+  }
+  .rust-history-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .rust-history-open {
+    width: 100%;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .rust-history-regenerate {
+    align-self: flex-start;
+    background: #142334;
+    border: 1px solid #30465d;
+    border-radius: 4px;
+    color: var(--accent-2);
+    font-size: 9.5px;
+    padding: 1px 6px;
+    cursor: pointer;
+  }
+  .rust-history-regenerate:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  .rust-history-regenerate:disabled { opacity: .45; cursor: default; }
   .chat-history-empty {
     color: var(--dim);
     font-size: 11px;
@@ -18642,6 +18712,8 @@ let rustUniversityHistory = [];
 let rustUniversityHistoryItems = [];
 let rustUniversityCachedEntry = null;
 let rustUniversityHistoryActiveEl = null;
+let rustUniversitySelectedHistoryIds = new Set();
+let rustUniversityRegeneratingIds = new Set();
 
 function rustUniversityClearMessages() {
   if (!rustUniversityMessagesEl) return;
@@ -18770,12 +18842,129 @@ function rustUniversityShowCachedEntry(entry, button) {
   button?.classList.add("is-active");
 }
 
+async function rustUniversityOpenHistoryEntry(entry, button) {
+  try {
+    const response = await fetch(
+      `/api/rust_university_history?id=${encodeURIComponent(entry.id)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!data?.item) throw new Error("Missing cached answer");
+    rustUniversityShowCachedEntry(data.item, button);
+  } catch (error) {
+    toast(
+      `Could not load Rust chat history: ${
+        error?.message || String(error)
+      }`
+    );
+  }
+}
+
+function rustUniversityRegenerateEntry(entry, button) {
+  if (!entry?.id || !entry.question) return;
+  if (rustUniversityBusy || rustUniversityRegeneratingIds.has(entry.id)) {
+    return;
+  }
+  rustUniversityRegeneratingIds.add(entry.id);
+  button.disabled = true;
+  button.textContent = "Answering again…";
+  const controller = new AbortController();
+  streamSSE(
+    "/api/rust_university_chat",
+    {
+      question: entry.question,
+      history: [],
+      regenerate_id: entry.id,
+    },
+    {
+      done: () => {
+        rustUniversityRegeneratingIds.delete(entry.id);
+        loadRustUniversityHistory().then(() => {
+          if (rustUniversityCachedEntry?.id === entry.id) {
+            const currentButton = chatHistoryListEl?.querySelector(
+              `.rust-university-history-item[data-entry-id="${entry.id}"]`
+            );
+            rustUniversityOpenHistoryEntry(
+              { id: entry.id, question: entry.question },
+              currentButton || null
+            );
+          }
+        });
+      },
+      error: (data) => {
+        rustUniversityRegeneratingIds.delete(entry.id);
+        toast(
+          `Could not answer again: ${
+            data?.message || "Unknown server error."
+          }`
+        );
+        loadRustUniversityHistory();
+      },
+    },
+    controller.signal
+  ).catch((error) => {
+    if (error?.name === "AbortError") return;
+    rustUniversityRegeneratingIds.delete(entry.id);
+    toast(`Could not answer again: ${error?.message || String(error)}`);
+    loadRustUniversityHistory();
+  });
+}
+
+async function removeRustUniversityHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || [])).filter(Boolean);
+  if (!selected.length) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved Rust question${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/rust_university_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (rustUniversityCachedEntry && selected.includes(rustUniversityCachedEntry.id)) {
+      rustUniversityShowLiveChat();
+    }
+    for (const id of selected) rustUniversitySelectedHistoryIds.delete(id);
+    await loadRustUniversityHistory();
+    toast(
+      `Removed ${Number(data?.removed) || selected.length} saved question${
+        (Number(data?.removed) || selected.length) === 1 ? "" : "s"
+      }.`
+    );
+  } catch (error) {
+    toast(`Could not remove history: ${error?.message || String(error)}`);
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Remove selected";
+    }
+  }
+}
+
 function renderRustUniversityHistory(errorMessage = "") {
   if (!chatHistoryListEl) return;
   if (chatHistoryEl) chatHistoryEl.hidden = false;
   if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Chat History";
   chatHistoryListEl.textContent = "";
   rustUniversityHistoryActiveEl = null;
+  const validIds = new Set(
+    rustUniversityHistoryItems.map((entry) => String(entry.id || ""))
+  );
+  for (const id of Array.from(rustUniversitySelectedHistoryIds)) {
+    if (!validIds.has(id)) rustUniversitySelectedHistoryIds.delete(id);
+  }
   if (errorMessage) {
     const error = document.createElement("div");
     error.className = "chat-history-empty";
@@ -18791,44 +18980,105 @@ function renderRustUniversityHistory(errorMessage = "") {
     chatHistoryListEl.appendChild(empty);
     return;
   }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = rustUniversityHistoryItems.every((entry) =>
+    rustUniversitySelectedHistoryIds.has(String(entry.id || ""))
+  );
+  const someSelected = rustUniversityHistoryItems.some((entry) =>
+    rustUniversitySelectedHistoryIds.has(String(entry.id || ""))
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.addEventListener("change", () => {
+    for (const entry of rustUniversityHistoryItems) {
+      const id = String(entry.id || "");
+      if (selectAll.checked) rustUniversitySelectedHistoryIds.add(id);
+      else rustUniversitySelectedHistoryIds.delete(id);
+    }
+    renderRustUniversityHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = rustUniversitySelectedHistoryIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeRustUniversityHistoryItems(
+      Array.from(rustUniversitySelectedHistoryIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  chatHistoryListEl.appendChild(toolbar);
+
   for (const entry of rustUniversityHistoryItems) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "chat-history-item";
+    const id = String(entry.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = rustUniversitySelectedHistoryIds.has(id);
+    checkbox.setAttribute(
+      "aria-label",
+      `Select ${entry.question || "saved question"}`
+    );
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) rustUniversitySelectedHistoryIds.add(id);
+      else rustUniversitySelectedHistoryIds.delete(id);
+      renderRustUniversityHistory();
+    });
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
     const question = document.createElement("span");
     question.className = "chat-history-question";
     question.textContent = entry.question || "(untitled question)";
-    button.appendChild(question);
+    open.appendChild(question);
     const timeText = formatPdfHistoryTime(entry.created_at);
     if (timeText) {
       const time = document.createElement("span");
       time.className = "chat-history-time";
       time.textContent = timeText;
-      button.appendChild(time);
+      open.appendChild(time);
     }
-    if (rustUniversityCachedEntry?.id === entry.id) {
-      button.classList.add("is-active");
-      rustUniversityHistoryActiveEl = button;
-    }
-    button.addEventListener("click", async () => {
-      try {
-        const response = await fetch(
-          `/api/rust_university_history?id=${encodeURIComponent(entry.id)}`,
-          { cache: "no-store" }
-        );
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = await response.json();
-        if (!data?.item) throw new Error("Missing cached answer");
-        rustUniversityShowCachedEntry(data.item, button);
-      } catch (error) {
-        toast(
-          `Could not load Rust chat history: ${
-            error?.message || String(error)
-          }`
-        );
-      }
+    open.addEventListener("click", () => {
+      rustUniversityOpenHistoryEntry(entry, row);
     });
-    chatHistoryListEl.appendChild(button);
+    const regenerate = document.createElement("button");
+    regenerate.type = "button";
+    regenerate.className = "rust-history-regenerate";
+    regenerate.textContent = rustUniversityRegeneratingIds.has(id)
+      ? "Answering again…"
+      : "Answer Again";
+    regenerate.disabled = rustUniversityRegeneratingIds.has(id);
+    regenerate.title = "Regenerate this answer and replace the cached copy";
+    regenerate.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      rustUniversityRegenerateEntry(entry, regenerate);
+    });
+    main.appendChild(open);
+    main.appendChild(regenerate);
+    row.appendChild(checkbox);
+    row.appendChild(main);
+    if (rustUniversityCachedEntry?.id === id) {
+      row.classList.add("is-active");
+      rustUniversityHistoryActiveEl = row;
+    }
+    chatHistoryListEl.appendChild(row);
   }
 }
 
@@ -18866,6 +19116,8 @@ function resetRustUniversityChat() {
   rustUniversityHistoryItems = [];
   rustUniversityCachedEntry = null;
   rustUniversityHistoryActiveEl = null;
+  rustUniversitySelectedHistoryIds = new Set();
+  rustUniversityRegeneratingIds = new Set();
   if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
   if (rustUniversityInputEl) rustUniversityInputEl.value = "";
   rustUniversityClearMessages();

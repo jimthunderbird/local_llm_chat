@@ -30,18 +30,29 @@ def _rust_history_id(value: str) -> str:
 
 
 def save_rust_university_chat(
-    question: str, answer: str, model: str = RUST_UNIVERSITY_MODEL
+    question: str,
+    answer: str,
+    model: str = RUST_UNIVERSITY_MODEL,
+    *,
+    entry_id: str = "",
 ) -> dict:
-    """Cache one answered question under .chat/rust_university/chat_history."""
+    """Cache one answered question under .chat/rust_university/chat_history.
+
+    Passing ``entry_id`` overwrites an existing cached answer, which is used
+    by the “Answer Again” action.
+    """
     question = " ".join(str(question or "").split())
     answer = str(answer or "").strip()
     if not question or not answer:
         raise ValueError("Missing Rust University question or answer")
     created = time.time()
-    digest = hashlib.md5(
-        f"{question}\0{answer}".encode("utf-8")
-    ).hexdigest()[:10]
-    entry_id = f"{int(created * 1000)}-{digest}"
+    if entry_id:
+        entry_id = _rust_history_id(entry_id)
+    else:
+        digest = hashlib.md5(
+            f"{question}\0{answer}".encode("utf-8")
+        ).hexdigest()[:10]
+        entry_id = f"{int(created * 1000)}-{digest}"
     entry = {
         "id": entry_id,
         "question": question,
@@ -99,6 +110,31 @@ def list_rust_university_chats(
     return entries[: max(1, int(limit))]
 
 
+def delete_rust_university_chats(entry_ids) -> int:
+    """Delete selected cached Rust University entries."""
+    if not isinstance(entry_ids, (list, tuple, set)):
+        raise ValueError("Missing Rust University history ids")
+    removed = 0
+    with _RUST_UNIVERSITY_HISTORY_LOCK:
+        for raw in entry_ids:
+            try:
+                entry_id = _rust_history_id(str(raw or ""))
+            except ValueError:
+                continue
+            path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
+            try:
+                path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Could not remove Rust University history entry "
+                    f"{entry_id}: {exc}"
+                ) from exc
+    return removed
+
+
 def load_rust_university_chat(entry_id: str) -> dict:
     """Load one cached Rust University question and answer."""
     entry_id = _rust_history_id(entry_id)
@@ -132,6 +168,7 @@ __all__ = [
     "RUST_UNIVERSITY_CHAT_HISTORY_DIR",
     "RUST_UNIVERSITY_MODEL",
     "build_rust_university_messages",
+    "delete_rust_university_chats",
     "list_rust_university_chats",
     "load_rust_university_chat",
     "normalize_rust_university_history",

@@ -16,10 +16,22 @@ spec {
     cache: every completed question and answer is stored as a JSON entry
     ui: a Chat History section appears in the left column of the chat modal
     view: clicking a saved question shows its cached answer; the Current button returns to the live conversation
+    answer_again: every saved-question card has an Answer Again button that regenerates the answer and overwrites the same cached entry
+    remove: checkboxes select individual or all history items; Remove selected deletes them
   }
 }
 
 tests {
+  behavior.regenerate_answer {
+    - there should be "Answer Again" button on top of each question cache box, when click {
+      regenerate the answer to the questoin and cache it again
+    }
+  }
+
+  behavior.select_chat_history_items_to_remove {
+    - user should be able to select individual or all chat_history items to remove
+  }
+
   behavior.chat_history{
     - each question's answer should be cached in {directory_of_this_prompt}/../.chat/rust_university/chat_history
     - a "Chat History" section should appear on the left column of the chat modal

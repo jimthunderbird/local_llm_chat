@@ -17,7 +17,9 @@ from .rust_university_graph import (
 
 
 class HandlerRustUniversityMixin:
-    def _handle_rust_university_chat(self, question: str, history=None) -> None:
+    def _handle_rust_university_chat(
+        self, question: str, history=None, regenerate_id: str = ""
+    ) -> None:
         """Stream one Rust University answer from the Rust-specialized model."""
         question = str(question or "").strip()
         if not question:
@@ -62,7 +64,9 @@ class HandlerRustUniversityMixin:
             if answer:
                 try:
                     history_entry = save_rust_university_chat(
-                        question, answer
+                        question,
+                        answer,
+                        entry_id=regenerate_id,
                     )
                 except Exception as exc:
                     self._sse_text(

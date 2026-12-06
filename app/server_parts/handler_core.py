@@ -2204,8 +2204,27 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing question", 400)
                 return
             self._handle_rust_university_chat(
-                question, payload.get("history")
+                question,
+                payload.get("history"),
+                regenerate_id=str(payload.get("regenerate_id") or "").strip(),
             )
+            return
+        if parsed.path == "/api/rust_university_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            from .rust_university import delete_rust_university_chats
+
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids:
+                self._send_error_json("Missing history ids", 400)
+                return
+            try:
+                removed = delete_rust_university_chats(ids)
+            except (ValueError, RuntimeError) as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            self._send_json({"removed": removed})
             return
         if parsed.path == "/api/code_review_graph/prepare":
             payload = self._read_json()
