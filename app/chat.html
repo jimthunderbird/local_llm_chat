@@ -13216,6 +13216,25 @@ function ensureTravelGlobeCityMap() {
   travelGlobeCityMapMarkers = window.L.layerGroup().addTo(travelGlobeCityMap);
   const center = travelGlobeCenter || { lat: 0, lng: 0 };
   travelGlobeCityMap.setView([center.lat, center.lng], 13);
+  // The 3D globe already offers a right-click menu for an arbitrary point.
+  // Carry that behavior into the city-level Leaflet map so the same actions
+  // stay available once the view switches to 2D.
+  travelGlobeCityMap.on("contextmenu", (event) => {
+    if (!travelGlobeCityMapFull) return;
+    const latitude = event.latlng.lat;
+    const longitude = event.latlng.lng;
+    showGameContextMenu(event, {
+      name: "Saved location",
+      title: "Saved location",
+      latitude,
+      longitude,
+      category: "Custom location",
+      link: (
+        `https://www.openstreetmap.org/?mlat=${latitude.toFixed(6)}`
+        + `&mlon=${longitude.toFixed(6)}#map=18/${latitude.toFixed(6)}/${longitude.toFixed(6)}`
+      ),
+    }, "globe");
+  });
   return true;
 }
 
@@ -13260,6 +13279,9 @@ function travelGlobeUpdateCityMapMarkers() {
       weight: 2,
       fillColor: color,
       fillOpacity: 0.78,
+      // Keep marker right-clicks from also opening the map-level menu with a
+      // generic "Saved location" name.
+      bubblingMouseEvents: false,
     });
     marker.bindTooltip(label, { direction: "top" });
     if (item) {
@@ -13273,6 +13295,29 @@ function travelGlobeUpdateCityMapMarkers() {
         });
       });
     }
+    marker.on("contextmenu", (event) => {
+      window.L.DomEvent.stopPropagation(event);
+      const target = item
+        ? {
+            ...item,
+            name: String(item.name || item.title || "Place"),
+            title: String(item.title || item.name || "Place"),
+            latitude,
+            longitude,
+          }
+        : {
+            name: String(
+              travelGlobeCurrentLocation?.name || "Current location"
+            ),
+            title: String(
+              travelGlobeCurrentLocation?.name || "Current location"
+            ),
+            latitude,
+            longitude,
+            category: "Custom location",
+          };
+      showGameContextMenu(event, target, "globe");
+    });
     marker.addTo(travelGlobeCityMapMarkers);
   };
   if (travelGlobeCurrentLocation) {
@@ -13467,8 +13512,21 @@ async function setTravelGlobeCurrentLocation(place) {
   travelGlobeCenter = { lat: latitude, lng: longitude };
   travelGlobeNearbyItems = [];
   travelGlobeUpdateLabels();
+  // When the 2D city map is already open, a right-click only recenters it.
+  // Jumping the hidden globe to a fixed altitude would make the Leaflet view
+  // zoom out, so keep the current city zoom instead.
+  const cityMapActive = Boolean(
+    travelGlobeCityMapFull
+    && travelGlobeCityMap
+    && travelGlobeCityMapPanelEl
+    && !travelGlobeCityMapPanelEl.hidden
+  );
+  const cityMapZoom = cityMapActive ? travelGlobeCityMap.getZoom() : null;
+  const targetAltitude = cityMapActive
+    ? Math.max(0.005, Math.min(0.14, Number(travelGlobeAltitude) || 0.12))
+    : 0.12;
   travelGlobeInstance.pointOfView(
-    { lat: latitude, lng: longitude, altitude: 0.12 }, 750
+    { lat: latitude, lng: longitude, altitude: targetAltitude }, 750
   );
   if (travelGlobeInfoEl) {
     travelGlobeInfoEl.hidden = false;
@@ -13513,7 +13571,12 @@ async function setTravelGlobeCurrentLocation(place) {
     travelGlobeUpdateLabels();
     if (travelGlobeCityMapPanelEl && !travelGlobeCityMapPanelEl.hidden) {
       ensureTravelGlobeCityMap();
-      travelGlobeCityMap?.setView([latitude, longitude], travelGlobeCityMapZoom());
+      travelGlobeCityMap?.setView(
+        [latitude, longitude],
+        Number.isFinite(cityMapZoom)
+          ? cityMapZoom
+          : travelGlobeCityMapZoom()
+      );
       travelGlobeUpdateCityMapMarkers();
     }
     if (travelGlobeInfoMetaEl) {

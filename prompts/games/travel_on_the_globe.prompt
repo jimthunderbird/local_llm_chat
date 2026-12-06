@@ -11,6 +11,7 @@ spec {
   navigation: double-click zooms in; Escape zooms out
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
   city_map: at city-level altitude the view switches to a full 2D Leaflet OpenStreetMap map; the large 3D labels, country dots, location ring, and globe animation are stopped so they do not cover or slow the map; the map zooms through level 21 using upscaled OSM tiles, shows current-location, nearby-place, and restaurant markers, and its × button returns to the globe
+  city_context_menu: right-clicking the city-level map or one of its markers offers Set as current location and Quick Fact; a marker uses its own place name while the map background uses the clicked coordinates, and setting the current location recenters without changing the city map's zoom
   city_place_modal: clicking a nearby place or restaurant marker opens the same full place modal as the San Francisco explorer, including lazy OSM/Wikipedia details, local news, website, videos, properties, and Keenable Quick Fact
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
   city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
@@ -20,6 +21,16 @@ spec {
 }
 
 update spec after completing each task
+
+task.bug.map_got_zoom_out_when_setting_current_location (completed) {
+  when in city level map, right click, pick "set current location":
+  - notice that the map got zoom out and loading nearby location markers
+  - correct behavior: the map should not zoom out and when loading nearby location markers
+}
+
+task.bug.city_level_rightclick_no_menu (completed) {
+  when in city level map, right click should allow me to set current location and see quick fact!
+}
 
 task.clone_features_in_san_francisco_explorer (completed) {
   once we are in the city level, please clone all features in the /game san_francisco_explorer
