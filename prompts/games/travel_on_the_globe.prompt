@@ -9,6 +9,7 @@ spec {
   globe_context_menu: right-clicking the globe offers Set as current location and Quick Fact
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
   navigation: double-click zooms in; Escape zooms out
+  performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
   city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
   street_detail: the camera can descend to close street level; OpenStreetMap tiles cover zoom 19 and CARTO Voyager tiles extend city-street detail through zoom 21
@@ -17,6 +18,11 @@ spec {
 }
 
 update spec after completing each task
+
+task.speed_up (completed) {
+  currently as we zoom in the globe, it is slower and slower, please find ways to optimize it
+  i feel "attention is all we need", as we zoom into individual country and a particular area, we do not need to render all other places on the globe right?  
+}
 
 task (completed) {
   in the map of U.S, when we zoom into city level:

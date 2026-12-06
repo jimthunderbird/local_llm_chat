@@ -12877,6 +12877,8 @@ let travelGlobeNearbyItems = [];
 let travelGlobeCurrentLocation = null;
 let travelGlobeAltitude = 2.5;
 let travelGlobeCountryDotsVisible = true;
+let travelGlobeCenter = { lat: 0, lng: 0 };
+let travelGlobeLabelTimer = 0;
 let travelGlobeLoadPromise = null;
 let travelGlobeResizeObserver = null;
 let travelGlobeOpening = false;
@@ -12974,6 +12976,11 @@ function closeTravelOnTheGlobe() {
   travelGlobeCurrentLocation = null;
   travelGlobeAltitude = 2.5;
   travelGlobeCountryDotsVisible = true;
+  travelGlobeCenter = { lat: 0, lng: 0 };
+  if (travelGlobeLabelTimer) {
+    window.clearTimeout(travelGlobeLabelTimer);
+    travelGlobeLabelTimer = 0;
+  }
   hideGameContextMenu();
   if (travelGlobePanelEl) travelGlobePanelEl.hidden = true;
   travelGlobeOpening = false;
@@ -13008,16 +13015,71 @@ if (travelGlobeCountryInputEl) {
   return true;
 }
 
+function travelGlobeAngularDistance(lat1, lng1, lat2, lng2) {
+  const toRadians = Math.PI / 180;
+  const dLat = (Number(lat2) - Number(lat1)) * toRadians;
+  const dLng = (Number(lng2) - Number(lng1)) * toRadians;
+  const a = (
+    Math.sin(dLat / 2) ** 2
+    + Math.cos(Number(lat1) * toRadians)
+      * Math.cos(Number(lat2) * toRadians)
+      * Math.sin(dLng / 2) ** 2
+  );
+  return 2 * Math.asin(Math.min(1, Math.sqrt(a))) * 180 / Math.PI;
+}
+
+function travelGlobeLabelRadius() {
+  const altitude = Number(travelGlobeAltitude) || 2.5;
+  return Math.max(1.5, Math.min(90, altitude * 110));
+}
+
+function travelGlobeVisibleItems(items, radiusDegrees, maxItems) {
+  const center = travelGlobeCenter || { lat: 0, lng: 0 };
+  const visible = [];
+  for (const item of items) {
+    if (
+      !Number.isFinite(Number(item.lat))
+      || !Number.isFinite(Number(item.lng))
+    ) continue;
+    const distance = travelGlobeAngularDistance(
+      center.lat, center.lng, item.lat, item.lng
+    );
+    if (distance <= radiusDegrees) {
+      visible.push({ ...item, _distanceDeg: distance });
+    }
+  }
+  visible.sort((a, b) => a._distanceDeg - b._distanceDeg);
+  return visible.slice(0, Math.max(1, maxItems));
+}
+
 function travelGlobeUpdateLabels() {
   if (!travelGlobeInstance) return;
   const altitude = Number(travelGlobeAltitude) || 2.5;
+  const radius = travelGlobeLabelRadius();
+  const maxItems = Math.max(80, Math.min(320, Math.round(radius * 12)));
   const cityItems = altitude < 0.92
-    ? travelGlobeCityItems.map((item) => ({ ...item, kind: "city" }))
+    ? travelGlobeVisibleItems(
+      travelGlobeCityItems.map((item) => ({ ...item, kind: "city" })),
+      radius,
+      maxItems
+    )
     : [];
   const nearbyItems = altitude < 0.35
-    ? travelGlobeNearbyItems.map((item) => ({ ...item, kind: "nearby" }))
+    ? travelGlobeVisibleItems(
+      travelGlobeNearbyItems.map((item) => ({ ...item, kind: "nearby" })),
+      Math.max(1.5, radius * 1.25),
+      48
+    )
     : [];
   travelGlobeInstance.labelsData([...cityItems, ...nearbyItems]);
+}
+
+function scheduleTravelGlobeLabelUpdate() {
+  if (travelGlobeLabelTimer) return;
+  travelGlobeLabelTimer = window.setTimeout(() => {
+    travelGlobeLabelTimer = 0;
+    travelGlobeUpdateLabels();
+  }, 140);
 }
 
 async function setTravelGlobeCurrentLocation(place) {
@@ -13034,6 +13096,7 @@ async function setTravelGlobeCurrentLocation(place) {
     category: String(place.category || "Custom location"),
   };
   travelGlobeInstance.ringsData([{ lat: latitude, lng: longitude }]);
+  travelGlobeCenter = { lat: latitude, lng: longitude };
   travelGlobeNearbyItems = [];
   travelGlobeUpdateLabels();
   travelGlobeInstance.pointOfView(
@@ -13234,7 +13297,7 @@ function openTravelOnTheGlobe() {
         ))
         .labelAltitude(0.004)
         .labelResolution(1)
-        .labelsTransitionDuration(220)
+        .labelsTransitionDuration(0)
         .onLabelClick((item) => {
           travelGlobeInstance.pointOfView(
             { lat: item.lat, lng: item.lng, altitude: item.kind === "nearby" ? 0.06 : 0.08 },
@@ -13248,8 +13311,14 @@ function openTravelOnTheGlobe() {
             category: item.kind === "nearby" ? "Nearby place" : "City",
           });
         })
-        .onZoom(({ altitude }) => {
+        .onZoom(({ lat, lng, altitude }) => {
           if (!travelGlobeInstance) return;
+          if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+            travelGlobeCenter = {
+              lat: Number(lat),
+              lng: Number(lng),
+            };
+          }
           travelGlobeAltitude = Number(altitude) || 2.5;
           const hideCountryDots = travelGlobeAltitude < 0.28;
           if (hideCountryDots !== travelGlobeCountryDotsVisible) {
@@ -13258,7 +13327,9 @@ function openTravelOnTheGlobe() {
               hideCountryDots ? [] : travelGlobeCountryItems
             );
           }
-          travelGlobeUpdateLabels();
+          // Rebuilding label meshes on every zoom event is expensive. Coalesce
+          // rapid changes and only keep cities near the current view.
+          scheduleTravelGlobeLabelUpdate();
         });
       const controls = travelGlobeInstance.controls();
       // The globe stays still until the user drags it, zooms, or selects a
