@@ -8,10 +8,18 @@ spec {
     build: reuse the bounded rust_doc_search index or crawl the official Rust documentation when the graph is missing or older than 7 days
     retrieval: for every question, rank documentation chunks and expand through graph neighbours before answering
     prompt_rule: graph context is prepended to the user message; no system prompt is added
+    release_node: the graph adds the authoritative current stable Rust release from https://static.rust-lang.org/dist/channel-rust-stable.toml; version questions include this release block first
   }
 }
 
 constraint: after completing each task, update {spec}
+
+task (completed) {
+  when asking question "what is the current version of rust"
+  expect: the latest vesion should return
+  actual: 1.85, the older version still return
+  please use the context of spec.knowledge_graph to get the correct information
+}
 
 task (completed) {
   please build a knowledge graph from "https://doc.rust-lang.org/stable/" and save it to {directory_of_this_prompt}/../.chat/rust_university/knowledge_graph/rust_doc

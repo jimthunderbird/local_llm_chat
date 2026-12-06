@@ -32,7 +32,7 @@ RUST_GRAPH_DIR = (
     SCRIPT_DIR / ".chat" / "rust_university" / "knowledge_graph" / "rust_doc"
 )
 RUST_GRAPH_PATH = RUST_GRAPH_DIR / "graph.json"
-RUST_GRAPH_VERSION = 1
+RUST_GRAPH_VERSION = 2
 RUST_GRAPH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 RUST_GRAPH_SOURCE = "https://doc.rust-lang.org/stable/"
 RUST_GRAPH_TOP_CHUNKS = 5
@@ -65,6 +65,50 @@ def _load_pages_from_cache() -> list[dict]:
     return []
 
 
+RUST_RELEASE_TOML_URL = "https://static.rust-lang.org/dist/channel-rust-stable.toml"
+RUST_RELEASE_NODE_ID = RUST_RELEASE_TOML_URL
+
+
+def _fetch_rust_release(log: Callable[[str], None]) -> dict | None:
+    """Fetch the authoritative current stable Rust version for the graph."""
+    try:
+        response = requests.get(
+            RUST_RELEASE_TOML_URL,
+            timeout=(5, 30),
+            headers={"User-Agent": "personal-chatbot/1.0"},
+        )
+        response.raise_for_status()
+        text = response.text
+    except requests.RequestException as exc:
+        log(f"[rust_university: could not fetch the Rust release channel: {exc}]")
+        return None
+    version_match = re.search(
+        r"^\[pkg\.rust\]\s*\nversion\s*=\s*\"([^\"]+)\"",
+        text,
+        re.MULTILINE,
+    )
+    date_match = re.search(
+        r'^date\s*=\s*"([^"]+)"', text, re.MULTILINE
+    )
+    if not version_match:
+        return None
+    version = version_match.group(1).strip()
+    release_date = date_match.group(1).strip() if date_match else ""
+    summary = (
+        f"Current stable Rust version: {version}. "
+        + (f"Stable release date: {release_date}. " if release_date else "")
+        + "This is the latest stable version of Rust from the official Rust "
+        "release channel. Use this current version when answering questions "
+        "about the latest or current Rust release."
+    )
+    return {
+        "version": version,
+        "date": release_date,
+        "source": RUST_RELEASE_TOML_URL,
+        "summary": summary,
+    }
+
+
 def build_rust_university_knowledge_graph(
     log: Callable[[str], None] | None = None,
     *,
@@ -86,6 +130,9 @@ def build_rust_university_knowledge_graph(
     node_urls = {
         str(page.get("url") or "") for page in pages if page.get("url")
     }
+    release = _fetch_rust_release(log)
+    if release:
+        node_urls.add(RUST_RELEASE_NODE_ID)
     edges: list[dict] = []
     seen_edges: set[tuple[str, str]] = set()
     for page in pages:
@@ -115,10 +162,28 @@ def build_rust_university_knowledge_graph(
                 "text": str(page.get("text") or ""),
             }
         )
+    if release:
+        nodes.append(
+            {
+                "id": RUST_RELEASE_NODE_ID,
+                "url": RUST_RELEASE_NODE_ID,
+                "title": "Current stable Rust release",
+                "section": "release",
+                "text": release["summary"],
+            }
+        )
+        edges.append(
+            {
+                "source": RUST_RELEASE_NODE_ID,
+                "target": "https://doc.rust-lang.org/book/ch01-01-installation.html",
+                "weight": 2,
+            }
+        )
     payload = {
         "version": RUST_GRAPH_VERSION,
         "source": RUST_GRAPH_SOURCE,
         "built_at": time.time(),
+        "release": release or {},
         "nodes": nodes,
         "edges": edges,
     }
@@ -143,9 +208,13 @@ def ensure_rust_university_knowledge_graph(
     if RUST_GRAPH_PATH.is_file():
         try:
             age = time.time() - RUST_GRAPH_PATH.stat().st_mtime
-            if age <= RUST_GRAPH_MAX_AGE_SECONDS:
-                return json.loads(RUST_GRAPH_PATH.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(RUST_GRAPH_PATH.read_text(encoding="utf-8"))
+            if (
+                age <= RUST_GRAPH_MAX_AGE_SECONDS
+                and int(data.get("version") or 0) == RUST_GRAPH_VERSION
+            ):
+                return data
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
     return build_rust_university_knowledge_graph(log)
 
@@ -235,6 +304,18 @@ def _counts(tokens: list[str]) -> dict[str, int]:
     return counts
 
 
+def _is_version_question(question: str) -> bool:
+    lowered = str(question or "").lower()
+    return (
+        "rust" in lowered
+        and "version" in lowered
+        and any(
+            word in lowered
+            for word in ("current", "latest", "newest", "stable", "release")
+        )
+    )
+
+
 def related_rust_context(question: str, *, max_chars: int = 12_000) -> str:
     """Return graph-expanded Rust documentation context for one question."""
     question = " ".join(str(question or "").split())
@@ -287,7 +368,22 @@ def related_rust_context(question: str, *, max_chars: int = 12_000) -> str:
         selected.append((score, chunk))
     parts: list[str] = []
     used = 0
+    release = graph.get("release") if isinstance(graph, dict) else None
+    if _is_version_question(question) and isinstance(release, dict):
+        release_block = (
+            f"Source: {release.get('source') or RUST_RELEASE_TOML_URL}\n"
+            "Title: Current stable Rust release\n"
+            f"{release.get('summary') or ''}"
+        ).strip()
+        if release_block:
+            parts.append(release_block)
+            used += len(release_block)
     for _score, chunk in selected:
+        if (
+            isinstance(release, dict)
+            and str(chunk.get("url") or "") == RUST_RELEASE_NODE_ID
+        ):
+            continue
         block = (
             f"Source: {chunk.get('url') or ''}\n"
             f"Title: {chunk.get('title') or ''}\n"
@@ -308,6 +404,7 @@ def related_rust_context(question: str, *, max_chars: int = 12_000) -> str:
 __all__ = [
     "RUST_GRAPH_DIR",
     "RUST_GRAPH_PATH",
+    "RUST_RELEASE_TOML_URL",
     "build_rust_university_knowledge_graph",
     "ensure_rust_university_knowledge_graph",
     "related_rust_context",
