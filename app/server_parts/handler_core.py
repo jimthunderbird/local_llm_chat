@@ -1753,6 +1753,8 @@ class HandlerCoreMixin:
             place_type = str(payload.get("type") or "").strip()
             location = str(payload.get("location") or "").strip()
             engine = str(payload.get("engine") or "").strip().lower()
+            place_osm_type = str(payload.get("osm_type") or "").strip().lower()
+            place_osm_id = str(payload.get("osm_id") or "").strip()
             if not name:
                 self._send_error_json("Missing place name", 400)
                 return
@@ -1784,6 +1786,8 @@ class HandlerCoreMixin:
                         place_type=place_type,
                         latitude=latitude,
                         longitude=longitude,
+                        osm_type=place_osm_type,
+                        osm_id=place_osm_id,
                         on_delta=lambda text: self._sse_text("delta", text),
                     )
                     self._sse(

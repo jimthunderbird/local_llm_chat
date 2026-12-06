@@ -2316,11 +2316,84 @@ def _game_osm_summary_address(address: object) -> str:
     return ", ".join(parts)
 
 
+def _game_osm_object_tags(osm_type: str, osm_id: str) -> dict:
+    """Fetch the full OSM tags for one element, including contact fields.
+
+    Nominatim's ``extratags`` is a curated subset. Querying the matched OSM
+    element through Overpass returns the complete tag set (``phone``,
+    ``email``, ``contact:*``, ``opening_hours``, and so on), which is what the
+    travel-globe Quick Fact needs for business contact information.
+    """
+    osm_type = str(osm_type or "").strip().lower()
+    identifier = str(osm_id or "").strip()
+    if osm_type not in {"node", "way", "relation"} or not identifier.isdigit():
+        return {}
+    query = (
+        "[out:json][timeout:15];\n"
+        f"{osm_type}({identifier});\n"
+        "out tags center;"
+    )
+    for endpoint in OVERPASS_API_URLS:
+        try:
+            response = requests.get(
+                endpoint,
+                params={"data": query},
+                headers={**chat.HTTP_HEADERS, "User-Agent": MAP_USER_AGENT},
+                timeout=(8, 25),
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (requests.RequestException, ValueError):
+            continue
+        elements = data.get("elements") if isinstance(data, dict) else None
+        element = next(
+            (
+                item
+                for item in elements or []
+                if isinstance(item, dict) and isinstance(item.get("tags"), dict)
+            ),
+            None,
+        )
+        if element is not None:
+            return dict(element["tags"])
+    return {}
+
+
+def _game_osm_tag_address(tags: dict) -> str:
+    """Build an address from one OSM element's ``addr:*`` tags."""
+    if not isinstance(tags, dict):
+        return ""
+    house_number = _map_plain_text(tags.get("addr:housenumber"))
+    street = _map_plain_text(tags.get("addr:street", tags.get("addr:place")))
+    street_line = " ".join(value for value in (house_number, street) if value)
+    parts: list[str] = []
+    seen: set[str] = set()
+    for value in (
+        street_line,
+        _map_plain_text(tags.get("addr:suburb")),
+        _map_plain_text(
+            tags.get("addr:city")
+            or tags.get("addr:town")
+            or tags.get("addr:village")
+        ),
+        _map_plain_text(tags.get("addr:state")),
+        _map_plain_text(tags.get("addr:postcode")),
+        _map_plain_text(tags.get("addr:country")),
+    ):
+        key = value.casefold()
+        if value and key not in seen:
+            parts.append(value)
+            seen.add(key)
+    return ", ".join(parts)
+
+
 def search_game_place_osm_summary(
     name: str = "",
     place_type: str = "",
     latitude: float | None = None,
     longitude: float | None = None,
+    osm_type: str = "",
+    osm_id: str | int = "",
     on_delta: Callable[[str], None] | None = None,
 ) -> dict:
     """Return location details from OpenStreetMap's reverse geocoding API.
@@ -2381,6 +2454,20 @@ def search_game_place_osm_summary(
     address = address if isinstance(address, dict) else {}
     extratags = data.get("extratags")
     extratags = extratags if isinstance(extratags, dict) else {}
+    resolved_osm_type = _map_plain_text(data.get("osm_type")).lower()
+    resolved_osm_id = str(data.get("osm_id") or "").strip()
+    provided_osm_type = str(osm_type or "").strip().lower()
+    provided_osm_id = str(osm_id or "").strip()
+    provided_identity = (
+        provided_osm_type in {"node", "way", "relation"}
+        and provided_osm_id.isdigit()
+    )
+    # A nearby business marker already carries its exact OSM identity. Prefer
+    # that object over the reverse lookup's nearest match so its complete
+    # contact tags are fetched even when the marker sits close to a road.
+    element_type = provided_osm_type if provided_identity else resolved_osm_type
+    element_id = provided_osm_id if provided_identity else resolved_osm_id
+    tags = {**extratags, **_game_osm_object_tags(element_type, element_id)}
 
     provided_name = _map_plain_text(name)
     if provided_name.casefold() in _GAME_OSM_GENERIC_NAMES:
@@ -2410,37 +2497,82 @@ def search_game_place_osm_summary(
     )
 
     lines = [title]
-    if display_name and display_name.casefold() != title.casefold():
+    if (
+        display_name
+        and display_name.casefold() != title.casefold()
+        and (
+            not provided_name
+            or provided_name.casefold() in display_name.casefold()
+        )
+    ):
         lines.append(display_name)
 
     facts: list[str] = []
+    tag_kind = _osm_tag_text(
+        tags, "amenity", "shop", "tourism", "leisure", "office", "craft", "historic"
+    )
     osm_class = _map_plain_text(data.get("class"))
     osm_type = _map_plain_text(data.get("category") or data.get("type"))
-    if osm_class or osm_type:
+    if tag_kind:
+        facts.append("Type: " + tag_kind.replace("_", " "))
+    elif osm_class or osm_type:
         facts.append(
             "Type: " + " / ".join(value for value in (osm_class, osm_type) if value)
         )
     address_line = _game_osm_summary_address(address)
+    if provided_identity:
+        tagged_address = _game_osm_tag_address(tags)
+        if tagged_address:
+            address_line = tagged_address
     if address_line:
         facts.append(f"Address: {address_line}")
     facts.append(f"Coordinates: {latitude:.6f}, {longitude:.6f}")
 
-    osm_kind = _map_plain_text(data.get("osm_type"))
-    osm_id = str(data.get("osm_id") or "").strip()
+    osm_kind = element_type
+    osm_id = element_id
     if osm_kind and osm_id:
         facts.append(
             f"OpenStreetMap: https://www.openstreetmap.org/{osm_kind}/{osm_id}"
         )
-    website = _map_plain_text(extratags.get("website") or extratags.get("url"))
+    website = _osm_tag_text(tags, "website", "contact:website", "url", "contact:url")
     if website:
         facts.append(f"Website: {website}")
-    phone = _map_plain_text(extratags.get("phone") or extratags.get("contact:phone"))
+    phone = _osm_tag_text(tags, "phone", "contact:phone")
     if phone:
         facts.append(f"Phone: {phone}")
-    opening_hours = _map_plain_text(extratags.get("opening_hours"))
+    mobile = _osm_tag_text(tags, "mobile", "contact:mobile")
+    if mobile:
+        facts.append(f"Mobile: {mobile}")
+    email = _osm_tag_text(tags, "email", "contact:email")
+    if email:
+        facts.append(f"Email: {email}")
+    fax = _osm_tag_text(tags, "fax", "contact:fax")
+    if fax:
+        facts.append(f"Fax: {fax}")
+    opening_hours = _osm_tag_text(tags, "opening_hours")
     if opening_hours:
         facts.append(f"Opening hours: {opening_hours}")
-    wikipedia = _map_plain_text(extratags.get("wikipedia"))
+    social = [
+        f"{label} {value}"
+        for label, value in (
+            (
+                "Facebook:",
+                _osm_tag_text(tags, "contact:facebook", "facebook"),
+            ),
+            (
+                "Instagram:",
+                _osm_tag_text(tags, "contact:instagram", "instagram"),
+            ),
+            (
+                "X:",
+                _osm_tag_text(tags, "contact:x", "contact:twitter", "twitter"),
+            ),
+        )
+        if value
+    ]
+    if social:
+        facts.append("Social: " + " · ".join(social))
+    wikipedia = _osm_tag_text(tags, "wikipedia")
     if wikipedia:
         facts.append(f"Wikipedia: {wikipedia}")
 

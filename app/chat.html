@@ -13869,6 +13869,12 @@ function openGameQuickFact(place, options = {}) {
     lat: latitude,
     lon: longitude,
   };
+  const placeOsmType = String(place.osm_type || "").trim().toLowerCase();
+  const placeOsmId = String(place.osm_id ?? "").trim();
+  if (placeOsmType && placeOsmId) {
+    body.osm_type = placeOsmType;
+    body.osm_id = placeOsmId;
+  }
   if (useOsm) body.engine = "osm";
   streamSSE("/api/game_place_summary", body, {
     delta: (payload) => {

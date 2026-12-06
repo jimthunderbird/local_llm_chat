@@ -7,7 +7,7 @@ spec {
   country_picker: a searchable auto-hinting list of all UN countries sits at the top of the modal; selecting a country jumps the globe to it
   city_level: below altitude 0.28 the large country dots are hidden; city labels and nearby-place labels remain
   globe_context_menu: right-clicking the globe offers Set as current location and Quick Fact
-  quick_fact_engine: the globe's Quick Fact resolves the clicked coordinate through OpenStreetMap's Nominatim reverse-geocoding API and shows its matched name, address, coordinates, OSM link, and available website, phone, opening-hours, and Wikipedia tags
+  quick_fact_engine: the globe's Quick Fact resolves the clicked coordinate through OpenStreetMap's Nominatim reverse-geocoding API and shows its matched name, address, coordinates, OSM link, and available website, phone, mobile, email, fax, opening-hours, social, and Wikipedia tags; the matched element's complete tags are read from Overpass, and nearby business markers pass their exact OSM identity so contact details are fetched even when the reverse lookup lands on a nearby road
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
   navigation: double-click zooms in; Escape zooms out; Ctrl + and Ctrl - zoom the globe, or the city map when it is visible
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
@@ -22,6 +22,11 @@ spec {
 }
 
 update spec after completing each task
+
+task.use_osm_api_to_get_location_details.add_contact_information (completed) {
+  refer to task.use_osm_api_to_get_location_details:
+  please find a way to get the contact information of the business location using osm api
+}
 
 task.use_osm_api_to_get_location_details (completed) {
   instead of using keenable to get the location details, use osm api to get location details using the geo location look up
