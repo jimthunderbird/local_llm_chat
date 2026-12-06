@@ -16,7 +16,7 @@ spec {
     cache: every completed question and answer is stored as a JSON entry
     ui: a Chat History section appears in the left column of the chat modal
     view: clicking a saved question shows its cached answer; the Current button returns to the live conversation
-    answer_again: an Answer Again button sits at the top right of the chat content box; it clears the current answer in the UI, regenerates it, and overwrites the same cached entry
+    answer_again: an Answer Again button sits at the top right of the chat content box; it clears the current answer in the UI, streams the regenerated answer into the UI, and overwrites the same cached entry
     remove: checkboxes select individual or all history items; Remove selected deletes them
   }
 }
@@ -27,6 +27,7 @@ tests {
       clear the current answer's content
       clear the current answer's content in the UI
       regenerate the answer to the question and cache it again
+      as the answer is regenerating, stream the output to the UI
     }
   }
 

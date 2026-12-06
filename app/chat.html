@@ -18890,62 +18890,6 @@ async function rustUniversityOpenHistoryEntry(entry, button) {
   }
 }
 
-function rustUniversityRegenerateEntry(entry, button) {
-  if (!entry?.id || !entry.question) return;
-  if (rustUniversityBusy || rustUniversityRegeneratingIds.has(entry.id)) {
-    return;
-  }
-  rustUniversityRegeneratingIds.add(entry.id);
-  button.disabled = true;
-  button.textContent = "Answering again…";
-  const controller = new AbortController();
-  streamSSE(
-    "/api/rust_university_chat",
-    {
-      question: entry.question,
-      history: [],
-      regenerate_id: entry.id,
-    },
-    {
-      done: () => {
-        rustUniversityRegeneratingIds.delete(entry.id);
-        rustUniversityAnswerAgainBusy = false;
-        syncRustUniversityAnswerAgainButton();
-        loadRustUniversityHistory().then(() => {
-          if (rustUniversityCachedEntry?.id === entry.id) {
-            const currentButton = chatHistoryListEl?.querySelector(
-              `.rust-university-history-item[data-entry-id="${entry.id}"]`
-            );
-            rustUniversityOpenHistoryEntry(
-              { id: entry.id, question: entry.question },
-              currentButton || null
-            );
-          }
-        });
-      },
-      error: (data) => {
-        rustUniversityRegeneratingIds.delete(entry.id);
-        rustUniversityAnswerAgainBusy = false;
-        syncRustUniversityAnswerAgainButton();
-        toast(
-          `Could not answer again: ${
-            data?.message || "Unknown server error."
-          }`
-        );
-        loadRustUniversityHistory();
-      },
-    },
-    controller.signal
-  ).catch((error) => {
-    if (error?.name === "AbortError") return;
-    rustUniversityRegeneratingIds.delete(entry.id);
-    rustUniversityAnswerAgainBusy = false;
-    syncRustUniversityAnswerAgainButton();
-    toast(`Could not answer again: ${error?.message || String(error)}`);
-    loadRustUniversityHistory();
-  });
-}
-
 async function removeRustUniversityHistoryItems(ids, button) {
   const selected = Array.from(new Set(ids || [])).filter(Boolean);
   if (!selected.length) return;
@@ -19092,21 +19036,7 @@ function renderRustUniversityHistory(errorMessage = "") {
     open.addEventListener("click", () => {
       rustUniversityOpenHistoryEntry(entry, row);
     });
-    const regenerate = document.createElement("button");
-    regenerate.type = "button";
-    regenerate.className = "rust-history-regenerate";
-    regenerate.textContent = rustUniversityRegeneratingIds.has(id)
-      ? "Answering again…"
-      : "Answer Again";
-    regenerate.disabled = rustUniversityRegeneratingIds.has(id);
-    regenerate.title = "Regenerate this answer and replace the cached copy";
-    regenerate.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      rustUniversityRegenerateEntry(entry, regenerate);
-    });
     main.appendChild(open);
-    main.appendChild(regenerate);
     row.appendChild(checkbox);
     row.appendChild(main);
     if (rustUniversityCachedEntry?.id === id) {
@@ -19169,20 +19099,78 @@ function rustUniversityAnswerAgain() {
     return;
   }
   if (rustUniversityCachedEntry) {
-    if (rustUniversityRegeneratingIds.has(rustUniversityCachedEntry.id)) {
-      return;
-    }
+    const entry = rustUniversityCachedEntry;
+    if (rustUniversityRegeneratingIds.has(entry.id)) return;
+    rustUniversityRegeneratingIds.add(entry.id);
     const assistantEls = rustUniversityMessagesEl?.querySelectorAll(
       ".video-chat-msg.assistant"
     );
     const lastAssistant = assistantEls?.[assistantEls.length - 1];
-    if (lastAssistant) lastAssistant.replaceChildren();
+    if (lastAssistant) lastAssistant.remove();
+    const message = rustUniversityAppendAssistant();
+    const generation = rustUniversityGeneration;
+    const isCurrent = () => generation === rustUniversityGeneration;
+    const controller = new AbortController();
+    rustUniversityController = controller;
+    rustUniversityBusy = true;
     rustUniversityAnswerAgainBusy = true;
+    if (rustUniversitySendEl) rustUniversitySendEl.disabled = true;
     syncRustUniversityAnswerAgainButton();
-    rustUniversityRegenerateEntry(rustUniversityCachedEntry, {
-      disabled: true,
-      textContent: "",
-    });
+    const finish = () => {
+      rustUniversityRegeneratingIds.delete(entry.id);
+      if (!isCurrent()) return;
+      if (rustUniversityController === controller) {
+        rustUniversityController = null;
+      }
+      rustUniversityBusy = false;
+      rustUniversityAnswerAgainBusy = false;
+      if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
+      syncRustUniversityAnswerAgainButton();
+      loadRustUniversityHistory();
+      rustUniversityInputEl?.focus({ preventScroll: true });
+    };
+    streamSSE(
+      "/api/rust_university_chat",
+      {
+        question: entry.question,
+        history: [],
+        regenerate_id: entry.id,
+      },
+      {
+        delta: (data) => {
+          if (!isCurrent()) return;
+          message.thinking = false;
+          message.text += String(data?.text || "");
+          scheduleRustUniversityRender(message);
+        },
+        error: (data) => {
+          if (!isCurrent()) return;
+          message.thinking = false;
+          message.streaming = false;
+          message.error = data?.message || "Unknown server error.";
+          scheduleRustUniversityRender(message);
+        },
+        done: (data) => {
+          if (!isCurrent()) return;
+          const answer = String(data?.answer || message.text || "").trim();
+          if (answer && answer !== message.text) message.text = answer;
+          message.thinking = false;
+          message.streaming = false;
+          rustUniversityRenderMessage(message);
+          rustUniversityScrollToBottom();
+          if (rustUniversityCachedEntry?.id === entry.id) {
+            rustUniversityCachedEntry = { ...entry, answer };
+          }
+        },
+      },
+      controller.signal
+    ).catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      rustUniversityRenderMessage(message);
+    }).finally(finish);
     return;
   }
 
