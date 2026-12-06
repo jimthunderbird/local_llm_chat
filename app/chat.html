@@ -2261,6 +2261,60 @@
     margin-bottom: 3px;
   }
   .travel-globe-info-meta { color: var(--dim); }
+  .travel-globe-city-map-panel {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 3;
+    width: min(480px, 48%);
+    height: min(370px, 54%);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #0b151f;
+    border: 1px solid #35506b;
+    border-radius: 8px;
+    box-shadow: 0 12px 36px rgba(0,0,0,.66);
+  }
+  .travel-globe-city-map-panel[hidden] { display: none; }
+  .travel-globe-city-map-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 9px;
+    color: var(--dim);
+    background: #0d1822;
+    border-bottom: 1px solid #223344;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    user-select: none;
+  }
+  #travel-globe-city-map-close {
+    margin-left: auto;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  #travel-globe-city-map-close:hover { color: #fff; }
+  .travel-globe-city-map {
+    flex: 1;
+    min-height: 0;
+    background: #0f1821;
+  }
+  .travel-globe-city-map .leaflet-container { background: #0f1821; }
+  @media (max-width: 760px) {
+    .travel-globe-city-map-panel {
+      left: 14px;
+      right: 14px;
+      width: auto;
+      height: 40%;
+    }
+  }
   #game-close {
     flex: 0 0 auto;
     background: transparent;
@@ -6958,6 +7012,14 @@
         <div id="travel-globe-info-title" class="travel-globe-info-title"></div>
         <div id="travel-globe-info-meta" class="travel-globe-info-meta"></div>
       </div>
+      <div id="travel-globe-city-map-panel" class="travel-globe-city-map-panel" hidden>
+        <div class="travel-globe-city-map-head">
+          <span>City Map · OpenStreetMap</span>
+          <button id="travel-globe-city-map-close" type="button"
+                  title="Hide the city map" aria-label="Hide city map">×</button>
+        </div>
+        <div id="travel-globe-city-map" class="travel-globe-city-map"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -7442,6 +7504,9 @@ const travelGlobeInfoMetaEl = $("#travel-globe-info-meta");
 const travelGlobeCloseEl = $("#travel-globe-close");
 const travelGlobeCountryInputEl = $("#travel-globe-country-input");
 const travelGlobeCountryListEl = $("#travel-globe-country-list");
+const travelGlobeCityMapPanelEl = $("#travel-globe-city-map-panel");
+const travelGlobeCityMapEl = $("#travel-globe-city-map");
+const travelGlobeCityMapCloseEl = $("#travel-globe-city-map-close");
 const travelGlobeZoomInEl = $("#travel-globe-zoom-in");
 const travelGlobeZoomOutEl = $("#travel-globe-zoom-out");
 const newsTitleEl = $("#news-title");
@@ -12879,6 +12944,12 @@ let travelGlobeAltitude = 2.5;
 let travelGlobeCountryDotsVisible = true;
 let travelGlobeCenter = { lat: 0, lng: 0 };
 let travelGlobeLabelTimer = 0;
+let travelGlobeCityMap = null;
+let travelGlobeCityMapMarkers = null;
+let travelGlobeCityMapDismissed = false;
+let travelGlobeCityMapTimer = 0;
+let travelGlobeCityMapFetchAt = 0;
+let travelGlobeCityMapFetchCenter = null;
 let travelGlobeLoadPromise = null;
 let travelGlobeResizeObserver = null;
 let travelGlobeOpening = false;
@@ -12977,10 +13048,19 @@ function closeTravelOnTheGlobe() {
   travelGlobeAltitude = 2.5;
   travelGlobeCountryDotsVisible = true;
   travelGlobeCenter = { lat: 0, lng: 0 };
+  travelGlobeCityMapDismissed = false;
+  travelGlobeCityMapFetchCenter = null;
+  travelGlobeCityMapFetchAt = 0;
   if (travelGlobeLabelTimer) {
     window.clearTimeout(travelGlobeLabelTimer);
     travelGlobeLabelTimer = 0;
   }
+  if (travelGlobeCityMapTimer) {
+    window.clearTimeout(travelGlobeCityMapTimer);
+    travelGlobeCityMapTimer = 0;
+  }
+  destroyTravelGlobeCityMap();
+  if (travelGlobeCityMapPanelEl) travelGlobeCityMapPanelEl.hidden = true;
   hideGameContextMenu();
   if (travelGlobePanelEl) travelGlobePanelEl.hidden = true;
   travelGlobeOpening = false;
@@ -12996,7 +13076,15 @@ function travelGlobeSelectCountry(value, duration = 800) {
     (item) => String(item.name || "").trim().toLowerCase().startsWith(wanted)
   );
   if (!country) return false;
-  if (travelGlobeCanvasEl) {
+  if (travelGlobeCityMapCloseEl) {
+  travelGlobeCityMapCloseEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    travelGlobeCityMapDismissed = true;
+    if (travelGlobeCityMapPanelEl) travelGlobeCityMapPanelEl.hidden = true;
+  });
+}
+if (travelGlobeCanvasEl) {
   travelGlobeCanvasEl.addEventListener("dblclick", (event) => {
     if (!travelGlobeInstance || travelGlobePanelEl.hidden) return;
     event.preventDefault();
@@ -13082,6 +13170,182 @@ function scheduleTravelGlobeLabelUpdate() {
   }, 140);
 }
 
+function destroyTravelGlobeCityMap() {
+  if (travelGlobeCityMap) {
+    try { travelGlobeCityMap.remove(); } catch { /* best effort */ }
+  }
+  travelGlobeCityMap = null;
+  travelGlobeCityMapMarkers = null;
+  if (travelGlobeCityMapEl) travelGlobeCityMapEl.textContent = "";
+}
+
+function ensureTravelGlobeCityMap() {
+  if (travelGlobeCityMap) return true;
+  if (
+    !travelGlobeCityMapEl
+    || !window.L
+    || typeof window.L.map !== "function"
+  ) return false;
+  travelGlobeCityMap = window.L.map(travelGlobeCityMapEl, {
+    zoomControl: true,
+    attributionControl: true,
+    scrollWheelZoom: true,
+  });
+  window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(travelGlobeCityMap);
+  travelGlobeCityMapMarkers = window.L.layerGroup().addTo(travelGlobeCityMap);
+  const center = travelGlobeCenter || { lat: 0, lng: 0 };
+  travelGlobeCityMap.setView([center.lat, center.lng], 13);
+  return true;
+}
+
+function travelGlobeCityMapZoom() {
+  const altitude = Math.max(0.005, Number(travelGlobeAltitude) || 0.12);
+  if (altitude <= 0.03) return 17;
+  if (altitude <= 0.07) return 16;
+  if (altitude <= 0.12) return 15;
+  return 13;
+}
+
+function travelGlobeUpdateCityMapMarkers() {
+  if (!travelGlobeCityMap || !travelGlobeCityMapMarkers || !window.L) return;
+  travelGlobeCityMapMarkers.clearLayers();
+  const addMarker = (latitude, longitude, label, item) => {
+    const marker = window.L.circleMarker([latitude, longitude], {
+      radius: item ? 6 : 7,
+      color: item ? "#ffd166" : "#79c0ff",
+      weight: 2,
+      fillColor: item ? "#ffd166" : "#79c0ff",
+      fillOpacity: 0.78,
+    });
+    marker.bindTooltip(label, { direction: "top" });
+    if (item) {
+      marker.on("click", (event) => {
+        window.L.DomEvent.stopPropagation(event);
+        openGameQuickFact({
+          name: String(item.title || item.name || "Nearby place"),
+          title: String(item.title || item.name || "Nearby place"),
+          latitude,
+          longitude,
+          category: "Nearby place",
+        });
+      });
+    }
+    marker.addTo(travelGlobeCityMapMarkers);
+  };
+  if (travelGlobeCurrentLocation) {
+    const current = travelGlobeCurrentLocation;
+    addMarker(
+      Number(current.latitude),
+      Number(current.longitude),
+      `Current location · ${current.name}`,
+      null
+    );
+  }
+  for (const item of travelGlobeNearbyItems.slice(0, 40)) {
+    const latitude = Number(item.latitude);
+    const longitude = Number(item.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+    addMarker(
+      latitude,
+      longitude,
+      String(item.title || item.name || "Nearby place"),
+      item
+    );
+  }
+}
+
+async function travelGlobeRefreshCityMap() {
+  if (!travelGlobeCityMapPanelEl || travelGlobeCityMapPanelEl.hidden) return;
+  if (!ensureTravelGlobeCityMap()) return;
+  const center = travelGlobeCenter || { lat: 0, lng: 0 };
+  const previous = travelGlobeCityMap.getCenter();
+  if (
+    Math.abs(previous.lat - center.lat) > 0.0005
+    || Math.abs(previous.lng - center.lng) > 0.0005
+  ) {
+    travelGlobeCityMap.setView(
+      [center.lat, center.lng],
+      travelGlobeCityMapZoom(),
+      { animate: true }
+    );
+  }
+  const now = Date.now();
+  const previousFetch = travelGlobeCityMapFetchCenter;
+  const needsFetch = (
+    !travelGlobeNearbyItems.length
+    || !previousFetch
+    || travelGlobeAngularDistance(
+      center.lat, center.lng, previousFetch.lat, previousFetch.lng
+    ) > 0.01
+    || now - travelGlobeCityMapFetchAt > 5_000
+  );
+  if (needsFetch) {
+    travelGlobeCityMapFetchAt = now;
+    travelGlobeCityMapFetchCenter = { lat: center.lat, lng: center.lng };
+    try {
+      const params = new URLSearchParams({
+        lat: String(center.lat),
+        lon: String(center.lng),
+        radius: "1500",
+        limit: "20",
+      });
+      const response = await fetch(`/api/game_nearby?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      travelGlobeNearbyItems = (Array.isArray(data?.items) ? data.items : [])
+        .filter((item) => (
+          Number.isFinite(Number(item.latitude))
+          && Number.isFinite(Number(item.longitude))
+        ))
+        .map((item) => ({
+          ...item,
+          kind: "nearby",
+          name: String(item.title || item.name || "Nearby place"),
+          lat: Number(item.latitude),
+          lng: Number(item.longitude),
+        }));
+      travelGlobeUpdateLabels();
+    } catch (error) {
+      // Keep the base map usable even if the nearby lookup fails.
+      travelGlobeNearbyItems = [];
+      travelGlobeUpdateLabels();
+      toast(`Nearby city map places unavailable: ${error?.message || String(error)}`);
+    }
+  }
+  travelGlobeUpdateCityMapMarkers();
+}
+
+function scheduleTravelGlobeCityMapUpdate() {
+  if (travelGlobeCityMapTimer) return;
+  travelGlobeCityMapTimer = window.setTimeout(() => {
+    travelGlobeCityMapTimer = 0;
+    travelGlobeRefreshCityMap();
+  }, 220);
+}
+
+function updateTravelGlobeCityMapVisibility() {
+  const cityLevel = Number(travelGlobeAltitude) <= 0.14;
+  if (!cityLevel) {
+    travelGlobeCityMapDismissed = false;
+    if (travelGlobeCityMapPanelEl) travelGlobeCityMapPanelEl.hidden = true;
+    return;
+  }
+  if (travelGlobeCityMapDismissed) return;
+  if (!travelGlobeCityMapPanelEl) return;
+  travelGlobeCityMapPanelEl.hidden = false;
+  if (!ensureTravelGlobeCityMap()) return;
+  window.requestAnimationFrame(() => {
+    if (!travelGlobeCityMap) return;
+    travelGlobeCityMap.invalidateSize();
+    scheduleTravelGlobeCityMapUpdate();
+  });
+}
+
 async function setTravelGlobeCurrentLocation(place) {
   if (!travelGlobeInstance || !place) return;
   const latitude = Number(place.latitude);
@@ -13137,7 +13401,14 @@ async function setTravelGlobeCurrentLocation(place) {
         lat: Number(item.latitude),
         lng: Number(item.longitude),
       }));
+    travelGlobeCityMapFetchCenter = { lat: latitude, lng: longitude };
+    travelGlobeCityMapFetchAt = Date.now();
     travelGlobeUpdateLabels();
+    if (travelGlobeCityMapPanelEl && !travelGlobeCityMapPanelEl.hidden) {
+      ensureTravelGlobeCityMap();
+      travelGlobeCityMap?.setView([latitude, longitude], travelGlobeCityMapZoom());
+      travelGlobeUpdateCityMapMarkers();
+    }
     if (travelGlobeInfoMetaEl) {
       travelGlobeInfoMetaEl.textContent =
         `${latitude.toFixed(5)}, ${longitude.toFixed(5)} · `
@@ -13330,6 +13601,10 @@ function openTravelOnTheGlobe() {
           // Rebuilding label meshes on every zoom event is expensive. Coalesce
           // rapid changes and only keep cities near the current view.
           scheduleTravelGlobeLabelUpdate();
+          updateTravelGlobeCityMapVisibility();
+          if (!travelGlobeCityMapPanelEl?.hidden) {
+            scheduleTravelGlobeCityMapUpdate();
+          }
         });
       const controls = travelGlobeInstance.controls();
       // The globe stays still until the user drags it, zooms, or selects a
