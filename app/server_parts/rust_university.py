@@ -13,6 +13,131 @@ RUST_UNIVERSITY_MODEL = "hf.co/mradermacher/HydraCoder-GGUF:Q4_K_M"
 RUST_UNIVERSITY_NUM_CTX = 32768
 RUST_UNIVERSITY_HISTORY_TURNS = 20
 RUST_UNIVERSITY_ASSISTANT_HISTORY_CHARS = 4_000
+RUST_UNIVERSITY_CHAT_HISTORY_DIR = (
+    SCRIPT_DIR / ".chat" / "rust_university" / "chat_history"
+)
+RUST_UNIVERSITY_CHAT_HISTORY_LIMIT = 200
+_RUST_UNIVERSITY_HISTORY_LOCK = threading.Lock()
+
+
+def _rust_history_id(value: str) -> str:
+    entry_id = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", entry_id):
+        raise ValueError("Invalid Rust University history id")
+    if entry_id in {".", ".."}:
+        raise ValueError("Invalid Rust University history id")
+    return entry_id
+
+
+def save_rust_university_chat(
+    question: str, answer: str, model: str = RUST_UNIVERSITY_MODEL
+) -> dict:
+    """Cache one answered question under .chat/rust_university/chat_history."""
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        raise ValueError("Missing Rust University question or answer")
+    created = time.time()
+    digest = hashlib.md5(
+        f"{question}\0{answer}".encode("utf-8")
+    ).hexdigest()[:10]
+    entry_id = f"{int(created * 1000)}-{digest}"
+    entry = {
+        "id": entry_id,
+        "question": question,
+        "answer": answer,
+        "model": str(model or "").strip(),
+        "created_at": created,
+    }
+    RUST_UNIVERSITY_CHAT_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
+    temporary = path.with_suffix(".json.tmp")
+    with _RUST_UNIVERSITY_HISTORY_LOCK:
+        temporary.write_text(
+            json.dumps(entry, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    return entry
+
+
+def list_rust_university_chats(
+    limit: int = RUST_UNIVERSITY_CHAT_HISTORY_LIMIT,
+) -> list[dict]:
+    """Return cached Rust University question summaries, newest first."""
+    try:
+        paths = list(RUST_UNIVERSITY_CHAT_HISTORY_DIR.glob("*.json"))
+    except OSError:
+        return []
+    entries: list[dict] = []
+    with _RUST_UNIVERSITY_HISTORY_LOCK:
+        for path in paths:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            entry_id = str(data.get("id") or path.stem)
+            question = " ".join(str(data.get("question") or "").split())
+            answer = str(data.get("answer") or "").strip()
+            if not question or not answer:
+                continue
+            try:
+                created = float(data.get("created_at") or path.stat().st_mtime)
+            except (OSError, TypeError, ValueError):
+                created = 0.0
+            entries.append(
+                {
+                    "id": entry_id,
+                    "question": question,
+                    "preview": " ".join(answer.split())[:180],
+                    "created_at": created,
+                }
+            )
+    entries.sort(key=lambda item: item.get("created_at", 0.0), reverse=True)
+    return entries[: max(1, int(limit))]
+
+
+def load_rust_university_chat(entry_id: str) -> dict:
+    """Load one cached Rust University question and answer."""
+    entry_id = _rust_history_id(entry_id)
+    path = RUST_UNIVERSITY_CHAT_HISTORY_DIR / f"{entry_id}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Rust University history entry not found: {entry_id}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(
+            f"Rust University history entry is invalid: {entry_id}"
+        )
+    question = " ".join(str(data.get("question") or "").split())
+    answer = str(data.get("answer") or "").strip()
+    if not question or not answer:
+        raise ValueError(
+            f"Rust University history entry is incomplete: {entry_id}"
+        )
+    return {
+        "id": entry_id,
+        "question": question,
+        "answer": answer,
+        "model": str(data.get("model") or "").strip(),
+        "created_at": float(data.get("created_at") or 0.0),
+    }
+
+
+__all__ = [
+    "RUST_UNIVERSITY_CHAT_HISTORY_DIR",
+    "RUST_UNIVERSITY_MODEL",
+    "build_rust_university_messages",
+    "list_rust_university_chats",
+    "load_rust_university_chat",
+    "normalize_rust_university_history",
+    "save_rust_university_chat",
+    "stream_rust_university_answer",
+]
 
 
 def normalize_rust_university_history(value) -> list[dict[str, str]]:

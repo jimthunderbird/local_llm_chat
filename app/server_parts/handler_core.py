@@ -981,6 +981,26 @@ class HandlerCoreMixin:
             query = (params.get("q") or [""])[0]
             self._send_json({"items": self._autocomplete(kind, query)})
             return
+        if path == "/api/rust_university_history":
+            params = parse_qs(parsed.query)
+            entry_id = (params.get("id") or [""])[0].strip()
+            from .rust_university import (
+                list_rust_university_chats,
+                load_rust_university_chat,
+            )
+
+            try:
+                if entry_id:
+                    self._send_json(
+                        {"item": load_rust_university_chat(entry_id)}
+                    )
+                else:
+                    self._send_json(
+                        {"items": list_rust_university_chats()}
+                    )
+            except ValueError as exc:
+                self._send_error_json(str(exc), 404)
+            return
         if path in {"/api/world_countries", "/api/world_cities"}:
             from .travel_on_the_globe import world_cities, world_countries
 

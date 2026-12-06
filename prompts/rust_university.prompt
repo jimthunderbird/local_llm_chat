@@ -11,9 +11,21 @@ spec {
     release_node: the graph adds the authoritative current stable Rust release from https://static.rust-lang.org/dist/channel-rust-stable.toml; any question containing "version" plus "rust" or a current/latest/newest/stable/release word includes this release block first
   }
   modal_behavior: clicking outside the Rust University chat modal leaves it open; close it with the × button or Escape
+  chat_history {
+    path: {directory_of_this_prompt}/../.chat/rust_university/chat_history
+    cache: every completed question and answer is stored as a JSON entry
+    ui: a Chat History section appears in the left column of the chat modal
+    view: clicking a saved question shows its cached answer; the Current button returns to the live conversation
+  }
 }
 
 tests {
+  behavior.chat_history{
+    - each question's answer should be cached in {directory_of_this_prompt}/../.chat/rust_university/chat_history
+    - a "Chat History" section should appear on the left column of the chat modal
+    - user should be able to click on individual question in the history and view the cached version of the answer
+  }
+
   behavior.click outside of the chat modal {
     expect: the chat modal will stay and will not disappear
   }
@@ -27,9 +39,13 @@ tests {
   }
 }
 
-constraint: after completing each task, update {spec}
+constraint {
+  after completing each task, update {spec}
+  or
+  after passing all tests, update {spec}
+}
 
-task (completed) {
+task (persistent) {
   please make it pass all {tests}  
 }
 

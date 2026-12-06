@@ -4103,6 +4103,15 @@
   .video-chat-msg .markdown p:last-child { margin-bottom: 0; }
   .video-chat-thinking { color: var(--warn); font-size: 11.5px; }
   .video-chat-error { color: var(--warn); font-size: 11.5px; margin-top: 4px; }
+  .rust-university-cache-note {
+    align-self: stretch;
+    padding: 6px 9px;
+    color: var(--dim);
+    background: #0b1420;
+    border: 1px dashed #2b4056;
+    border-radius: 6px;
+    font-size: 11px;
+  }
   .video-chat-compose {
     display: flex;
     align-items: flex-end;
@@ -6858,7 +6867,7 @@
              aria-label="PDF question history"
              title="Use the Up and Down arrow keys to browse saved questions">
         <div class="chat-history-head">
-          <span>Questions</span>
+          <span id="chat-history-head-label">Questions</span>
           <button id="chat-history-current" type="button"
                   title="Back to the live chat">Current</button>
         </div>
@@ -7339,6 +7348,7 @@ const chatModalCloseEl = $("#chat-modal-close");
 const chatHistoryEl = $("#chat-history");
 const chatHistoryListEl = $("#chat-history-list");
 const chatHistoryCurrentEl = $("#chat-history-current");
+const chatHistoryHeadLabelEl = $("#chat-history-head-label");
 const videoChatMessagesEl = $("#video-chat-messages");
 const videoChatInputEl = $("#video-chat-input");
 const videoChatSendEl = $("#video-chat-send");
@@ -18629,6 +18639,9 @@ let rustUniversityController = null;
 let rustUniversityBusy = false;
 let rustUniversityGeneration = 0;
 let rustUniversityHistory = [];
+let rustUniversityHistoryItems = [];
+let rustUniversityCachedEntry = null;
+let rustUniversityHistoryActiveEl = null;
 
 function rustUniversityClearMessages() {
   if (!rustUniversityMessagesEl) return;
@@ -18706,6 +18719,142 @@ function scheduleRustUniversityRender(message) {
   }, 55);
 }
 
+function rustUniversityClearHistorySelection() {
+  if (rustUniversityHistoryActiveEl) {
+    rustUniversityHistoryActiveEl.classList.remove("is-active");
+    rustUniversityHistoryActiveEl = null;
+  }
+}
+
+function rustUniversityShowLiveChat() {
+  rustUniversityCachedEntry = null;
+  rustUniversityClearMessages();
+  if (rustUniversityHistory.length) {
+    for (const turn of rustUniversityHistory) {
+      if (turn.role === "user") {
+        rustUniversityAppendUser(turn.content);
+        continue;
+      }
+      const message = rustUniversityAppendAssistant();
+      message.thinking = false;
+      message.streaming = false;
+      message.text = turn.content;
+      rustUniversityRenderMessage(message);
+    }
+    rustUniversityScrollToBottom();
+  }
+  rustUniversityClearHistorySelection();
+}
+
+function rustUniversityShowCachedEntry(entry, button) {
+  if (!entry || !rustUniversityMessagesEl) return;
+  if (rustUniversityBusy) return;
+  rustUniversityCachedEntry = entry;
+  rustUniversityClearMessages();
+  rustUniversityMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const note = document.createElement("div");
+  note.className = "rust-university-cache-note";
+  note.textContent = `Cached answer · ${
+    formatPdfHistoryTime(entry.created_at) || "saved earlier"
+  }`;
+  rustUniversityMessagesEl.appendChild(note);
+  rustUniversityAppendUser(entry.question || "");
+  const message = rustUniversityAppendAssistant();
+  message.thinking = false;
+  message.streaming = false;
+  message.text = String(entry.answer || "");
+  rustUniversityRenderMessage(message);
+  rustUniversityScrollToBottom();
+  rustUniversityClearHistorySelection();
+  rustUniversityHistoryActiveEl = button || null;
+  button?.classList.add("is-active");
+}
+
+function renderRustUniversityHistory(errorMessage = "") {
+  if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Chat History";
+  chatHistoryListEl.textContent = "";
+  rustUniversityHistoryActiveEl = null;
+  if (errorMessage) {
+    const error = document.createElement("div");
+    error.className = "chat-history-empty";
+    error.textContent = `Could not load Rust chat history: ${errorMessage}`;
+    chatHistoryListEl.appendChild(error);
+    return;
+  }
+  if (!rustUniversityHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent =
+      "No saved Rust questions yet. Ask a question to start the history.";
+    chatHistoryListEl.appendChild(empty);
+    return;
+  }
+  for (const entry of rustUniversityHistoryItems) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chat-history-item";
+    const question = document.createElement("span");
+    question.className = "chat-history-question";
+    question.textContent = entry.question || "(untitled question)";
+    button.appendChild(question);
+    const timeText = formatPdfHistoryTime(entry.created_at);
+    if (timeText) {
+      const time = document.createElement("span");
+      time.className = "chat-history-time";
+      time.textContent = timeText;
+      button.appendChild(time);
+    }
+    if (rustUniversityCachedEntry?.id === entry.id) {
+      button.classList.add("is-active");
+      rustUniversityHistoryActiveEl = button;
+    }
+    button.addEventListener("click", async () => {
+      try {
+        const response = await fetch(
+          `/api/rust_university_history?id=${encodeURIComponent(entry.id)}`,
+          { cache: "no-store" }
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (!data?.item) throw new Error("Missing cached answer");
+        rustUniversityShowCachedEntry(data.item, button);
+      } catch (error) {
+        toast(
+          `Could not load Rust chat history: ${
+            error?.message || String(error)
+          }`
+        );
+      }
+    });
+    chatHistoryListEl.appendChild(button);
+  }
+}
+
+async function loadRustUniversityHistory() {
+  if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Chat History";
+  chatHistoryListEl.textContent = "Loading Rust chat history…";
+  try {
+    const response = await fetch("/api/rust_university_history", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (chatModalPanel !== rustUniversityEl) return;
+    rustUniversityHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : [];
+    renderRustUniversityHistory();
+  } catch (error) {
+    if (chatModalPanel !== rustUniversityEl) return;
+    rustUniversityHistoryItems = [];
+    renderRustUniversityHistory(error?.message || String(error));
+  }
+}
+
 function resetRustUniversityChat() {
   rustUniversityGeneration += 1;
   if (rustUniversityController) {
@@ -18714,6 +18863,9 @@ function resetRustUniversityChat() {
   }
   rustUniversityBusy = false;
   rustUniversityHistory = [];
+  rustUniversityHistoryItems = [];
+  rustUniversityCachedEntry = null;
+  rustUniversityHistoryActiveEl = null;
   if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
   if (rustUniversityInputEl) rustUniversityInputEl.value = "";
   rustUniversityClearMessages();
@@ -18728,12 +18880,14 @@ function openRustUniversityModal() {
     "Rust specialist · local model · thinking off"
   );
   rustUniversityScrollToBottom();
+  loadRustUniversityHistory();
 }
 
 function sendRustUniversityMessage() {
   if (!rustUniversityEl) return;
   const question = String(rustUniversityInputEl?.value || "").trim();
   if (!question || rustUniversityBusy) return;
+  if (rustUniversityCachedEntry) rustUniversityShowLiveChat();
   const generation = rustUniversityGeneration;
   rustUniversityBusy = true;
   if (rustUniversityInputEl) rustUniversityInputEl.value = "";
@@ -18772,6 +18926,7 @@ function sendRustUniversityMessage() {
       message.streaming = false;
       rustUniversityRenderMessage(message);
       rustUniversityScrollToBottom();
+      loadRustUniversityHistory();
     },
   };
 
@@ -26701,6 +26856,7 @@ function resetPdfChatHistoryState() {
   pdfChatHistoryActiveName = "";
   pdfChatHistoryItems = [];
   if (chatHistoryListEl) chatHistoryListEl.textContent = "";
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
   if (chatHistoryEl) chatHistoryEl.hidden = true;
 }
 
@@ -26828,6 +26984,10 @@ function showPdfHistoryEntry(entry, button, index = -1) {
 chatHistoryCurrentEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
+  if (chatModalPanel === rustUniversityEl) {
+    rustUniversityShowLiveChat();
+    return;
+  }
   restorePdfChatLiveView();
   newsChatScrollToBottom();
 });

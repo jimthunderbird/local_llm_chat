@@ -7,6 +7,7 @@ from .retrieval import ClientDisconnected
 from .rust_university import (
     RUST_UNIVERSITY_MODEL,
     build_rust_university_messages,
+    save_rust_university_chat,
     stream_rust_university_answer,
 )
 from .rust_university_graph import (
@@ -57,11 +58,28 @@ class HandlerRustUniversityMixin:
                 messages,
                 lambda text: self._sse_text("delta", text),
             )
+            history_entry = None
+            if answer:
+                try:
+                    history_entry = save_rust_university_chat(
+                        question, answer
+                    )
+                except Exception as exc:
+                    self._sse_text(
+                        "log",
+                        "[rust_university: could not cache the chat "
+                        f"history: {exc}]",
+                    )
             self._sse(
                 "done",
                 {
                     "answer": answer,
                     "model": RUST_UNIVERSITY_MODEL,
+                    "history_id": (
+                        history_entry.get("id")
+                        if isinstance(history_entry, dict)
+                        else ""
+                    ),
                 },
             )
         except ClientDisconnected:
