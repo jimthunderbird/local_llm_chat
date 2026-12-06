@@ -10,7 +10,7 @@ spec {
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
   navigation: double-click zooms in; Escape zooms out
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
-  city_map: at city-level altitude a 2D Leaflet OpenStreetMap panel appears, follows the globe center, shows current-location and nearby-place markers, and refreshes nearby places by center distance or every 5 seconds; it can be hidden with its × button
+  city_map: at city-level altitude the view switches to a full 2D Leaflet OpenStreetMap map; the large 3D labels, country dots, and location ring are hidden so they do not cover the map; the map zooms through level 21 using upscaled OSM tiles, shows current-location and nearby-place markers, and its × button returns to the globe
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
   city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
   street_detail: the camera can descend to close street level; OpenStreetMap tiles cover zoom 19 and CARTO Voyager tiles extend city-street detail through zoom 21
@@ -19,6 +19,12 @@ spec {
 }
 
 update spec after completing each task
+
+task.city_level_map_optimization (completed) {
+  once we zoom close to the city level:
+  - remove the location mark since the location mark since it will become too big in font size and blocking the city map view
+  - switch to 2D map similar to the one that's in ./sapporo_explorer.prompt, it will allow me to continue zooming in
+}
 
 task.city_level_map_switching (completed) {
   once we zoom into city level, please start loading maps similar to the map in ./san_francisco_explorer.prompt
