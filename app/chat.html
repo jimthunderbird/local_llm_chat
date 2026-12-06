@@ -4103,6 +4103,27 @@
   .video-chat-msg .markdown p:last-child { margin-bottom: 0; }
   .video-chat-thinking { color: var(--warn); font-size: 11.5px; }
   .video-chat-error { color: var(--warn); font-size: 11.5px; margin-top: 4px; }
+  .rust-university-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    padding: 6px 11px 0;
+    flex: 0 0 auto;
+  }
+  #rust-university-answer-again {
+    background: #142334;
+    color: var(--accent-2);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 3px 9px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+  #rust-university-answer-again:hover:not(:disabled) {
+    border-color: var(--accent-2);
+    color: #fff;
+  }
+  #rust-university-answer-again:disabled { opacity: .45; cursor: default; }
   .rust-university-cache-note {
     align-self: stretch;
     padding: 6px 9px;
@@ -6913,6 +6934,9 @@
     <span class="video-action-title">Rust University</span>
     <button id="rust-university-close" type="button" title="Close chat">×</button>
   </div>
+  <div class="rust-university-toolbar">
+    <button id="rust-university-answer-again" type="button" disabled>Answer Again</button>
+  </div>
   <div id="rust-university-messages" class="video-chat-messages">
     <div class="video-chat-empty">Ask anything about Rust. Answers use the Rust University local model.</div>
   </div>
@@ -7427,6 +7451,7 @@ const rustUniversityMessagesEl = $("#rust-university-messages");
 const rustUniversityInputEl = $("#rust-university-input");
 const rustUniversitySendEl = $("#rust-university-send");
 const rustUniversityCloseEl = $("#rust-university-close");
+const rustUniversityAnswerAgainEl = $("#rust-university-answer-again");
 const crgChooserEl = $("#crg-chooser");
 const crgChooserCloseEl = $("#crg-chooser-close");
 const crgPathInputEl = $("#crg-path-input");
@@ -18714,6 +18739,8 @@ let rustUniversityCachedEntry = null;
 let rustUniversityHistoryActiveEl = null;
 let rustUniversitySelectedHistoryIds = new Set();
 let rustUniversityRegeneratingIds = new Set();
+let rustUniversityLastHistoryId = "";
+let rustUniversityAnswerAgainBusy = false;
 
 function rustUniversityClearMessages() {
   if (!rustUniversityMessagesEl) return;
@@ -18816,6 +18843,7 @@ function rustUniversityShowLiveChat() {
     rustUniversityScrollToBottom();
   }
   rustUniversityClearHistorySelection();
+  syncRustUniversityAnswerAgainButton();
 }
 
 function rustUniversityShowCachedEntry(entry, button) {
@@ -18840,6 +18868,7 @@ function rustUniversityShowCachedEntry(entry, button) {
   rustUniversityClearHistorySelection();
   rustUniversityHistoryActiveEl = button || null;
   button?.classList.add("is-active");
+  syncRustUniversityAnswerAgainButton();
 }
 
 async function rustUniversityOpenHistoryEntry(entry, button) {
@@ -18880,6 +18909,8 @@ function rustUniversityRegenerateEntry(entry, button) {
     {
       done: () => {
         rustUniversityRegeneratingIds.delete(entry.id);
+        rustUniversityAnswerAgainBusy = false;
+        syncRustUniversityAnswerAgainButton();
         loadRustUniversityHistory().then(() => {
           if (rustUniversityCachedEntry?.id === entry.id) {
             const currentButton = chatHistoryListEl?.querySelector(
@@ -18894,6 +18925,8 @@ function rustUniversityRegenerateEntry(entry, button) {
       },
       error: (data) => {
         rustUniversityRegeneratingIds.delete(entry.id);
+        rustUniversityAnswerAgainBusy = false;
+        syncRustUniversityAnswerAgainButton();
         toast(
           `Could not answer again: ${
             data?.message || "Unknown server error."
@@ -18906,6 +18939,8 @@ function rustUniversityRegenerateEntry(entry, button) {
   ).catch((error) => {
     if (error?.name === "AbortError") return;
     rustUniversityRegeneratingIds.delete(entry.id);
+    rustUniversityAnswerAgainBusy = false;
+    syncRustUniversityAnswerAgainButton();
     toast(`Could not answer again: ${error?.message || String(error)}`);
     loadRustUniversityHistory();
   });
@@ -19098,11 +19133,158 @@ async function loadRustUniversityHistory() {
       ? data.items
       : [];
     renderRustUniversityHistory();
+    syncRustUniversityAnswerAgainButton();
   } catch (error) {
     if (chatModalPanel !== rustUniversityEl) return;
     rustUniversityHistoryItems = [];
     renderRustUniversityHistory(error?.message || String(error));
   }
+}
+
+function rustUniversityHasAnswer() {
+  if (rustUniversityCachedEntry) return true;
+  for (let index = rustUniversityHistory.length - 1; index >= 0; index -= 1) {
+    const role = rustUniversityHistory[index]?.role;
+    if (role === "assistant") return index > 0;
+    if (role === "user") return false;
+  }
+  return false;
+}
+
+function syncRustUniversityAnswerAgainButton() {
+  const button = rustUniversityAnswerAgainEl;
+  if (!button) return;
+  button.textContent = rustUniversityAnswerAgainBusy
+    ? "Answering…"
+    : "Answer Again";
+  button.disabled = (
+    rustUniversityBusy
+    || rustUniversityAnswerAgainBusy
+    || !rustUniversityHasAnswer()
+  );
+}
+
+function rustUniversityAnswerAgain() {
+  if (!rustUniversityEl || rustUniversityBusy || rustUniversityAnswerAgainBusy) {
+    return;
+  }
+  if (rustUniversityCachedEntry) {
+    if (rustUniversityRegeneratingIds.has(rustUniversityCachedEntry.id)) {
+      return;
+    }
+    const assistantEls = rustUniversityMessagesEl?.querySelectorAll(
+      ".video-chat-msg.assistant"
+    );
+    const lastAssistant = assistantEls?.[assistantEls.length - 1];
+    if (lastAssistant) lastAssistant.replaceChildren();
+    rustUniversityAnswerAgainBusy = true;
+    syncRustUniversityAnswerAgainButton();
+    rustUniversityRegenerateEntry(rustUniversityCachedEntry, {
+      disabled: true,
+      textContent: "",
+    });
+    return;
+  }
+
+  const history = rustUniversityHistory.slice();
+  let userIndex = -1;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index]?.role === "user") {
+      userIndex = index;
+      break;
+    }
+  }
+  if (userIndex < 0) {
+    toast("Ask a question first.");
+    return;
+  }
+  const question = String(history[userIndex].content || "").trim();
+  if (!question) return;
+  let answerIndex = -1;
+  for (let index = history.length - 1; index > userIndex; index -= 1) {
+    if (history[index]?.role === "assistant") {
+      answerIndex = index;
+      break;
+    }
+  }
+  // The current question is passed separately, so the message history must
+  // stop before that user turn to avoid sending it twice.
+  const baseHistory = history.slice(0, userIndex);
+  const assistantEls = rustUniversityMessagesEl?.querySelectorAll(
+    ".video-chat-msg.assistant"
+  );
+  const lastAssistant = assistantEls?.[assistantEls.length - 1];
+  if (lastAssistant) lastAssistant.remove();
+  if (answerIndex >= 0) rustUniversityHistory.splice(answerIndex, 1);
+
+  const message = rustUniversityAppendAssistant();
+  const generation = rustUniversityGeneration;
+  const isCurrent = () => generation === rustUniversityGeneration;
+  const controller = new AbortController();
+  rustUniversityController = controller;
+  rustUniversityBusy = true;
+  rustUniversityAnswerAgainBusy = true;
+  if (rustUniversitySendEl) rustUniversitySendEl.disabled = true;
+  syncRustUniversityAnswerAgainButton();
+
+  const handlers = {
+    delta: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.text += String(data?.text || "");
+      scheduleRustUniversityRender(message);
+    },
+    error: (data) => {
+      if (!isCurrent()) return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = data?.message || "Unknown server error.";
+      scheduleRustUniversityRender(message);
+    },
+    done: (data) => {
+      if (!isCurrent()) return;
+      const answer = String(data?.answer || message.text || "").trim();
+      if (answer && answer !== message.text) message.text = answer;
+      if (answer) {
+        rustUniversityHistory.push({ role: "assistant", content: answer });
+      }
+      rustUniversityLastHistoryId = String(data?.history_id || "");
+      message.thinking = false;
+      message.streaming = false;
+      rustUniversityRenderMessage(message);
+      rustUniversityScrollToBottom();
+      loadRustUniversityHistory();
+    },
+  };
+
+  streamSSE(
+    "/api/rust_university_chat",
+    {
+      question,
+      history: baseHistory,
+      regenerate_id: rustUniversityLastHistoryId,
+    },
+    handlers,
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      rustUniversityRenderMessage(message);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (rustUniversityController === controller) {
+        rustUniversityController = null;
+      }
+      rustUniversityBusy = false;
+      rustUniversityAnswerAgainBusy = false;
+      if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
+      syncRustUniversityAnswerAgainButton();
+      rustUniversityInputEl?.focus({ preventScroll: true });
+    });
 }
 
 function resetRustUniversityChat() {
@@ -19118,9 +19300,12 @@ function resetRustUniversityChat() {
   rustUniversityHistoryActiveEl = null;
   rustUniversitySelectedHistoryIds = new Set();
   rustUniversityRegeneratingIds = new Set();
+  rustUniversityLastHistoryId = "";
+  rustUniversityAnswerAgainBusy = false;
   if (rustUniversitySendEl) rustUniversitySendEl.disabled = false;
   if (rustUniversityInputEl) rustUniversityInputEl.value = "";
   rustUniversityClearMessages();
+  syncRustUniversityAnswerAgainButton();
 }
 
 function openRustUniversityModal() {
@@ -19147,6 +19332,7 @@ function sendRustUniversityMessage() {
   const history = rustUniversityHistory.slice();
   rustUniversityHistory.push({ role: "user", content: question });
   rustUniversityAppendUser(question);
+  syncRustUniversityAnswerAgainButton();
   const message = rustUniversityAppendAssistant();
   rustUniversityScrollToBottom();
   const controller = new AbortController();
@@ -19174,6 +19360,7 @@ function sendRustUniversityMessage() {
       if (answer) {
         rustUniversityHistory.push({ role: "assistant", content: answer });
       }
+      rustUniversityLastHistoryId = String(data?.history_id || "");
       message.thinking = false;
       message.streaming = false;
       rustUniversityRenderMessage(message);
@@ -19219,6 +19406,11 @@ rustUniversityInputEl?.addEventListener("keydown", (event) => {
 rustUniversityCloseEl?.addEventListener("click", (event) => {
   event.preventDefault();
   closeChatModal();
+});
+rustUniversityAnswerAgainEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  rustUniversityAnswerAgain();
 });
 rustUniversityMessagesEl?.addEventListener("click", (event) => {
   const wordEl = event.target.closest?.(".word");

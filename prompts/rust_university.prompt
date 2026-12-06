@@ -16,15 +16,17 @@ spec {
     cache: every completed question and answer is stored as a JSON entry
     ui: a Chat History section appears in the left column of the chat modal
     view: clicking a saved question shows its cached answer; the Current button returns to the live conversation
-    answer_again: every saved-question card has an Answer Again button that regenerates the answer and overwrites the same cached entry
+    answer_again: an Answer Again button sits at the top right of the chat content box; it clears the current answer in the UI, regenerates it, and overwrites the same cached entry
     remove: checkboxes select individual or all history items; Remove selected deletes them
   }
 }
 
 tests {
   behavior.regenerate_answer {
-    - there should be "Answer Again" button on top of each question cache box, when click {
-      regenerate the answer to the questoin and cache it again
+    - there should be "Answer Again" button on top right of the chat content box, when click {
+      clear the current answer's content
+      clear the current answer's content in the UI
+      regenerate the answer to the question and cache it again
     }
   }
 
