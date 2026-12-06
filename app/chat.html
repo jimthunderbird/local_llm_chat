@@ -26637,7 +26637,11 @@ chatModalCloseEl?.addEventListener("click", (event) => {
   closeChatModal();
 });
 chatModalEl?.addEventListener("click", (event) => {
-  if (event.target === chatModalEl) closeChatModal();
+  if (event.target !== chatModalEl) return;
+  // Rust University owns a persistent chat panel: clicking the backdrop must
+  // not discard its conversation. The × button and Escape still close it.
+  if (chatModalPanel === rustUniversityEl) return;
+  closeChatModal();
 });
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || chatModalEl?.hidden !== false) return;
