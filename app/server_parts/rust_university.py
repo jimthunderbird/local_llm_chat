@@ -35,20 +35,32 @@ def normalize_rust_university_history(value) -> list[dict[str, str]]:
     return turns[-RUST_UNIVERSITY_HISTORY_TURNS:]
 
 
-def build_rust_university_messages(question: str, history) -> list[dict]:
+def build_rust_university_messages(
+    question: str, history, context: str = ""
+) -> list[dict]:
     """Build Ollama chat messages for the current question and prior turns.
 
-    prompts/rust_university.prompt: do not add a system prompt. Send the text
-    the user typed in the chat box directly to the Rust model.
+    prompts/rust_university.prompt: do not add a system prompt. The Rust
+    documentation knowledge-graph context is prepended to the user message,
+    not added as a system instruction.
     """
     messages: list[dict] = []
     for turn in normalize_rust_university_history(history):
         messages.append(
             {"role": turn["role"], "content": turn["content"]}
         )
-    messages.append(
-        {"role": "user", "content": str(question or "").strip()}
-    )
+    question = str(question or "").strip()
+    context = str(context or "").strip()
+    if context:
+        user_content = (
+            "<rust_documentation_context>\n"
+            f"{context}\n"
+            "</rust_documentation_context>\n\n"
+            f"Question: {question}"
+        )
+    else:
+        user_content = question
+    messages.append({"role": "user", "content": user_content})
     return messages
 
 

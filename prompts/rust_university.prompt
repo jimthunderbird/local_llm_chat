@@ -1,5 +1,23 @@
 rust_knowledge_llm: ollama local model hf.co/mradermacher/HydraCoder-GGUF:Q4_K_M with thinking mode off
 
+spec {
+  knowledge_graph {
+    source: https://doc.rust-lang.org/stable/
+    path: {directory_of_this_prompt}/../.chat/rust_university/knowledge_graph/rust_doc
+    structure: documentation pages are nodes; links between pages are graph edges
+    build: reuse the bounded rust_doc_search index or crawl the official Rust documentation when the graph is missing or older than 7 days
+    retrieval: for every question, rank documentation chunks and expand through graph neighbours before answering
+    prompt_rule: graph context is prepended to the user message; no system prompt is added
+  }
+}
+
+constraint: after completing each task, update {spec}
+
+task (completed) {
+  please build a knowledge graph from "https://doc.rust-lang.org/stable/" and save it to {directory_of_this_prompt}/../.chat/rust_university/knowledge_graph/rust_doc
+  for every question, use the knowledge graph to extract related context
+}
+
 task (completed) {
   do not add any system prompt, simply send whatever we type in the chat textbox to {rust_knowledge_llm}
 }

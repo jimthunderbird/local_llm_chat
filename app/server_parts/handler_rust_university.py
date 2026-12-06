@@ -9,6 +9,10 @@ from .rust_university import (
     build_rust_university_messages,
     stream_rust_university_answer,
 )
+from .rust_university_graph import (
+    ensure_rust_university_knowledge_graph,
+    related_rust_context,
+)
 
 
 class HandlerRustUniversityMixin:
@@ -18,7 +22,6 @@ class HandlerRustUniversityMixin:
         if not question:
             self._send_error_json("Missing question", 400)
             return
-        messages = build_rust_university_messages(question, history)
         self._begin_sse()
         try:
             self._sse(
@@ -27,6 +30,28 @@ class HandlerRustUniversityMixin:
                     "model": RUST_UNIVERSITY_MODEL,
                     "label": "Rust University",
                 },
+            )
+            context = ""
+            try:
+                ensure_rust_university_knowledge_graph(
+                    log=lambda text: self._sse_text("log", text)
+                )
+                context = related_rust_context(question)
+            except Exception as exc:
+                self._sse_text(
+                    "log",
+                    "[rust_university: knowledge graph unavailable: "
+                    f"{exc}]",
+                )
+            if context:
+                self._sse_text(
+                    "log",
+                    "[rust_university: knowledge graph supplied "
+                    f"{len(context)} characters of Rust documentation "
+                    "context]",
+                )
+            messages = build_rust_university_messages(
+                question, history, context=context
             )
             answer = stream_rust_university_answer(
                 messages,
