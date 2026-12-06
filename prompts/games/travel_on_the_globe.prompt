@@ -8,7 +8,7 @@ spec {
   city_level: below altitude 0.28 the large country dots are hidden; city labels and nearby-place labels remain
   globe_context_menu: right-clicking the globe offers Set as current location and Quick Fact
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
-  navigation: double-click zooms in; Escape zooms out
+  navigation: double-click zooms in; Escape zooms out; Ctrl + and Ctrl - zoom the globe, or the city map when it is visible
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
   city_map: at city-level altitude the view switches to a full 2D Leaflet OpenStreetMap map; the large 3D labels, country dots, location ring, and globe animation are stopped so they do not cover or slow the map; the map zooms through level 21 using upscaled OSM tiles, shows current-location, nearby-place, and restaurant markers, and its × button returns to the globe
   city_context_menu: right-clicking the city-level map or one of its markers offers Set as current location and Quick Fact; a marker uses its own place name while the map background uses the clicked coordinates, and setting the current location recenters without changing the city map's zoom
@@ -21,6 +21,12 @@ spec {
 }
 
 update spec after completing each task
+
+task.zoom_in_zoom_out_shortcut (completed) {
+  please add the following shortcuts:
+  - ctrl + "+": zoom in
+  - ctrl + "-": zoom out
+}
 
 task.bug.map_got_zoom_out_when_setting_current_location (completed) {
   when in city level map, right click, pick "set current location":

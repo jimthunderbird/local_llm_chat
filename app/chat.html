@@ -13020,6 +13020,18 @@ function showTravelGlobeCountry(country) {
 }
 
 function zoomTravelGlobe(factor) {
+  // At city level the Leaflet map replaces the 3D globe, so the same zoom
+  // controls and keyboard shortcuts should zoom the visible map instead.
+  if (
+    travelGlobeCityMapFull
+    && travelGlobeCityMap
+    && travelGlobeCityMapPanelEl
+    && !travelGlobeCityMapPanelEl.hidden
+  ) {
+    if (factor < 1) travelGlobeCityMap.zoomIn();
+    else travelGlobeCityMap.zoomOut();
+    return;
+  }
   if (!travelGlobeInstance) return;
   try {
     const view = travelGlobeInstance.pointOfView() || {};
@@ -15021,6 +15033,25 @@ if (travelGlobeZoomOutEl) {
     zoomTravelGlobe(1.28);
   });
 }
+// Ctrl + / Ctrl - zoom the globe, or the city map when it is visible. Use a
+// capture listener so the shortcut works even while the country picker or
+// another text field has focus, and so it never types into that field.
+document.addEventListener("keydown", (event) => {
+  if (travelGlobePanelEl.hidden) return;
+  if (event.defaultPrevented || event.isComposing) return;
+  if (!event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === "+" || event.key === "=") {
+    event.preventDefault();
+    event.stopPropagation();
+    zoomTravelGlobe(0.78);
+    return;
+  }
+  if (event.key === "-" || event.key === "_") {
+    event.preventDefault();
+    event.stopPropagation();
+    zoomTravelGlobe(1.28);
+  }
+}, true);
 if (travelGlobePanelEl) {
   travelGlobePanelEl.addEventListener("click", (event) => {
     if (event.target === travelGlobePanelEl) closeTravelOnTheGlobe();
