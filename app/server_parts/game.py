@@ -2275,6 +2275,194 @@ def reverse_game_place_name(latitude: float, longitude: float) -> str:
         )
     return place_name
 
+
+_GAME_OSM_GENERIC_NAMES = {
+    "saved location",
+    "current location",
+    "location",
+    "place",
+    "nearby place",
+}
+
+
+def _game_osm_summary_address(address: object) -> str:
+    """Compose one readable address line from Nominatim address details."""
+    if not isinstance(address, dict):
+        return ""
+    house_number = _map_plain_text(address.get("house_number"))
+    road = _map_plain_text(address.get("road", address.get("pedestrian")))
+    street = " ".join(value for value in (house_number, road) if value)
+    parts: list[str] = []
+    seen: set[str] = set()
+    for value in (
+        street,
+        _map_plain_text(address.get("neighbourhood")),
+        _map_plain_text(address.get("suburb")),
+        _map_plain_text(
+            address.get("city")
+            or address.get("town")
+            or address.get("village")
+            or address.get("municipality")
+        ),
+        _map_plain_text(address.get("county")),
+        _map_plain_text(address.get("state")),
+        _map_plain_text(address.get("postcode")),
+        _map_plain_text(address.get("country")),
+    ):
+        key = value.casefold()
+        if value and key not in seen:
+            parts.append(value)
+            seen.add(key)
+    return ", ".join(parts)
+
+
+def search_game_place_osm_summary(
+    name: str = "",
+    place_type: str = "",
+    latitude: float | None = None,
+    longitude: float | None = None,
+    on_delta: Callable[[str], None] | None = None,
+) -> dict:
+    """Return location details from OpenStreetMap's reverse geocoding API.
+
+    The Travel on the Globe Quick Fact uses this instead of Keenable. Given a
+    coordinate, Nominatim returns the matched OSM object, its full display
+    address, structured address fields, and optional extra tags. The result
+    is formatted as the same plain-text answer the Quick Fact modal streams.
+    """
+    if latitude is None or longitude is None:
+        raise ValueError("Missing place coordinates")
+    latitude = float(latitude)
+    longitude = float(longitude)
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        raise ValueError("Missing or invalid place coordinates")
+
+    # Country and city markers use centroid coordinates, so a building-level
+    # reverse lookup would return an arbitrary road or address. Match the
+    # reverse zoom to the marker type instead.
+    place_type_key = _map_plain_text(place_type).casefold()
+    if "country" in place_type_key:
+        reverse_zoom = 3
+    elif "city" in place_type_key:
+        reverse_zoom = 10
+    else:
+        reverse_zoom = 18
+
+    try:
+        response = requests.get(
+            NOMINATIM_REVERSE_URL,
+            params={
+                "lat": f"{latitude:.6f}",
+                "lon": f"{longitude:.6f}",
+                "format": "jsonv2",
+                "zoom": reverse_zoom,
+                "addressdetails": 1,
+                "extratags": 1,
+            },
+            headers={
+                **chat.HTTP_HEADERS,
+                "User-Agent": MAP_USER_AGENT,
+                "Accept-Language": "en",
+            },
+            timeout=(10, 30),
+        )
+        response.raise_for_status()
+        data = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(
+            f"OpenStreetMap reverse geocoding failed: {exc}"
+        ) from exc
+    if not isinstance(data, dict) or data.get("error"):
+        raise RuntimeError(
+            "OpenStreetMap could not find details for these coordinates."
+        )
+
+    address = data.get("address")
+    address = address if isinstance(address, dict) else {}
+    extratags = data.get("extratags")
+    extratags = extratags if isinstance(extratags, dict) else {}
+
+    provided_name = _map_plain_text(name)
+    if provided_name.casefold() in _GAME_OSM_GENERIC_NAMES:
+        provided_name = ""
+    display_name = _map_plain_text(data.get("display_name"))
+    osm_name = _map_plain_text(data.get("name"))
+    title = (
+        provided_name
+        or osm_name
+        or next(
+            (
+                _map_plain_text(address.get(key))
+                for key in (
+                    "amenity",
+                    "tourism",
+                    "shop",
+                    "leisure",
+                    "building",
+                    "road",
+                )
+                if _map_plain_text(address.get(key))
+            ),
+            "",
+        )
+        or display_name.split(",", 1)[0].strip()
+        or "Location"
+    )
+
+    lines = [title]
+    if display_name and display_name.casefold() != title.casefold():
+        lines.append(display_name)
+
+    facts: list[str] = []
+    osm_class = _map_plain_text(data.get("class"))
+    osm_type = _map_plain_text(data.get("category") or data.get("type"))
+    if osm_class or osm_type:
+        facts.append(
+            "Type: " + " / ".join(value for value in (osm_class, osm_type) if value)
+        )
+    address_line = _game_osm_summary_address(address)
+    if address_line:
+        facts.append(f"Address: {address_line}")
+    facts.append(f"Coordinates: {latitude:.6f}, {longitude:.6f}")
+
+    osm_kind = _map_plain_text(data.get("osm_type"))
+    osm_id = str(data.get("osm_id") or "").strip()
+    if osm_kind and osm_id:
+        facts.append(
+            f"OpenStreetMap: https://www.openstreetmap.org/{osm_kind}/{osm_id}"
+        )
+    website = _map_plain_text(extratags.get("website") or extratags.get("url"))
+    if website:
+        facts.append(f"Website: {website}")
+    phone = _map_plain_text(extratags.get("phone") or extratags.get("contact:phone"))
+    if phone:
+        facts.append(f"Phone: {phone}")
+    opening_hours = _map_plain_text(extratags.get("opening_hours"))
+    if opening_hours:
+        facts.append(f"Opening hours: {opening_hours}")
+    wikipedia = _map_plain_text(extratags.get("wikipedia"))
+    if wikipedia:
+        facts.append(f"Wikipedia: {wikipedia}")
+
+    if facts:
+        lines.append("")
+        lines.extend(facts)
+    answer = "\n".join(lines).strip()
+    if on_delta is not None:
+        on_delta(answer)
+    return {
+        "query": title,
+        "place_name": title,
+        "answer": answer,
+        "source": "OpenStreetMap",
+        "latitude": latitude,
+        "longitude": longitude,
+        "osm_type": osm_kind,
+        "osm_id": int(osm_id) if osm_id.isdigit() else None,
+        "display_name": display_name,
+        "zoom": reverse_zoom,
+    }
+
 def search_game_place_news(
     latitude: float, longitude: float, limit: int = GAME_NEWS_LIMIT
 ) -> dict:

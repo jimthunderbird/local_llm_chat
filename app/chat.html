@@ -13692,15 +13692,15 @@ function openTravelOnTheGlobe() {
           travelGlobeInstance.pointOfView(
             { lat: item.lat, lng: item.lng, altitude: 1.45 }, 700
           );
-          // Reuse the explorer's Quick Fact modal: ask Keenable about the
-          // country at this exact coordinate and stream the answer on top.
+          // Reuse the explorer's Quick Fact modal, but answer it from
+          // OpenStreetMap's reverse geocoding API at this coordinate.
           openGameQuickFact({
             name: String(item.name || "Country"),
             title: String(item.name || "Country"),
             latitude: Number(item.lat),
             longitude: Number(item.lng),
             category: "Country",
-          });
+          }, { engine: "osm" });
         })
         .onPointHover((item) => {
           if (item) showTravelGlobeCountry(item);
@@ -13762,7 +13762,7 @@ function openTravelOnTheGlobe() {
             latitude: Number(item.lat),
             longitude: Number(item.lng),
             category: item.kind === "nearby" ? "Nearby place" : "City",
-          });
+          }, { engine: "osm" });
         })
         .onZoom(({ lat, lng, altitude }) => {
           if (!travelGlobeInstance) return;
@@ -13839,11 +13839,12 @@ function renderGameQuickFact() {
   );
 }
 
-function openGameQuickFact(place) {
+function openGameQuickFact(place, options = {}) {
   if (!gameQuickFactPanelEl || !place) return;
   const latlng = gameQuickFactCoordinates(place);
   if (!latlng) return;
   const [latitude, longitude] = latlng;
+  const useOsm = options.engine === "osm";
   const name = String(place.title || place.name || "Saved location").trim();
   closeGameQuickFact();
   resetGameQuickFactPosition();
@@ -13855,7 +13856,10 @@ function openGameQuickFact(place) {
     gameQuickFactMetaEl.textContent =
       `Coordinates: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
   }
-  gameQuickFactText = "Asking Keenable…";
+  const initialText = useOsm
+    ? "Looking up OpenStreetMap…"
+    : "Asking Keenable…";
+  gameQuickFactText = initialText;
   renderGameQuickFact();
   const controller = new AbortController();
   gameQuickFactController = controller;
@@ -13865,11 +13869,12 @@ function openGameQuickFact(place) {
     lat: latitude,
     lon: longitude,
   };
+  if (useOsm) body.engine = "osm";
   streamSSE("/api/game_place_summary", body, {
     delta: (payload) => {
       const text = String(payload?.text || "");
       if (!text || gameQuickFactController !== controller) return;
-      if (gameQuickFactText === "Asking Keenable…") gameQuickFactText = "";
+      if (gameQuickFactText === initialText) gameQuickFactText = "";
       gameQuickFactText += text;
       renderGameQuickFact();
     },
@@ -14990,8 +14995,13 @@ if (gameContextQuickFactEl) {
     event.preventDefault();
     event.stopPropagation();
     const target = gameContextTarget;
+    const source = gameContextSource;
     hideGameContextMenu();
-    if (target) openGameQuickFact(target);
+    if (target) {
+      openGameQuickFact(target, {
+        engine: source === "globe" ? "osm" : "",
+      });
+    }
   });
 }
 if (gameQuickFactCloseEl) {

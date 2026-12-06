@@ -7,6 +7,7 @@ spec {
   country_picker: a searchable auto-hinting list of all UN countries sits at the top of the modal; selecting a country jumps the globe to it
   city_level: below altitude 0.28 the large country dots are hidden; city labels and nearby-place labels remain
   globe_context_menu: right-clicking the globe offers Set as current location and Quick Fact
+  quick_fact_engine: the globe's Quick Fact resolves the clicked coordinate through OpenStreetMap's Nominatim reverse-geocoding API and shows its matched name, address, coordinates, OSM link, and available website, phone, opening-hours, and Wikipedia tags
   current_location: setting it centers a city-level view, shows a pulse ring, and loads nearby OSM places as labels
   navigation: double-click zooms in; Escape zooms out; Ctrl + and Ctrl - zoom the globe, or the city map when it is visible
   performance: city and nearby labels are filtered to the current view and limited by zoom level; label rebuilds are throttled; large country dots are hidden at city level
@@ -14,13 +15,17 @@ spec {
   city_context_menu: right-clicking the city-level map or one of its markers offers Set as current location and Quick Fact; a marker uses its own place name while the map background uses the clicked coordinates, and setting the current location recenters without changing the city map's zoom
   city_place_modal: clicking a nearby place or restaurant marker opens the same full place modal as the San Francisco explorer, including lazy OSM/Wikipedia details, local news, website, videos, properties, and Keenable Quick Fact
   zoom_detail: the globe uses OpenStreetMap tiles, so zooming in progressively reveals country borders, roads, and local map detail
-  city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its Keenable Quick Fact
+  city_detail: at closer zoom levels the globe labels major world cities; clicking a city focuses it and opens its OpenStreetMap Quick Fact
   street_detail: the camera can descend to close street level; OpenStreetMap tiles cover zoom 19 and CARTO Voyager tiles extend city-street detail through zoom 21
-  country_quick_fact: clicking a country marker also asks Keenable about that country at its coordinates and streams the answer into the explorer Quick Fact modal
+  country_quick_fact: clicking a country marker also looks up that country from OpenStreetMap at its coordinates and streams the result into the explorer Quick Fact modal
   game_command: /game travel_on_the_globe opens the same globe modal and the game is listed as playable
 }
 
 update spec after completing each task
+
+task.use_osm_api_to_get_location_details (completed) {
+  instead of using keenable to get the location details, use osm api to get location details using the geo location look up
+}
 
 task.zoom_in_zoom_out_shortcut (completed) {
   please add the following shortcuts:

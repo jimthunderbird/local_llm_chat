@@ -1752,6 +1752,7 @@ class HandlerCoreMixin:
             name = str(payload.get("name") or "").strip()
             place_type = str(payload.get("type") or "").strip()
             location = str(payload.get("location") or "").strip()
+            engine = str(payload.get("engine") or "").strip().lower()
             if not name:
                 self._send_error_json("Missing place name", 400)
                 return
@@ -1776,6 +1777,30 @@ class HandlerCoreMixin:
                     )
                     return
             self._begin_sse()
+            if engine == "osm":
+                try:
+                    result = search_game_place_osm_summary(
+                        name=name,
+                        place_type=place_type,
+                        latitude=latitude,
+                        longitude=longitude,
+                        on_delta=lambda text: self._sse_text("delta", text),
+                    )
+                    self._sse(
+                        "done",
+                        {
+                            "query": str(result.get("query") or ""),
+                            "answer": str(result.get("answer") or ""),
+                            "source": str(result.get("source") or ""),
+                        },
+                    )
+                except ClientDisconnected:
+                    pass
+                except ValueError as exc:
+                    self._sse("error", {"message": str(exc)})
+                except RuntimeError as exc:
+                    self._sse("error", {"message": str(exc)})
+                return
             try:
                 result = search_game_place_summary(
                     name=name,
@@ -2510,7 +2535,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_osm_summary, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key
