@@ -288,8 +288,8 @@ def get_video_chat_state(video_id: str) -> ChatState:
         session.global_chunks = chunks
         # A video-modal chat is always scoped to that transcript. It must not
         # inherit the main chat's Online/research mode or route questions to
-        # unrelated news research.
-        session.research_with_news_mode = False
+        # unrelated web or news research.
+        session.use_scoped_corpus_mode()
         VIDEO_CHAT_STATES[video_id] = session
         return session
 
@@ -329,8 +329,8 @@ def get_news_chat_state(news_id: str) -> ChatState:
         session.global_chunks = chunks
         # The story-modal chat must answer only from this learned article.
         # ChatState defaults to Online mode, which would route the question
-        # to news research and ignore the scoped article corpus.
-        session.research_with_news_mode = False
+        # to web search or news research and ignore the scoped corpus.
+        session.use_scoped_corpus_mode()
         NEWS_CHAT_STATES[news_id] = session
         return session
 
@@ -405,7 +405,7 @@ def get_gutenberg_chat_state(
         session.article_iterative = True
         session.global_chunks = chunks
         # A book-modal chat stays on the book's own article context.
-        session.research_with_news_mode = False
+        session.use_scoped_corpus_mode()
         GUTENBERG_BOOK_STATES[book_id] = session
         GUTENBERG_BOOK_STATE_ORDER.append(book_id)
 

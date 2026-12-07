@@ -1,3 +1,10 @@
+task.bug."https://www.cnn.com/2026/12/04/us/national-forest-renamed-john-wayne".unrelated_chat_answers (completed) {
+  in article loader: after loading https://www.cnn.com/2026/12/04/us/national-forest-renamed-john-wayne
+  - ask question: what is this about
+    answer seems to be unrelated to this article
+  please investigate and find a systematic fix
+}
+
 task.bug."https://www.youtube.com/watch?v=k4V9kGRjY9U" (completed) {
   when opening a vide using /article "https://www.youtube.com/watch?v=k4V9kGRjY9U", it seems to open an unrelated news article, why would that happen? please fix it in a systematic way
 }

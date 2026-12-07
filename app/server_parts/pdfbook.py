@@ -235,7 +235,7 @@ def get_pdf_chat_state(name: str) -> ChatState:
         session.pdf_name = path.name
         session.global_chunks = chunks
         # The in-modal PDF chat must answer from this book only.
-        session.research_with_news_mode = False
+        session.use_scoped_corpus_mode()
         PDF_CHAT_STATES[book_id] = session
         PDF_CHAT_ORDER.append(book_id)
         while len(PDF_CHAT_ORDER) > PDF_BOOK_STATE_LIMIT:

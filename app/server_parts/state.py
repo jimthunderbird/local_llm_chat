@@ -815,6 +815,18 @@ class ChatState:
         self.reset_conversation()
         gc.collect()
 
+    def use_scoped_corpus_mode(self) -> None:
+        """Restrict this session to its own in-memory corpus.
+
+        Isolated modal sessions (a learned news story, video, PDF book, or
+        Project Gutenberg book) must not inherit the main chat's Online
+        defaults. The Online paths short-circuit local retrieval, so a modal
+        question such as "what is this about?" would otherwise be answered
+        from the web instead of the opened source.
+        """
+        self.exa_mode = False
+        self.research_with_news_mode = False
+
     @property
     def depth_label(self) -> str:
         if self.depth is None:
