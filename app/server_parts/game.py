@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import sqlite3
 from urllib.parse import urljoin
 
 from .core import *
@@ -437,6 +438,176 @@ def save_game_data(game_name: str, data: dict) -> None:
             except OSError:
                 pass
             raise
+
+
+GAME_LOCATION_CACHE_LOCK = threading.Lock()
+
+
+def _game_prompt_location_cache_db(path: Path) -> Path:
+    """Resolve the optional location-answer SQLite cache file.
+
+    The prompt declares it as ``game_location_cache_db: sqlite 3 db <path>``.
+    Accepted paths must stay inside the repository so a prompt cannot make the
+    server write outside its own state directory.
+    """
+    fallback = GAME_DATA_DIR / f"{path.stem}.location_cache.db"
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return fallback
+    match = re.search(
+        r"^\s*game_location_cache_db\s*:\s*(.+?)\s*$",
+        text,
+        re.MULTILINE,
+    )
+    if not match:
+        return fallback
+    raw = match.group(1).strip().strip('"').strip("'")
+    # The prompt spells the declaration as "sqlite 3 db <path>"; strip that
+    # human-readable prefix before resolving the path.
+    raw = re.sub(
+        r"^sqlite\s*3?\s*db\s+", "", raw, flags=re.IGNORECASE
+    ).strip()
+    for placeholder in (
+        "{diretory_of_this_prompt}",
+        "{directory_of_this_prompt}",
+    ):
+        raw = raw.replace(placeholder, str(path.parent))
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = SCRIPT_DIR / candidate
+    try:
+        candidate = candidate.resolve()
+        candidate.relative_to(SCRIPT_DIR.resolve())
+    except (OSError, ValueError):
+        return fallback
+    if candidate.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
+        return fallback
+    return candidate
+
+
+def game_location_cache_db(game_name: str) -> Path:
+    """Return the SQLite answer-cache file used by one explorer game."""
+    name = str(game_name or "")
+    prompt_path = GAMES_DIR / f"{name}.prompt"
+    try:
+        prompt_path.resolve().relative_to(GAMES_DIR.resolve())
+    except (OSError, ValueError):
+        prompt_path = GAMES_DIR / "__invalid__.prompt"
+    if prompt_path.is_file():
+        return _game_prompt_location_cache_db(prompt_path)
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("._") or "game"
+    return GAME_DATA_DIR / f"{safe}.location_cache.db"
+
+
+def _game_location_cache_coordinates(
+    latitude: object,
+    longitude: object,
+) -> tuple[float, float] | None:
+    """Round and validate a coordinate pair used as a cache key."""
+    try:
+        lat = round(float(latitude), 6)
+        lng = round(float(longitude), 6)
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return None
+    return lat, lng
+
+
+def _ensure_game_location_cache(conn: sqlite3.Connection) -> None:
+    """Create the location answer table and index if they are missing."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS locations ("
+        "id INTEGER PRIMARY KEY, "
+        "name TEXT, "
+        "lat REAL, "
+        "lng REAL"
+        ")"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lat_lng ON locations(lat, lng)"
+    )
+
+
+def cached_game_location_answer(
+    game_name: str,
+    latitude: object,
+    longitude: object,
+) -> str | None:
+    """Return the cached full answer for a clicked location, if present."""
+    coordinates = _game_location_cache_coordinates(latitude, longitude)
+    if coordinates is None:
+        return None
+    path = game_location_cache_db(game_name)
+    if not path.is_file():
+        return None
+    lat, lng = coordinates
+    try:
+        with GAME_LOCATION_CACHE_LOCK:
+            conn = sqlite3.connect(path, timeout=5)
+            try:
+                conn.execute("PRAGMA busy_timeout = 5000")
+                _ensure_game_location_cache(conn)
+                row = conn.execute(
+                    "SELECT name FROM locations "
+                    "WHERE lat = ? AND lng = ? ORDER BY id DESC LIMIT 1",
+                    (lat, lng),
+                ).fetchone()
+            finally:
+                conn.close()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    answer = str(row[0] or "").strip()
+    return answer or None
+
+
+def store_game_location_answer(
+    game_name: str,
+    answer: str,
+    latitude: object,
+    longitude: object,
+) -> None:
+    """Persist the full answer for one clicked location."""
+    answer = str(answer or "").strip()
+    coordinates = _game_location_cache_coordinates(latitude, longitude)
+    if not answer or coordinates is None:
+        return
+    path = game_location_cache_db(game_name)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    lat, lng = coordinates
+    try:
+        with GAME_LOCATION_CACHE_LOCK:
+            conn = sqlite3.connect(path, timeout=10)
+            try:
+                conn.execute("PRAGMA busy_timeout = 10000")
+                _ensure_game_location_cache(conn)
+                row = conn.execute(
+                    "SELECT id FROM locations "
+                    "WHERE lat = ? AND lng = ? LIMIT 1",
+                    (lat, lng),
+                ).fetchone()
+                if row:
+                    conn.execute(
+                        "UPDATE locations SET name = ? WHERE id = ?",
+                        (answer, row[0]),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO locations (name, lat, lng) "
+                        "VALUES (?, ?, ?)",
+                        (answer, lat, lng),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+    except sqlite3.Error:
+        return
 
 def _game_valid_object(object_item: object, types: list[str]) -> bool:
     if not isinstance(object_item, dict):

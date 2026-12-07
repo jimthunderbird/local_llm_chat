@@ -1753,6 +1753,7 @@ class HandlerCoreMixin:
             place_type = str(payload.get("type") or "").strip()
             location = str(payload.get("location") or "").strip()
             engine = str(payload.get("engine") or "").strip().lower()
+            game_name = str(payload.get("game") or "").strip()
             place_osm_type = str(payload.get("osm_type") or "").strip().lower()
             place_osm_id = str(payload.get("osm_id") or "").strip()
             if not name:
@@ -1778,7 +1779,18 @@ class HandlerCoreMixin:
                         "Missing or invalid place coordinates", 400
                     )
                     return
+            cached_answer = (
+                cached_game_location_answer(game_name, latitude, longitude)
+                if latitude is not None and longitude is not None
+                else None
+            )
             self._begin_sse()
+            if cached_answer:
+                self._sse_text("delta", cached_answer)
+                self._sse(
+                    "done", {"answer": cached_answer, "source": "cache"}
+                )
+                return
             if engine == "osm":
                 try:
                     result = search_game_place_osm_summary(
@@ -1790,11 +1802,20 @@ class HandlerCoreMixin:
                         osm_id=place_osm_id,
                         on_delta=lambda text: self._sse_text("delta", text),
                     )
+                    answer = str(result.get("answer") or "")
+                    if (
+                        answer
+                        and latitude is not None
+                        and longitude is not None
+                    ):
+                        store_game_location_answer(
+                            game_name, answer, latitude, longitude
+                        )
                     self._sse(
                         "done",
                         {
                             "query": str(result.get("query") or ""),
-                            "answer": str(result.get("answer") or ""),
+                            "answer": answer,
                             "source": str(result.get("source") or ""),
                         },
                     )
@@ -1815,11 +1836,20 @@ class HandlerCoreMixin:
                     on_delta=lambda text: self._sse_text("delta", text),
                     on_progress=lambda text: self._sse_text("log", text),
                 )
+                answer = str(result.get("answer") or "")
+                if (
+                    answer
+                    and latitude is not None
+                    and longitude is not None
+                ):
+                    store_game_location_answer(
+                        game_name, answer, latitude, longitude
+                    )
                 self._sse(
                     "done",
                     {
                         "query": str(result.get("query") or ""),
-                        "answer": str(result.get("answer") or ""),
+                        "answer": answer,
                     },
                 )
             except ClientDisconnected:
@@ -2563,7 +2593,7 @@ from .core import CHAT_HTML, MAX_REQUEST_BYTES, PATH_COMPLETION_LIMIT, WEB_COMMA
 from .directory_anthem import _anthem_provider_detail
 from .directory_uhc import _uhc_bundle_index, _uhc_detail_item, _uhc_find_practitioner, _uhc_roles_for_practitioner
 from .english_corner import english_corner_vocabulary
-from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_nearby, collect_game_object, fetch_game_place_details, game_place_video_keyword, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_osm_summary, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_nearby
+from .game import _game_bounds_contain, _game_nearby_cache_key, _osm_point_link, _valid_game_coordinates, cached_game_location_answer, cached_game_nearby, collect_game_object, fetch_game_place_details, game_place_video_keyword, list_game_prompts, load_game_data, save_game_data, search_game_geocode_suggestions, search_game_place_news, search_game_place_osm_summary, search_game_place_summary, search_game_place_web_search, search_game_places, store_game_location_answer, store_game_nearby
 from .image import normalize_attachment_image
 from .library import ensure_gutenberg_book
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEARBY_RESTAURANT_LIMIT, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT, MAP_RESTAURANT_RADIUS_METERS, OSM_RESTAURANT_TYPES, fetch_driving_instructions, fetch_osm_restaurant, fetch_yelp_restaurant, geocode_locations, search_nearby_restaurants, yelp_api_key

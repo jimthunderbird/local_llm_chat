@@ -11125,6 +11125,7 @@ function makeNewsItem(entry, data) {
     webSearchSummaryController: null,
     webSearchSummaryRenderFrame: 0,
     youtubeVideoSearchPrefix: String(data.youtube_video_search_prefix || ""),
+    game: String(data.game || ""),
     learnable,
     learnNoun: String(data.learn_noun || ""),
     findable,
@@ -14401,7 +14402,7 @@ function renderGamePlaces() {
         isRestaurant
       ),
       title: String(place.title || place.name || "Place"),
-      draggable: !isRestaurant,
+      draggable: false,
       zIndexOffset: isCurrent ? 1000 : 0,
     });
     marker.bindTooltip(gamePlaceTooltip(place), {
@@ -14433,24 +14434,6 @@ function renderGamePlaces() {
         latitude: latlng[0],
         longitude: latlng[1],
       });
-    });
-    marker.on("dragend", () => {
-      if (gameState !== state || isRestaurant) return;
-      const moved = marker.getLatLng();
-      place.latitude = moved.lat;
-      place.longitude = moved.lng;
-      const journeyPlace = state.journey.find(
-        (candidate) => gamePlaceKey(candidate) === key
-      );
-      if (journeyPlace) {
-        journeyPlace.latitude = moved.lat;
-        journeyPlace.longitude = moved.lng;
-      }
-      renderGamePlaces();
-      if (isCurrent) {
-        collectGameObjectsNearCurrent();
-        loadGameNearby(state.current);
-      }
     });
     marker.addTo(state.placeLayer);
   };
@@ -14558,6 +14541,7 @@ function openGamePlaceModal(place) {
   const videoPrefix = String(
     gameState?.youtubeVideoSearchPrefix || ""
   ).trim();
+  const gameName = String(gameState?.gameName || "").trim();
   // The shared news modal draws a place card with a summary, paragraphs,
   // images, an OpenStreetMap embed, and a nearby-places list. Give it the
   // current explorer places as "news" items so that list is populated too.
@@ -14587,6 +14571,7 @@ function openGamePlaceModal(place) {
       learnable: false,
       map: true,
       youtube_video_search_prefix: videoPrefix,
+      game: gameName,
       article_api: "/api/game_place",
       complete: true,
     }));
@@ -14606,6 +14591,7 @@ function openGamePlaceModal(place) {
     learnable: false,
     map: true,
     youtube_video_search_prefix: videoPrefix,
+    game: gameName,
     article_api: "/api/game_place",
     complete: true,
   });
@@ -26017,6 +26003,7 @@ function ensureGamePlaceSummary(item) {
   const body = {
     name: String(item.title || "").trim(),
     type: String(item.section || "").trim(),
+    game: String(item.game || "").trim(),
   };
   if (Number.isFinite(latitude)) body.lat = latitude;
   if (Number.isFinite(longitude)) body.lon = longitude;

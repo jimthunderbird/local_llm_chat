@@ -1,7 +1,27 @@
 youtube_video_search_prefix: San Francisco
 
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
+game_location_cache_db: sqlite 3 db {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.location_cache.db
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
+
+task.sqlite_db_caching_locations (completed) {
+  after clicking on a location, capture the latitude and longtitude, store them in {game_location_cache_db}:
+  db schema:
+  ```
+  CREATE TABLE locations (
+  id INTEGER PRIMARY KEY,
+  name TEXT, (this store the full answer of this location)
+  lat REAL,
+  lng REAL
+  );
+  CREATE INDEX idx_lat_lng ON locations(lat, lng);
+  ```
+  next time when clicking on the same location, fetch the answer from {game_location_cache_db}
+}
+
+task.no_drag_and_drop_on_each_location_point (completed) {
+  all location points on the map should not be allowed drag and drop behavior
+}
 
 task (completed) {
   i need to show gas stations, not bus stations!
