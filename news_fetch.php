@@ -533,7 +533,7 @@ const ARTICLE_CACHE_FAILURE_TTL = 3600; // one hour for articles we could not lo
 // failed mirror lookup on the next news request instead of hiding the story
 // for a full hour.
 const ARTICLE_READER_FAILURE_TTL = 120;
-const ARTICLE_EXTRACTOR_VERSION = 13;  // bump when article extraction logic changes
+const ARTICLE_EXTRACTOR_VERSION = 15;  // bump when article extraction logic changes
 const ARTICLE_MIN_BODY_CHARS = 1200;   // a container this large is a real body, not metadata
 const ARTICLE_PARTIAL_BODY_CHARS = 1200; // shorter fallback bodies may be previews
 const ARTICLE_PARTIAL_ELLIPSIS_CHARS = 3000; // truncated previews often end with an ellipsis
@@ -2644,6 +2644,10 @@ function articleBodyLooksBlocked(array $paragraphs): bool
         'you have been blocked',
         'the action you just performed triggered the security solution',
         'this page is not available',
+        'protect against malicious bots',
+        'website uses a security service',
+        'verifies you are not a bot',
+        'displayed while the website verifies',
         'request id',
         'error code cg',
         'accessibility help',
@@ -3137,6 +3141,234 @@ function fetchArticleProxyFallback(string $url, string $sourceKey): ?array
 }
 
 /**
+ * POST one JSON-RPC message to an MCP streamable-HTTP endpoint.
+ *
+ * @return array{status:int, headers:array<string,string>, body:string}|null
+ */
+function mcpHttpRequest(
+    string $url,
+    array $payload,
+    string $sessionId = ''
+): ?array {
+    $headers = [
+        'Content-Type: application/json',
+        'Accept: application/json, text/event-stream',
+        'MCP-Protocol-Version: 2025-11-25',
+        'User-Agent: personal-chatbot/1.0',
+    ];
+    if ($sessionId !== '') {
+        $headers[] = 'Mcp-Session-Id: ' . $sessionId;
+    }
+    $responseHeaders = [];
+    $handle = curl_init($url);
+    if ($handle === false) {
+        return null;
+    }
+    curl_setopt_array($handle, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_SLASHES),
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 45,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS => 3,
+        CURLOPT_HEADERFUNCTION => static function (
+            $curl,
+            string $line
+        ) use (&$responseHeaders): int {
+            $length = strlen($line);
+            $trimmed = trim($line);
+            if ($trimmed !== '' && str_contains($trimmed, ':')) {
+                [$name, $value] = explode(':', $trimmed, 2);
+                $responseHeaders[strtolower(trim($name))] = trim($value);
+            }
+            return $length;
+        },
+    ]);
+    $body = curl_exec($handle);
+    $status = (int)curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $error = curl_error($handle);
+    curl_close($handle);
+    if (!is_string($body)) {
+        diag("news_fetch: MCP request failed: {$error}");
+        return null;
+    }
+    return [
+        'status' => $status,
+        'headers' => $responseHeaders,
+        'body' => $body,
+    ];
+}
+
+/**
+ * Parse the JSON-RPC result from an MCP response, which may be SSE-framed.
+ */
+function mcpResponseResult(array $response): ?array
+{
+    $contentType = strtolower((string)($response['headers']['content-type'] ?? ''));
+    $payloads = [];
+    if (str_contains($contentType, 'text/event-stream')) {
+        $dataLines = [];
+        foreach (preg_split('/\R/u', (string)$response['body']) ?: [] as $line) {
+            $line = rtrim($line, "\r");
+            if ($line === '') {
+                if ($dataLines) {
+                    $payloads[] = implode("\n", $dataLines);
+                    $dataLines = [];
+                }
+                continue;
+            }
+            if (str_starts_with($line, ':')) {
+                continue;
+            }
+            if (str_starts_with($line, 'data:')) {
+                $dataLines[] = ltrim(substr($line, 5));
+            }
+        }
+        if ($dataLines) {
+            $payloads[] = implode("\n", $dataLines);
+        }
+    } else {
+        $payloads[] = (string)$response['body'];
+    }
+
+    foreach ($payloads as $payload) {
+        $payload = trim($payload);
+        if ($payload === '' || $payload === '[DONE]') {
+            continue;
+        }
+        $incoming = json_decode($payload, true);
+        if (!is_array($incoming)) {
+            continue;
+        }
+        $messages = isset($incoming[0]) && is_array($incoming[0])
+            ? $incoming
+            : [$incoming];
+        foreach ($messages as $message) {
+            if (!is_array($message)) {
+                continue;
+            }
+            if (isset($message['error']) && is_array($message['error'])) {
+                diag(
+                    'news_fetch: MCP error: '
+                    . (string)($message['error']['message'] ?? 'unknown')
+                );
+                continue;
+            }
+            if (isset($message['result']) && is_array($message['result'])) {
+                return $message['result'];
+            }
+        }
+    }
+    return null;
+}
+
+/**
+ * Concatenate the text blocks returned by an MCP tool call.
+ */
+function mcpResultText(array $result): string
+{
+    $content = $result['content'] ?? null;
+    if (!is_array($content)) {
+        return '';
+    }
+    $parts = [];
+    foreach ($content as $block) {
+        if (!is_array($block) || ($block['type'] ?? '') !== 'text') {
+            continue;
+        }
+        $text = trim((string)($block['text'] ?? ''));
+        if ($text !== '') {
+            $parts[] = $text;
+        }
+    }
+    return implode("\n", $parts);
+}
+
+/**
+ * Recover a blocked page through Exa's public MCP web_fetch tool.
+ *
+ * Cloudflare-protected sites such as science.org reject every direct request,
+ * reader proxy, and archive lookup, but Exa already has the rendered article in
+ * its index. The hosted MCP endpoint works anonymously with rate limits, so it
+ * is used only after the cheaper publisher/feed/proxy strategies fail.
+ *
+ * @return array{paragraphs:list<string>, image:string}|null
+ */
+function fetchArticleExaFallback(string $url, string $sourceKey): ?array
+{
+    $endpoint = 'https://mcp.exa.ai/mcp?tools=web_fetch_exa';
+    $initialize = mcpHttpRequest($endpoint, [
+        'jsonrpc' => '2.0',
+        'id' => 1,
+        'method' => 'initialize',
+        'params' => [
+            'protocolVersion' => '2025-11-25',
+            'capabilities' => new stdClass(),
+            'clientInfo' => [
+                'name' => 'personal-chatbot',
+                'version' => '1.0',
+            ],
+        ],
+    ]);
+    if ($initialize === null
+        || $initialize['status'] < 200
+        || $initialize['status'] >= 300
+    ) {
+        return null;
+    }
+    $sessionId = (string)($initialize['headers']['mcp-session-id'] ?? '');
+    if ($sessionId === '') {
+        return null;
+    }
+
+    // Best-effort protocol notification. Some MCP servers reject it, but the
+    // tool call below is the only response that matters here.
+    mcpHttpRequest($endpoint, [
+        'jsonrpc' => '2.0',
+        'method' => 'notifications/initialized',
+        'params' => new stdClass(),
+    ], $sessionId);
+
+    $call = mcpHttpRequest($endpoint, [
+        'jsonrpc' => '2.0',
+        'id' => 2,
+        'method' => 'tools/call',
+        'params' => [
+            'name' => 'web_fetch_exa',
+            'arguments' => [
+                'urls' => [$url],
+                'maxCharacters' => 30000,
+            ],
+        ],
+    ], $sessionId);
+    if ($call === null || $call['status'] < 200 || $call['status'] >= 300) {
+        return null;
+    }
+    $result = mcpResponseResult($call);
+    if ($result === null) {
+        return null;
+    }
+    $text = mcpResultText($result);
+    if ($text === '') {
+        return null;
+    }
+
+    $paragraphs = trimArticleChrome(articleMarkdownParagraphs($text, $url));
+    if (!$paragraphs
+        || articleBodyLooksBlocked($paragraphs)
+        || articleBodyIsPlaceholder($paragraphs)
+    ) {
+        return null;
+    }
+    return [
+        'paragraphs' => $paragraphs,
+        'image' => extractMarkdownImage($text, $url),
+    ];
+}
+
+/**
  * Recover a story from a public WordPress REST endpoint. Many news sites
  * (NewsNation among them) expose the full post body at /wp-json/wp/v2/posts
  * even when the rendered page is guarded by a bot challenge.
@@ -3396,6 +3628,310 @@ function fetchArticleSyndicationFallback(
         }
     }
 
+    return $bestPartial;
+}
+
+/**
+ * Turn a search result URL into a usable mirror candidate.
+ *
+ * @return array{url:string, title:string, score:float}|null
+ */
+function articleSearchCandidate(
+    string $link,
+    string $originalUrl,
+    string $candidateTitle,
+    string $originalTitle
+): ?array {
+    if (!preg_match('#^https?://#i', $link)) {
+        return null;
+    }
+    $parts = parse_url($link);
+    if (!is_array($parts) || empty($parts['host'])) {
+        return null;
+    }
+    $host = strtolower((string)$parts['host']);
+    $hostKey = preg_replace('/^www\./', '', $host) ?? $host;
+    $originalHost = strtolower((string)parse_url($originalUrl, PHP_URL_HOST));
+    $originalHostKey = preg_replace('/^www\./', '', $originalHost) ?? $originalHost;
+    if ($originalHostKey !== '' && $hostKey === $originalHostKey) {
+        return null;
+    }
+    if (articleUrlKey($link) === articleUrlKey($originalUrl)) {
+        return null;
+    }
+    foreach ([
+        'duckduckgo.com', 'search.brave.com', 'brave.com', 'google.com',
+        'bing.com', 'yahoo.com', 'facebook.com', 'twitter.com', 'x.com',
+        'reddit.com', 'linkedin.com', 'pinterest.com', 'instagram.com',
+        'tiktok.com', 'youtube.com', 'youtu.be', 'apple.com', 'amazon.com',
+    ] as $blockedHost) {
+        if ($host === $blockedHost || str_ends_with($host, '.' . $blockedHost)) {
+            return null;
+        }
+    }
+    $score = articleTitleSimilarity($originalTitle, $candidateTitle);
+    if ($score < 0.35) {
+        return null;
+    }
+    return [
+        'url' => $link,
+        'title' => $candidateTitle,
+        'score' => $score,
+    ];
+}
+
+/**
+ * Extract result-card links from a Brave Search HTML page.
+ *
+ * Brave cloaks outbound links behind JavaScript redirects, but every web card
+ * also displays its destination in a <cite> element. Rebuilding that displayed
+ * URL avoids executing the redirect and keeps the lookup cheap.
+ *
+ * @return list<array{url:string, title:string, score:float}>
+ */
+function articleBraveSearchCandidates(
+    string $body,
+    string $originalUrl,
+    string $originalTitle
+): array {
+    $previous = libxml_use_internal_errors(true);
+    $document = new DOMDocument();
+    $loaded = $document->loadHTML(
+        '<?xml encoding="utf-8"?>' . $body,
+        LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+    );
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    if (!$loaded) {
+        return [];
+    }
+
+    $xpath = new DOMXPath($document);
+    $cards = $xpath->query(
+        '//div[contains(concat(" ", normalize-space(@class), " "), " snippet ") and @data-pos]'
+    );
+    if ($cards === false) {
+        return [];
+    }
+
+    $candidates = [];
+    foreach ($cards as $card) {
+        $titleNodes = $xpath->query(
+            './/*[contains(concat(" ", normalize-space(@class), " "), " search-snippet-title ")]',
+            $card
+        );
+        $candidateTitle = '';
+        if ($titleNodes !== false && $titleNodes->length > 0) {
+            $candidateTitle = normalizeText($titleNodes->item(0)->textContent);
+        }
+        if ($candidateTitle === '') {
+            $titleNodes = $xpath->query(
+                './/*[contains(concat(" ", normalize-space(@class), " "), " title ")]',
+                $card
+            );
+            if ($titleNodes !== false && $titleNodes->length > 0) {
+                $candidateTitle = normalizeText($titleNodes->item(0)->textContent);
+            }
+        }
+
+        $citeNodes = $xpath->query(
+            './/cite[contains(concat(" ", normalize-space(@class), " "), " snippet-url ")]',
+            $card
+        );
+        if ($citeNodes === false || $citeNodes->length === 0) {
+            continue;
+        }
+        $displayUrl = normalizeText($citeNodes->item(0)->textContent);
+        if ($displayUrl === '') {
+            continue;
+        }
+        $segments = preg_split('/\s*›\s*/u', $displayUrl) ?: [];
+        $segments = array_values(array_filter(
+            array_map('trim', $segments),
+            static fn(string $segment): bool => $segment !== ''
+        ));
+        if (!$segments) {
+            continue;
+        }
+        $link = implode('/', $segments);
+        if (!preg_match('#^https?://#i', $link)) {
+            $link = 'https://' . $link;
+        }
+        $candidate = articleSearchCandidate(
+            $link,
+            $originalUrl,
+            $candidateTitle,
+            $originalTitle
+        );
+        if ($candidate !== null) {
+            $candidates[] = $candidate;
+        }
+    }
+    return $candidates;
+}
+
+/**
+ * Extract result-card links from DuckDuckGo's HTML search page.
+ *
+ * @return list<array{url:string, title:string, score:float}>
+ */
+function articleDuckDuckGoSearchCandidates(
+    string $body,
+    string $originalUrl,
+    string $originalTitle
+): array {
+    $previous = libxml_use_internal_errors(true);
+    $document = new DOMDocument();
+    $loaded = $document->loadHTML(
+        '<?xml encoding="utf-8"?>' . $body,
+        LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+    );
+    libxml_clear_errors();
+    libxml_use_internal_errors($previous);
+    if (!$loaded) {
+        return [];
+    }
+
+    $xpath = new DOMXPath($document);
+    $nodes = $xpath->query(
+        '//a[contains(concat(" ", normalize-space(@class), " "), " result__a ")]'
+    );
+    if ($nodes === false) {
+        return [];
+    }
+
+    $candidates = [];
+    foreach ($nodes as $node) {
+        $link = html_entity_decode(
+            trim($node->getAttribute('href')),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+        if (str_starts_with($link, '//duckduckgo.com/l/?uddg=')
+            || str_starts_with($link, '/l/?uddg=')
+        ) {
+            $queryString = (string)parse_url($link, PHP_URL_QUERY);
+            parse_str($queryString, $params);
+            $link = isset($params['uddg'])
+                ? rawurldecode((string)$params['uddg'])
+                : '';
+        }
+        $candidate = articleSearchCandidate(
+            $link,
+            $originalUrl,
+            normalizeText($node->textContent),
+            $originalTitle
+        );
+        if ($candidate !== null) {
+            $candidates[] = $candidate;
+        }
+    }
+    return $candidates;
+}
+
+/**
+ * Find public copies of a blocked story through a web search engine.
+ *
+ * Some publishers (science.org among them) challenge every direct request and
+ * are not mirrored by the generic reader proxies, but the same story is
+ * syndicated by smaller sites that a search engine still indexes. Brave is
+ * tried first because its result cards render server-side; DuckDuckGo's HTML
+ * endpoint is a keyless fallback when Brave is unavailable.
+ *
+ * @return list<array{url:string, title:string, score:float}>
+ */
+function articleSearchFallbackUrls(
+    string $url,
+    string $title,
+    string $sourceKey
+): array {
+    $title = normalizeText(articleCoreTitle($title));
+    if ($title === '') {
+        $title = articleSlugTitle($url);
+    }
+    $words = articleTitleWords($title);
+    if (count($words) < 3) {
+        return [];
+    }
+
+    $query = implode(' ', array_slice($words, 0, 16));
+    $searches = [
+        [
+            'url' => 'https://search.brave.com/search?q='
+                . rawurlencode($query) . '&source=web',
+            'parser' => 'articleBraveSearchCandidates',
+        ],
+        [
+            'url' => 'https://html.duckduckgo.com/html/?q='
+                . rawurlencode($query),
+            'parser' => 'articleDuckDuckGoSearchCandidates',
+        ],
+    ];
+
+    $candidates = [];
+    foreach ($searches as $search) {
+        $body = fetchUrl(
+            $search['url'],
+            'text/html, application/xhtml+xml;q=0.9, */*;q=0.8',
+            $sourceKey,
+            0,
+            true,
+            15
+        );
+        if (!is_string($body) || trim($body) === '') {
+            continue;
+        }
+        $found = $search['parser']($body, $url, $title);
+        foreach ($found as $candidate) {
+            $candidates[$candidate['url']] = $candidate;
+        }
+        if ($candidates) {
+            break;
+        }
+    }
+
+    $candidates = array_values($candidates);
+    usort(
+        $candidates,
+        static fn(array $a, array $b): int => $b['score'] <=> $a['score']
+    );
+    return array_slice($candidates, 0, 6);
+}
+
+/**
+ * Recover a blocked story from a search-indexed syndicated copy.
+ *
+ * @return array{paragraphs:list<string>, image:string}|null
+ */
+function fetchArticleSearchFallback(
+    string $url,
+    string $title,
+    string $sourceKey
+): ?array {
+    $bestPartial = null;
+    $deadline = microtime(true) + 30.0;
+    foreach (articleSearchFallbackUrls($url, $title, $sourceKey) as $candidate) {
+        if (microtime(true) > $deadline) {
+            break;
+        }
+        $result = fetchArticleCopy($candidate['url'], $sourceKey);
+        if ($result === null) {
+            $result = fetchArticleProxyFallback($candidate['url'], $sourceKey);
+        }
+        if ($result === null) {
+            continue;
+        }
+        if (!articleFallbackIsPreview($result['paragraphs'])) {
+            return $result;
+        }
+        $current = $bestPartial['paragraphs'] ?? [];
+        if ($bestPartial === null
+            || articleParagraphsLength($result['paragraphs'])
+                > articleParagraphsLength($current)
+        ) {
+            $bestPartial = $result;
+        }
+    }
     return $bestPartial;
 }
 
@@ -4181,6 +4717,17 @@ function enrichStoryContent(
             );
         }
 
+        // Cloudflare-protected sites can reject every direct request and
+        // reader proxy. Exa's indexed copy often still has the full rendered
+        // article, so use it before falling back to search-indexed excerpts.
+        if (!$entry['paragraphs']) {
+            considerArticleFallback(
+                $entry,
+                fetchArticleExaFallback($finalLink, $sourceKey),
+                $partial
+            );
+        }
+
         // Paywalled/wire stories are often republished in full by partners.
         // Match the headline through Google News and use an accessible copy.
         if (!$entry['paragraphs'] && $storyTitle !== '') {
@@ -4202,6 +4749,23 @@ function enrichStoryContent(
             considerArticleFallback(
                 $entry,
                 fetchArticleArchiveFallback($finalLink, $sourceKey),
+                $partial
+            );
+        }
+
+        // Some WAFs block the publisher, every reader proxy, and the archive.
+        // A search engine can still surface a smaller site that republished
+        // the story, which is far better than showing the bot challenge text.
+        if (!$entry['paragraphs']) {
+            considerArticleFallback(
+                $entry,
+                fetchArticleSearchFallback(
+                    $finalLink,
+                    $storyTitle !== ''
+                        ? $storyTitle
+                        : articleSlugTitle($finalLink),
+                    $sourceKey
+                ),
                 $partial
             );
         }

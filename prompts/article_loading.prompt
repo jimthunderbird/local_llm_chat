@@ -1,3 +1,14 @@
+task.bug."https://www.science.org/content/article/neurons-dish-are-newest-computing-machines".partial_loaded (completed) {
+  for the article "https://www.science.org/content/article/neurons-dish-are-newest-computing-machines", it is only partially loaded, please load the full article
+}
+
+task.bug."https://www.science.org/content/article/neurons-dish-are-newest-computing-machines" (completed) {
+  when loading the article, it shows:
+  This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.
+
+  please try to bypass it and load the actual article
+}
+
 task.bug."https://www.cnn.com/2026/12/04/us/national-forest-renamed-john-wayne".unrelated_chat_answers (completed) {
   in article loader: after loading https://www.cnn.com/2026/12/04/us/national-forest-renamed-john-wayne
   - ask question: what is this about
