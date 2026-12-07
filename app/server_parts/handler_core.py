@@ -2188,6 +2188,34 @@ class HandlerCoreMixin:
                 response["job"] = job
             self._send_json(response)
             return
+        if parsed.path == "/api/learn_git_repo_prepare":
+            payload = self._read_json()
+            if payload is None:
+                return
+            url = str(payload.get("url") or "").strip()
+            refresh = bool(payload.get("refresh"))
+            self._handle_learn_git_repo_prepare(url, refresh=refresh)
+            return
+        if parsed.path == "/api/learn_git_repo_chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            url = str(payload.get("url") or "").strip()
+            question = str(payload.get("question") or "").strip()
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_learn_git_repo_chat(
+                url, question, reset=bool(payload.get("reset"))
+            )
+            return
+        if parsed.path == "/api/learn_git_repo_close":
+            payload = self._read_json()
+            if payload is None:
+                return
+            url = str(payload.get("url") or "").strip()
+            self._handle_learn_git_repo_close(url)
+            return
         if parsed.path == "/api/news_learn":
             payload = self._read_json()
             if payload is None:

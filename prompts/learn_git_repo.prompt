@@ -1,0 +1,27 @@
+spec {
+  command: /learn_git_repo <git_repo_url>
+  behavior:
+  - clones a shallow copy of the repository under .chat/git_repos/<repo_id>/repo
+  - indexes every readable text file (Markdown, source, configuration, and other
+    text pages) in every subdirectory, plus a repository overview chunk
+  - opens a dedicated chat modal; questions are answered only from this
+    repository's indexed pages using the scoped iterative RAG pipeline
+  - accepts GitHub/GitLab/Bitbucket web URLs and ssh git URLs
+  cache:
+  - .chat/git_repos/<repo_id>/repo
+  - .chat/git_repos/<repo_id>/trunks/<repo_id>.<index>.trunk
+  - .chat/git_repos/<repo_id>/meta.json
+  endpoints:
+  - POST /api/learn_git_repo_prepare {url, refresh}
+  - POST /api/learn_git_repo_chat {url, question, reset}
+  - POST /api/learn_git_repo_close {url}
+}
+
+restriction: update spec after completing each task
+
+task (completed) {
+  create command /learn_git_repo <git_repo_url> {
+    once enter, create a chat modal to allow user to ask questions on <git_repo_url>
+    - use all pages and sub pages in <git_repo_url> to generate the answer
+  }  
+}

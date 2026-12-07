@@ -81,6 +81,9 @@ class ChatState:
         # Set on an isolated in-modal session for one learned news story.
         self.news_id: str | None = None
         self.pdf_name: str | None = None
+        # Set on an isolated in-modal session for one learned git repository.
+        self.git_repo_url: str | None = None
+        self.git_repo_title: str = ""
         self.article_path: str | None = None
         self.article_title: str = ""
         self.article_structure: dict | None = None
@@ -219,6 +222,7 @@ class ChatState:
             or self.transcript is not None
             or self.news_id is not None
             or self.pdf_name is not None
+            or self.git_repo_url is not None
         ):
             return False
         return self._corpus_generation != shared_global_corpus_generation()
@@ -250,6 +254,8 @@ class ChatState:
                 chat.clear_bm25_cache()
                 return True
         if self.article_path is not None:
+            return False
+        if self.git_repo_url is not None:
             return False
         chunks = load_shared_global_corpus()
         self.chunks = chunks
@@ -836,7 +842,8 @@ class ChatState:
     def snapshot(self, include_history: bool = False) -> dict:
         all_ids = {chunk.video_id for chunk in self.chunks}
         news_ids = {video_id for video_id in all_ids if NEWS_ID_PATTERN.fullmatch(video_id)}
-        video_ids = all_ids - news_ids
+        repo_ids = {video_id for video_id in all_ids if video_id.startswith("git_")}
+        video_ids = all_ids - news_ids - repo_ids
         summary_tokens = (
             chat.estimate_tokens(self.conversation_summary)
             if self.conversation_summary
@@ -868,6 +875,9 @@ class ChatState:
                 "app/server_parts/*.py, chat.py)"
                 if self.code_meditate_mode
                 else (
+                    f"git repository {self.git_repo_title or self.git_repo_url!r}"
+                    if self.git_repo_url is not None
+                    else (
                     f"news {self.news_id!r}"
                     if self.news_id is not None
                     else (
@@ -883,10 +893,13 @@ class ChatState:
                             )
                         )
                     )
+                    )
                 )
                 )
             ),
             "pdf_name": self.pdf_name,
+            "git_repo": self.git_repo_url,
+            "git_repo_title": self.git_repo_title,
             "article": self.article_path,
             "article_title": self.article_title,
             "article_iterative": self.article_iterative,

@@ -4140,7 +4140,7 @@
     user-select: none;
   }
   .video-chat-head .video-action-title { flex: 1; }
-  #video-chat-close, #news-chat-close, #rust-university-close, #crg-chat-close {
+  #video-chat-close, #news-chat-close, #rust-university-close, #crg-chat-close, #learn-git-repo-close {
     background: transparent;
     border: 0;
     color: var(--dim);
@@ -4149,7 +4149,7 @@
     cursor: pointer;
     padding: 0 2px;
   }
-  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover, #crg-chat-close:hover { color: var(--text); }
+  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover, #crg-chat-close:hover, #learn-git-repo-close:hover { color: var(--text); }
   .video-chat-messages {
     display: flex;
     flex-direction: column;
@@ -4233,6 +4233,14 @@
     border-radius: 6px;
     font-size: 11px;
   }
+  .learn-git-repo-status {
+    padding: 6px 11px 0;
+    color: var(--dim);
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .learn-git-repo-status[hidden] { display: none; }
+  .learn-git-repo-status.is-error { color: var(--warn); }
   .video-chat-compose {
     display: flex;
     align-items: flex-end;
@@ -4240,7 +4248,7 @@
     padding: 9px 11px 11px;
     border-top: 1px solid #223344;
   }
-  #video-chat-input, #news-chat-input, #rust-university-input, #crg-chat-input {
+  #video-chat-input, #news-chat-input, #rust-university-input, #crg-chat-input, #learn-git-repo-input {
     flex: 1;
     min-height: 42px;
     max-height: 130px;
@@ -4254,8 +4262,8 @@
     font-size: 12px;
     line-height: 1.4;
   }
-  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus, #crg-chat-input:focus { outline: 1px solid var(--accent-2); }
-  #video-chat-send, #news-chat-send, #rust-university-send, #crg-chat-send {
+  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus, #crg-chat-input:focus, #learn-git-repo-input:focus { outline: 1px solid var(--accent-2); }
+  #video-chat-send, #news-chat-send, #rust-university-send, #crg-chat-send, #learn-git-repo-send {
     flex: 0 0 auto;
     background: #142334;
     color: var(--text);
@@ -4266,8 +4274,8 @@
     font-size: 12px;
     cursor: pointer;
   }
-  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled), #crg-chat-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
-  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled, #crg-chat-send:disabled { opacity: .65; cursor: wait; }
+  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled), #crg-chat-send:hover:not(:disabled), #learn-git-repo-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled, #crg-chat-send:disabled, #learn-git-repo-send:disabled { opacity: .65; cursor: wait; }
   .video-player {
     position: relative;
     width: 100%;
@@ -7129,6 +7137,22 @@
   </div>
 </div>
 
+<div id="learn-git-repo-chat" class="video-chat" hidden>
+  <div class="video-chat-head">
+    <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
+    <button id="learn-git-repo-close" type="button" title="Close chat">×</button>
+  </div>
+  <div id="learn-git-repo-status" class="learn-git-repo-status" hidden></div>
+  <div id="learn-git-repo-messages" class="video-chat-messages">
+    <div class="video-chat-empty">Ask a question and the answer will be grounded in this repository's text files.</div>
+  </div>
+  <div class="video-chat-compose">
+    <textarea id="learn-git-repo-input" rows="2" disabled
+              placeholder="Ask about this repository… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="learn-git-repo-send" type="button" disabled>Send</button>
+  </div>
+</div>
+
 <div id="chat-modal" hidden>
   <div class="chat-modal-card" role="dialog" aria-modal="true" aria-labelledby="chat-modal-title">
     <div class="chat-modal-head">
@@ -7639,6 +7663,13 @@ const rustUniversityInputEl = $("#rust-university-input");
 const rustUniversitySendEl = $("#rust-university-send");
 const rustUniversityCloseEl = $("#rust-university-close");
 const rustUniversityAnswerAgainEl = $("#rust-university-answer-again");
+const learnGitRepoEl = $("#learn-git-repo-chat");
+const learnGitRepoTitleEl = $("#learn-git-repo-title");
+const learnGitRepoStatusEl = $("#learn-git-repo-status");
+const learnGitRepoMessagesEl = $("#learn-git-repo-messages");
+const learnGitRepoInputEl = $("#learn-git-repo-input");
+const learnGitRepoSendEl = $("#learn-git-repo-send");
+const learnGitRepoCloseEl = $("#learn-git-repo-close");
 const crgChooserEl = $("#crg-chooser");
 const crgChooserCloseEl = $("#crg-chooser-close");
 const crgPathInputEl = $("#crg-path-input");
@@ -20444,6 +20475,323 @@ rustUniversityMessagesEl?.addEventListener("click", (event) => {
 });
 
 /* ------------------------------------------------------------------ *
+ *  /learn_git_repo repository chat
+ *
+ *  The command clones and indexes a remote repository on the server, then
+ *  opens this modal. Answers are scoped to the repository's text pages.
+ * ------------------------------------------------------------------ */
+let learnGitRepoUrl = "";
+let learnGitRepoController = null;
+let learnGitRepoBusy = false;
+let learnGitRepoPreparing = false;
+let learnGitRepoReady = false;
+let learnGitRepoGeneration = 0;
+let learnGitRepoFresh = true;
+
+function learnGitRepoClearMessages() {
+  if (!learnGitRepoMessagesEl) return;
+  learnGitRepoMessagesEl.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "video-chat-empty";
+  empty.textContent =
+    "Ask a question and the answer will be grounded in this repository's text files.";
+  learnGitRepoMessagesEl.appendChild(empty);
+}
+
+function learnGitRepoScrollToBottom() {
+  if (!learnGitRepoMessagesEl) return;
+  learnGitRepoMessagesEl.scrollTop = learnGitRepoMessagesEl.scrollHeight;
+}
+
+function learnGitRepoAppendUser(text) {
+  if (!learnGitRepoMessagesEl) return;
+  learnGitRepoMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const node = document.createElement("div");
+  node.className = "video-chat-msg user";
+  node.textContent = text;
+  learnGitRepoMessagesEl.appendChild(node);
+  learnGitRepoScrollToBottom();
+}
+
+function learnGitRepoAppendAssistant() {
+  if (!learnGitRepoMessagesEl) return null;
+  learnGitRepoMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const message = {
+    el: document.createElement("div"),
+    text: "",
+    error: "",
+    thinking: true,
+    streaming: true,
+    renderPending: false,
+  };
+  message.el.className = "video-chat-msg assistant";
+  message.el._learnGitRepoMessage = message;
+  learnGitRepoMessagesEl.appendChild(message.el);
+  learnGitRepoRenderMessage(message);
+  return message;
+}
+
+function learnGitRepoRenderMessage(message) {
+  if (!message?.el) return;
+  message.el.classList.toggle("is-streaming", Boolean(message.streaming));
+  message.el.textContent = "";
+  if (message.text) {
+    const body = document.createElement("div");
+    body.className = "markdown";
+    body.dataset.clickable = "true";
+    body.appendChild(
+      renderMarkdown(message.text, true, null, { highlight: true })
+    );
+    message.el.appendChild(body);
+  }
+  if (message.thinking && !message.text && !message.error) {
+    const thinking = document.createElement("div");
+    thinking.className = "video-chat-thinking";
+    thinking.textContent = "thinking…";
+    message.el.appendChild(thinking);
+  }
+  if (message.error) {
+    const error = document.createElement("div");
+    error.className = "video-chat-error";
+    error.textContent = message.error;
+    message.el.appendChild(error);
+  }
+}
+
+function scheduleLearnGitRepoRender(message) {
+  if (!message || message.renderPending) return;
+  message.renderPending = true;
+  window.setTimeout(() => {
+    message.renderPending = false;
+    learnGitRepoRenderMessage(message);
+  }, 55);
+}
+
+function learnGitRepoSetStatus(text, isError = false) {
+  if (!learnGitRepoStatusEl) return;
+  const value = String(text || "").trim();
+  learnGitRepoStatusEl.hidden = !value;
+  learnGitRepoStatusEl.textContent = value;
+  learnGitRepoStatusEl.classList.toggle("is-error", Boolean(isError));
+}
+
+function resetLearnGitRepoChat(hide = true) {
+  learnGitRepoGeneration += 1;
+  if (learnGitRepoController) {
+    learnGitRepoController.abort();
+    learnGitRepoController = null;
+  }
+  learnGitRepoBusy = false;
+  learnGitRepoPreparing = false;
+  learnGitRepoReady = false;
+  learnGitRepoFresh = true;
+  if (learnGitRepoInputEl) {
+    learnGitRepoInputEl.value = "";
+    learnGitRepoInputEl.disabled = true;
+  }
+  if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
+  learnGitRepoSetStatus("");
+  learnGitRepoClearMessages();
+  if (learnGitRepoEl && hide) learnGitRepoEl.hidden = true;
+}
+
+function learnGitRepoPrepare() {
+  if (!learnGitRepoUrl) return;
+  const generation = learnGitRepoGeneration;
+  const isCurrent = () => generation === learnGitRepoGeneration;
+  let failed = false;
+  learnGitRepoPreparing = true;
+  learnGitRepoReady = false;
+  if (learnGitRepoInputEl) learnGitRepoInputEl.disabled = true;
+  if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
+  learnGitRepoSetStatus("Cloning and indexing the repository…");
+  const controller = new AbortController();
+  learnGitRepoController = controller;
+  streamSSE(
+    "/api/learn_git_repo_prepare",
+    { url: learnGitRepoUrl },
+    {
+      meta: (data) => {
+        if (!isCurrent()) return;
+        if (data?.title && learnGitRepoTitleEl) {
+          learnGitRepoTitleEl.textContent = String(data.title);
+        }
+      },
+      log: (data) => {
+        if (!isCurrent()) return;
+        const text = String(data?.text || "");
+        if (text) learnGitRepoSetStatus(text);
+      },
+      ready: (data) => {
+        if (!isCurrent()) return;
+        const title = String(data?.title || learnGitRepoUrl);
+        const files = Number(data?.file_count) || 0;
+        const chunks = Number(data?.chunk_count) || 0;
+        const commit = String(data?.commit || "").trim();
+        const meta = [
+          `${files} file${files === 1 ? "" : "s"}`,
+          `${chunks} chunk${chunks === 1 ? "" : "s"}`,
+          commit ? `commit ${commit}` : "",
+        ].filter(Boolean).join(" · ");
+        if (learnGitRepoTitleEl) learnGitRepoTitleEl.textContent = title;
+        openChatModal(learnGitRepoEl, title, meta);
+        learnGitRepoSetStatus(
+          "Ready. Questions are answered from this repository only."
+        );
+      },
+      done: (data) => {
+        if (!isCurrent() || failed) return;
+        learnGitRepoPreparing = false;
+        learnGitRepoReady = true;
+        if (learnGitRepoInputEl) learnGitRepoInputEl.disabled = false;
+        if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
+        learnGitRepoInputEl?.focus({ preventScroll: true });
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        failed = true;
+        learnGitRepoPreparing = false;
+        learnGitRepoReady = false;
+        learnGitRepoSetStatus(
+          data?.message || "Could not learn this repository.",
+          true
+        );
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      failed = true;
+      learnGitRepoPreparing = false;
+      learnGitRepoSetStatus(error?.message || String(error), true);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (learnGitRepoController === controller) {
+        learnGitRepoController = null;
+      }
+    });
+}
+
+function openLearnGitRepoModal(url) {
+  resetLearnGitRepoChat();
+  learnGitRepoUrl = String(url || "").trim();
+  if (!learnGitRepoUrl) {
+    toast("Usage: /learn_git_repo <git_repo_url>");
+    return;
+  }
+  if (learnGitRepoTitleEl) learnGitRepoTitleEl.textContent = "Git Repository";
+  openChatModal(learnGitRepoEl, "Git Repository", learnGitRepoUrl);
+  learnGitRepoScrollToBottom();
+  learnGitRepoPrepare();
+}
+
+function sendLearnGitRepoMessage() {
+  if (!learnGitRepoEl || !learnGitRepoUrl) return;
+  if (learnGitRepoPreparing || !learnGitRepoReady || learnGitRepoBusy) return;
+  const question = String(learnGitRepoInputEl?.value || "").trim();
+  if (!question) return;
+  const generation = learnGitRepoGeneration;
+  const isCurrent = () => generation === learnGitRepoGeneration;
+  const reset = learnGitRepoFresh;
+  learnGitRepoFresh = false;
+  learnGitRepoBusy = true;
+  if (learnGitRepoInputEl) learnGitRepoInputEl.value = "";
+  if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
+  learnGitRepoAppendUser(question);
+  const message = learnGitRepoAppendAssistant();
+  learnGitRepoScrollToBottom();
+  const controller = new AbortController();
+  learnGitRepoController = controller;
+
+  const handlers = {
+    delta: (data) => {
+      if (!isCurrent() || !message) return;
+      message.thinking = false;
+      message.text += String(data?.text || "");
+      scheduleLearnGitRepoRender(message);
+    },
+    reset: () => {
+      if (!isCurrent() || !message) return;
+      message.text = "";
+      message.error = "";
+      scheduleLearnGitRepoRender(message);
+    },
+    error: (data) => {
+      if (!isCurrent() || !message) return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = data?.message || "Unknown server error.";
+      scheduleLearnGitRepoRender(message);
+    },
+    done: () => {
+      if (!isCurrent() || !message) return;
+      message.thinking = false;
+      message.streaming = false;
+      learnGitRepoRenderMessage(message);
+    },
+  };
+
+  streamSSE(
+    "/api/learn_git_repo_chat",
+    { url: learnGitRepoUrl, question, reset },
+    handlers,
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError" || !message) return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      learnGitRepoRenderMessage(message);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (learnGitRepoController === controller) {
+        learnGitRepoController = null;
+      }
+      learnGitRepoBusy = false;
+      if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
+      learnGitRepoInputEl?.focus({ preventScroll: true });
+    });
+}
+
+learnGitRepoSendEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  sendLearnGitRepoMessage();
+});
+learnGitRepoInputEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  sendLearnGitRepoMessage();
+});
+learnGitRepoCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  closeChatModal();
+});
+learnGitRepoMessagesEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  const messageEl = wordEl.closest(".video-chat-msg.assistant");
+  const message = messageEl?._learnGitRepoMessage;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    message?.text || "",
+    wordEl
+  );
+});
+
+/* ------------------------------------------------------------------ *
  *  Code Review Graph
  *
  *  /code_review_graph first opens a server-backed folder chooser. After a
@@ -28255,6 +28603,7 @@ function closeChatModal() {
   }
   resetPdfChatHistoryState();
   if (panel === rustUniversityEl) resetRustUniversityChat();
+  if (panel === learnGitRepoEl) resetLearnGitRepoChat();
   if (panel === crgChatEl) resetCodeReviewGraphChat();
   if (panel === localRadioEl) resetLocalRadioStation();
   chatModalEl.hidden = true;
@@ -30075,6 +30424,26 @@ function submitText(text, fromChoice = false) {
   // sending anything to the main chat.
   if (!fromChoice && /^\/rust_university(?:\s|$)/i.test(question)) {
     openRustUniversityModal();
+    if (requestTab) requestTab.busy = false;
+    inputEl.value = "";
+    syncInputDisplay();
+    vim.lastValue = "";
+    vim.undo = [];
+    vim.anchor = null;
+    hideCompletion();
+    hideNewsSourcePicker();
+    setMode("insert", { moveCaret: false });
+    return;
+  }
+  // /learn_git_repo clones and indexes a repository, then opens its own
+  // scoped chat modal. The command does not go to the main chat.
+  if (!fromChoice && /^\/learn_git_repo(?:\s|$)/i.test(question)) {
+    const repoUrl = question.replace(/^\/learn_git_repo\b/i, "").trim();
+    if (!repoUrl) {
+      toast("Usage: /learn_git_repo <git_repo_url>");
+    } else {
+      openLearnGitRepoModal(repoUrl);
+    }
     if (requestTab) requestTab.busy = false;
     inputEl.value = "";
     syncInputDisplay();

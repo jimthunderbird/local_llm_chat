@@ -224,6 +224,7 @@ from server_parts.programming_docs import *  # noqa: F401,F403
 from server_parts.conversation import *  # noqa: F401,F403
 from server_parts.answer import *  # noqa: F401,F403
 from server_parts.article import *  # noqa: F401,F403
+from server_parts.learn_git_repo import *  # noqa: F401,F403
 from server_parts.library import *  # noqa: F401,F403
 from server_parts.directory_anthem import *  # noqa: F401,F403
 from server_parts.directory_uhc import *  # noqa: F401,F403
@@ -257,6 +258,7 @@ from server_parts.handler_web_fetch_mcp import HandlerWebFetchMCPMixin
 from server_parts.handler_code_review_graph import HandlerCodeReviewGraphMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
+from server_parts.handler_learn_git_repo import HandlerLearnGitRepoMixin
 from server_parts.article import _iterative_paragraph_chunks
 from server_parts.tts import _keepalive_watchdog, _prewarm_tts
 
@@ -290,6 +292,7 @@ class ChatRequestHandler(
     HandlerCodeReviewGraphMixin,
     HandlerSatMixin,
     HandlerSystemDesignMixin,
+    HandlerLearnGitRepoMixin,
     BaseHTTPRequestHandler,
 ):
     """One HTTP handler per request; SSE responses stream from Ollama."""

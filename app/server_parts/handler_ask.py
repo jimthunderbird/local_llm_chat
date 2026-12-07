@@ -1132,6 +1132,7 @@ class HandlerAskMixin:
                         state.news_id is not None
                         or state.transcript is not None
                         or state.pdf_name is not None
+                        or state.git_repo_url is not None
                     ):
                         # The scoped corpus is small and there is no BM25
                         # match. Answer from its reading-order text rather
@@ -1250,12 +1251,16 @@ class HandlerAskMixin:
             f"article {state.article_path!r}"
             if article_mode
             else (
+                f"git repository {state.git_repo_title or state.git_repo_url!r}"
+                if state.git_repo_url is not None
+                else (
                 f"PDF book {state.pdf_name!r}"
                 if state.pdf_name is not None
                 else (
                     f"transcript {state.transcript!r}"
                     if state.transcript is not None
                     else "global corpus"
+                )
                 )
             )
         )
@@ -1600,6 +1605,16 @@ class HandlerAskMixin:
                 message = (
                     "I could not produce an answer from this learned story. "
                     "Try rephrasing the question or learning the article again."
+                )
+                self._sse_text("delta", message)
+                response = message
+                sources = []
+                stats = dict(stats or {})
+            elif state.git_repo_url is not None:
+                message = (
+                    "I could not produce an answer from this repository. "
+                    "Try rephrasing the question or learning the repository "
+                    "again."
                 )
                 self._sse_text("delta", message)
                 response = message

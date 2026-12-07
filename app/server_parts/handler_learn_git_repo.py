@@ -1,0 +1,115 @@
+"""HTTP command and modal handlers for /learn_git_repo."""
+
+from __future__ import annotations
+
+from .core import *
+from .retrieval import ClientDisconnected
+from .learn_git_repo import (
+    forget_git_repo_chat_state,
+    get_git_repo_chat_state,
+    git_repo_title,
+    normalize_git_repo_url,
+    prepare_git_repo,
+)
+
+
+class HandlerLearnGitRepoMixin:
+    def _handle_learn_git_repo_prepare(
+        self, url: str, refresh: bool = False
+    ) -> None:
+        """Clone and index one repository, streaming progress to the modal."""
+        try:
+            normalized = normalize_git_repo_url(url)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._begin_sse()
+        try:
+            self._sse(
+                "meta",
+                {
+                    "url": normalized,
+                    "title": git_repo_title(normalized),
+                    "refresh": bool(refresh),
+                },
+            )
+            meta = prepare_git_repo(
+                normalized,
+                refresh=refresh,
+                on_log=lambda text: self._sse_text("log", text),
+            )
+            self._sse("ready", meta)
+            self._sse("done", meta)
+        except ClientDisconnected:
+            return
+        except Exception as exc:
+            try:
+                self._sse(
+                    "error",
+                    {
+                        "message": (
+                            "Could not learn this repository: "
+                            f"{exc}"
+                        )
+                    },
+                )
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
+    def _handle_learn_git_repo_chat(
+        self, url: str, question: str, reset: bool = False
+    ) -> None:
+        """Stream one answer scoped to a learned repository."""
+        try:
+            session = get_git_repo_chat_state(url)
+        except (RuntimeError, ValueError) as exc:
+            self._begin_sse()
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+            return
+
+        previous_state = self.state
+        self.state = session
+        try:
+            with session.lock:
+                if reset:
+                    session.reset_conversation()
+                    session.cache.clear()
+                    session.latest_answer = None
+                    session.latest_sources = []
+                    session.latest_benchmark = None
+                self._begin_sse()
+                try:
+                    self._sse("meta", session.snapshot())
+                    self._run_question(question)
+                    self._sse(
+                        "done",
+                        {
+                            "state": session.snapshot(),
+                            "benchmark": (
+                                chat.format_benchmark_line(
+                                    session.latest_benchmark
+                                )
+                                if session.latest_benchmark is not None
+                                else ""
+                            ),
+                        },
+                    )
+                except ClientDisconnected:
+                    pass
+                except Exception as exc:
+                    try:
+                        self._sse("error", {"message": str(exc)})
+                        self._sse("done", {"state": session.snapshot()})
+                    except ClientDisconnected:
+                        pass
+        finally:
+            self.state = previous_state
+
+    def _handle_learn_git_repo_close(self, url: str) -> None:
+        forget_git_repo_chat_state(url)
+        self._send_json({"closed": True, "url": url})

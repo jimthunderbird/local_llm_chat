@@ -54,6 +54,7 @@ COMMAND_ARGUMENTS = {
     "/write_a_book",
     "/settings",
     "/system_design_and_architecture",
+    "/learn_git_repo",
 }
 
 # Subcommands grouped under /gutenberg and /openlibrary.
