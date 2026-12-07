@@ -126,6 +126,7 @@ WEB_COMMANDS = {
     "/howstuffworks": "search HowStuffWorks articles by keywords: /howstuffworks <keywords>",
     "/wikivoyage": "search Wikivoyage destinations by keywords: /wikivoyage <keywords>",
     "/map": "geocode a location with OpenStreetMap and list nearby Wikipedia articles: /map <location>",
+    "/windy_web_cam": "show nearby live webcams from Windy in a popup player: /windy_web_cam <latitude,longitude> or /windy_web_cam <address>",
     "/game": "play a map explorer game: /game lists the games; /game <game_name> starts one",
     "/travel_on_the_globe": "open an interactive 3D globe with every UN member country marked; drag to rotate, scroll to zoom, and click a country",
     "/medium": "list the latest stories from the Medium author in ~/.medium/username (optionally /medium [count])",

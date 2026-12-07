@@ -4121,6 +4121,155 @@
     white-space: nowrap;
   }
   .video-realtime-segment.is-active .video-realtime-time { color: var(--accent); }
+  .windy-webcam-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: #101b26;
+    border: 1px solid #223344;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .windy-webcam-panel[hidden] { display: none; }
+  .windy-webcam-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #223344;
+  }
+  .windy-webcam-head-main { flex: 1; min-width: 0; }
+  .windy-webcam-title {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .windy-webcam-meta {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  .windy-webcam-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .windy-webcam-actions button,
+  .windy-webcam-actions a {
+    border: 1px solid #2b4054;
+    border-radius: 5px;
+    background: #142333;
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.2;
+    padding: 5px 8px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .windy-webcam-actions button:hover,
+  .windy-webcam-actions a:hover {
+    border-color: var(--accent-2);
+    color: var(--text);
+  }
+  .windy-webcam-status {
+    padding: 7px 12px;
+    border-bottom: 1px solid #223344;
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .windy-webcam-status[hidden] { display: none; }
+  .windy-webcam-status.is-error { color: var(--warn); }
+  .windy-webcam-body {
+    display: flex;
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+    padding: 10px;
+  }
+  .windy-webcam-frame {
+    flex: 1 1 auto;
+    min-width: 0;
+    aspect-ratio: 16 / 9;
+    max-height: min(60vh, 520px);
+    background: #05090d;
+    border: 1px solid #223344;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .windy-webcam-frame iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+  .windy-webcam-list {
+    flex: 0 0 270px;
+    width: 270px;
+    max-height: min(60vh, 520px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .windy-webcam-item {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    width: 100%;
+    border: 1px solid #223344;
+    border-radius: 6px;
+    background: #0d1822;
+    color: var(--dim);
+    padding: 7px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .windy-webcam-item:hover { border-color: #3a5c77; color: var(--text); }
+  .windy-webcam-item.is-active {
+    border-color: var(--accent-2);
+    background: #16283a;
+    color: var(--text);
+  }
+  .windy-webcam-thumb {
+    flex: 0 0 84px;
+    width: 84px;
+    height: 47px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: #05090d;
+  }
+  .windy-webcam-item-text { min-width: 0; }
+  .windy-webcam-item-title {
+    font-size: 11.5px;
+    line-height: 1.35;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .windy-webcam-item-sub {
+    margin-top: 3px;
+    color: var(--dim);
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+  .chat-modal-conversation > .windy-webcam-panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  @media (max-width: 760px) {
+    .windy-webcam-body { flex-direction: column; }
+    .windy-webcam-list { flex: 1 1 auto; width: auto; max-height: 30vh; }
+    .windy-webcam-frame { max-height: 35vh; }
+  }
   .video-chat {
     display: flex;
     flex-direction: column;
@@ -7153,6 +7302,28 @@
   </div>
 </div>
 
+<div id="windy-webcam-panel" class="windy-webcam-panel" hidden>
+  <div class="windy-webcam-head">
+    <div class="windy-webcam-head-main">
+      <div id="windy-webcam-title" class="windy-webcam-title">Windy Webcam</div>
+      <div id="windy-webcam-meta" class="windy-webcam-meta"></div>
+    </div>
+    <div class="windy-webcam-actions">
+      <button id="windy-webcam-refresh" type="button">Refresh</button>
+      <a id="windy-webcam-detail" href="#" target="_blank" rel="noopener">Open on Windy</a>
+    </div>
+  </div>
+  <div id="windy-webcam-status" class="windy-webcam-status" hidden></div>
+  <div class="windy-webcam-body">
+    <div class="windy-webcam-frame">
+      <iframe id="windy-webcam-frame" title="Windy webcam player"
+              allow="autoplay; fullscreen; picture-in-picture"
+              referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </div>
+    <div id="windy-webcam-list" class="windy-webcam-list"></div>
+  </div>
+</div>
+
 <div id="chat-modal" hidden>
   <div class="chat-modal-card" role="dialog" aria-modal="true" aria-labelledby="chat-modal-title">
     <div class="chat-modal-head">
@@ -7670,6 +7841,14 @@ const learnGitRepoMessagesEl = $("#learn-git-repo-messages");
 const learnGitRepoInputEl = $("#learn-git-repo-input");
 const learnGitRepoSendEl = $("#learn-git-repo-send");
 const learnGitRepoCloseEl = $("#learn-git-repo-close");
+const windyWebcamPanelEl = $("#windy-webcam-panel");
+const windyWebcamTitleEl = $("#windy-webcam-title");
+const windyWebcamMetaEl = $("#windy-webcam-meta");
+const windyWebcamStatusEl = $("#windy-webcam-status");
+const windyWebcamFrameEl = $("#windy-webcam-frame");
+const windyWebcamListEl = $("#windy-webcam-list");
+const windyWebcamRefreshEl = $("#windy-webcam-refresh");
+const windyWebcamDetailEl = $("#windy-webcam-detail");
 const crgChooserEl = $("#crg-chooser");
 const crgChooserCloseEl = $("#crg-chooser-close");
 const crgPathInputEl = $("#crg-path-input");
@@ -20475,6 +20654,178 @@ rustUniversityMessagesEl?.addEventListener("click", (event) => {
 });
 
 /* ------------------------------------------------------------------ *
+ *  /windy_web_cam live webcam modal
+ * ------------------------------------------------------------------ */
+let windyWebcamData = null;
+let windyWebcamSelectedId = "";
+let windyWebcamController = null;
+
+function windyWebcamSetStatus(text, isError = false) {
+  if (!windyWebcamStatusEl) return;
+  const value = String(text || "").trim();
+  windyWebcamStatusEl.hidden = !value;
+  windyWebcamStatusEl.textContent = value;
+  windyWebcamStatusEl.classList.toggle("is-error", Boolean(isError));
+}
+
+function windyWebcamItemMeta(item) {
+  const place = [item.city, item.region, item.country].filter(Boolean).join(", ");
+  const status = item.status ? item.status : "unknown";
+  const distance = Number.isFinite(item.distance_km)
+    ? `${item.distance_km.toFixed(1)} km`
+    : "";
+  return [place, status, distance].filter(Boolean).join(" · ");
+}
+
+function windyWebcamRenderList(webcams) {
+  if (!windyWebcamListEl) return;
+  windyWebcamListEl.textContent = "";
+  for (const item of webcams) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "windy-webcam-item";
+    button.classList.toggle("is-active", item.id === windyWebcamSelectedId);
+    if (item.preview) {
+      const image = document.createElement("img");
+      image.className = "windy-webcam-thumb";
+      image.src = item.preview;
+      image.alt = "";
+      image.loading = "lazy";
+      button.appendChild(image);
+    }
+    const text = document.createElement("div");
+    text.className = "windy-webcam-item-text";
+    const title = document.createElement("div");
+    title.className = "windy-webcam-item-title";
+    title.textContent = item.title || "Webcam";
+    const sub = document.createElement("div");
+    sub.className = "windy-webcam-item-sub";
+    sub.textContent = windyWebcamItemMeta(item);
+    text.append(title, sub);
+    button.appendChild(text);
+    button.addEventListener("click", () => windyWebcamSelect(item.id));
+    windyWebcamListEl.appendChild(button);
+  }
+}
+
+function windyWebcamSelect(id) {
+  const data = windyWebcamData;
+  if (!data) return;
+  const webcams = Array.isArray(data.webcams) ? data.webcams : [];
+  const item = webcams.find((candidate) => candidate.id === String(id));
+  if (!item) return;
+  windyWebcamSelectedId = item.id;
+  if (windyWebcamFrameEl) {
+    windyWebcamFrameEl.src = item.player || "about:blank";
+  }
+  if (windyWebcamTitleEl) {
+    windyWebcamTitleEl.textContent = item.title || "Windy Webcam";
+  }
+  if (windyWebcamDetailEl) {
+    windyWebcamDetailEl.href = item.detail_url || "#";
+    windyWebcamDetailEl.hidden = !item.detail_url;
+  }
+  const place = [item.city, item.region, item.country].filter(Boolean).join(", ");
+  const bits = [
+    place,
+    item.status ? `status: ${item.status}` : "",
+    Number.isFinite(item.distance_km) ? `${item.distance_km.toFixed(1)} km away` : "",
+    item.last_updated ? `updated ${item.last_updated.replace("T", " ").replace(".000Z", " UTC")}` : "",
+  ].filter(Boolean);
+  if (windyWebcamMetaEl) windyWebcamMetaEl.textContent = bits.join(" · ");
+  windyWebcamSetStatus(
+    item.player ? "" : "This webcam has no embeddable player.",
+    !item.player
+  );
+  windyWebcamRenderList(webcams);
+}
+
+function windyWebcamRender(data) {
+  windyWebcamData = data || {};
+  const webcams = Array.isArray(windyWebcamData.webcams)
+    ? windyWebcamData.webcams
+    : [];
+  const place = String(windyWebcamData.display_name || windyWebcamData.query || "Windy Webcam");
+  const radius = Number(windyWebcamData.radius_km) || 0;
+  const total = Number(windyWebcamData.total) || webcams.length;
+  if (windyWebcamTitleEl) windyWebcamTitleEl.textContent = place;
+  if (windyWebcamMetaEl) {
+    windyWebcamMetaEl.textContent = [
+      radius ? `within ${radius} km` : "",
+      `${total} webcam${total === 1 ? "" : "s"}`,
+    ].filter(Boolean).join(" · ");
+  }
+  if (windyWebcamDetailEl) {
+    windyWebcamDetailEl.href = "#";
+    windyWebcamDetailEl.hidden = true;
+  }
+  windyWebcamListEl?.replaceChildren();
+  windyWebcamSelectedId = "";
+  if (!windyWebcamFrameEl) return;
+  windyWebcamFrameEl.src = "about:blank";
+  if (!webcams.length) {
+    windyWebcamSetStatus(
+      `No webcams were found near ${place}.`, true
+    );
+    return;
+  }
+  const first = webcams.find((item) => item.status === "active") || webcams[0];
+  windyWebcamSelect(first.id);
+}
+
+function openWindyWebcamModal(data) {
+  if (!windyWebcamPanelEl) return;
+  openChatModal(windyWebcamPanelEl, "Windy Webcam", String(data?.display_name || data?.query || ""));
+  windyWebcamRender(data);
+}
+
+function resetWindyWebcamPanel() {
+  if (windyWebcamController) {
+    windyWebcamController.abort();
+    windyWebcamController = null;
+  }
+  windyWebcamData = null;
+  windyWebcamSelectedId = "";
+  if (windyWebcamFrameEl) windyWebcamFrameEl.src = "about:blank";
+  windyWebcamListEl?.replaceChildren();
+  windyWebcamSetStatus("");
+}
+
+function refreshWindyWebcam() {
+  const query = String(windyWebcamData?.query || "").trim();
+  if (!query) return;
+  windyWebcamSetStatus("Refreshing webcams…");
+  windyWebcamController?.abort();
+  const controller = new AbortController();
+  windyWebcamController = controller;
+  fetch(`/api/windy_webcam?q=${encodeURIComponent(query)}`, {
+    signal: controller.signal,
+    headers: { Accept: "application/json" },
+  })
+    .then(async (response) => {
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.error || `HTTP ${response.status}`);
+      }
+      windyWebcamRender(payload);
+    })
+    .catch((error) => {
+      if (error?.name === "AbortError") return;
+      windyWebcamSetStatus(error?.message || String(error), true);
+    })
+    .finally(() => {
+      if (windyWebcamController === controller) {
+        windyWebcamController = null;
+      }
+    });
+}
+
+windyWebcamRefreshEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  refreshWindyWebcam();
+});
+
+/* ------------------------------------------------------------------ *
  *  /learn_git_repo repository chat
  *
  *  The command shallow-clones a remote repository (or uses a local git
@@ -28611,6 +28962,7 @@ function closeChatModal() {
   resetPdfChatHistoryState();
   if (panel === rustUniversityEl) resetRustUniversityChat();
   if (panel === learnGitRepoEl) resetLearnGitRepoChat();
+  if (panel === windyWebcamPanelEl) resetWindyWebcamPanel();
   if (panel === crgChatEl) resetCodeReviewGraphChat();
   if (panel === localRadioEl) resetLocalRadioStation();
   chatModalEl.hidden = true;
@@ -30825,6 +31177,7 @@ function submitText(text, fromChoice = false) {
       }
       if (data?.type === "start" && data.start) openGameModal(data);
     },
+    windy_webcam: (data) => openWindyWebcamModal(data || {}),
     news: (data) => addNewsEvent(entry, data || {}),
     changelog: (data) => addChangelogEvent(entry, data || {}),
     system_design: (data) => {

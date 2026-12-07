@@ -55,6 +55,7 @@ COMMAND_ARGUMENTS = {
     "/settings",
     "/system_design_and_architecture",
     "/learn_git_repo",
+    "/windy_web_cam",
 }
 
 # Subcommands grouped under /gutenberg and /openlibrary.

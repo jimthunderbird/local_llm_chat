@@ -1753,6 +1753,8 @@ class HandlerAskMixin:
             self._command_wikivoyage(argument)
         elif name == "/map":
             self._command_map(argument)
+        elif name == "/windy_web_cam":
+            self._command_windy_web_cam(argument)
         elif name == "/game":
             self._command_game(argument)
         elif name == "/medium":

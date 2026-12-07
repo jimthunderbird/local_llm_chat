@@ -1,0 +1,29 @@
+knowledge {
+  To use the Windy Webcams API v3, generate a Webcams-specific API key at api.windy.com and pass it in the x-windy-api-key request header. Query the GET /webcams/api/v3/webcams endpoint with filters like nearby={lat},{lon},{radius}, bbox, categories, or countries, and add include=images,player,location,urls to retrieve preview snapshots, embeddable live or timelapse players, and coordinates. You can also fetch a single camera via /webcams/{webcamId} or map-ready groupings via /map/clusters. Because free-tier image URLs use tokens that expire after 10 minutes and return HTTP 401 afterward, query the endpoint dynamically on load rather than caching URLs long-term.
+}
+
+spec {
+  windy_web_cam_api_key: {directory_of_this_prompt}/../.chat/windy_web_cam/api_key
+  command: /windy_web_cam
+  usage:
+  - /windy_web_cam <latitude,longitude>
+  - /windy_web_cam <address>
+  behavior:
+  - resolves an address with OpenStreetMap Nominatim
+  - queries GET https://api.windy.com/webcams/api/v3/webcams with the
+    x-windy-api-key header, nearby={lat},{lon},{radius_km}, and
+    include=images,player,location,urls
+  - opens a popup modal with the embeddable Windy player, preview thumbnails,
+    camera status, and a Refresh button
+  - queries the API again on refresh/load instead of caching expiring image or
+    player URLs long-term
+}
+
+restriction: after each task is completed, update {spec}
+
+task (completed) {
+  - {spec.command} usage:
+    - {spec.command} latitude,longtitude
+    - {spec.command} address
+  - enter the {spec.command} is enter, display the webcamp video in a popup modal
+}

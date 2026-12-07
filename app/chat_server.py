@@ -259,6 +259,7 @@ from server_parts.handler_code_review_graph import HandlerCodeReviewGraphMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
 from server_parts.handler_learn_git_repo import HandlerLearnGitRepoMixin
+from server_parts.handler_windy_webcam import HandlerWindyWebcamMixin
 from server_parts.article import _iterative_paragraph_chunks
 from server_parts.tts import _keepalive_watchdog, _prewarm_tts
 
@@ -293,6 +294,7 @@ class ChatRequestHandler(
     HandlerSatMixin,
     HandlerSystemDesignMixin,
     HandlerLearnGitRepoMixin,
+    HandlerWindyWebcamMixin,
     BaseHTTPRequestHandler,
 ):
     """One HTTP handler per request; SSE responses stream from Ollama."""

@@ -542,6 +542,14 @@ class HandlerCoreMixin:
                 return
             self._send_json({"items": items})
             return
+        if path == "/api/windy_webcam":
+            params = parse_qs(parsed.query)
+            query = " ".join((params.get("q") or [""])[0].split())
+            if not query:
+                self._send_error_json("Missing webcam query", 400)
+                return
+            self._handle_windy_webcam_lookup(query)
+            return
         if path == "/api/map_restaurants":
             params = parse_qs(parsed.query)
             try:
