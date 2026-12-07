@@ -4243,6 +4243,11 @@
     object-fit: cover;
     background: #05090d;
   }
+  .windy-webcam-game-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 6px;
+  }
   .windy-webcam-item-text { min-width: 0; }
   .windy-webcam-item-title {
     font-size: 11.5px;
@@ -11319,6 +11324,12 @@ function makeNewsItem(entry, data) {
     mapVideosFetched: false,
     mapVideosError: "",
     mapVideosHasMore: false,
+    // Explorer place modals show nearby Windy webcams before the YouTube list.
+    windyWebcams: [],
+    windyWebcamData: null,
+    windyWebcamsLoading: false,
+    windyWebcamsFetched: false,
+    windyWebcamsError: "",
     // Explorer place modals list Google News stories for the reverse-geocoded
     // place name after the YouTube list. The stories are loaded lazily and
     // each card opens in the normal /news detail modal so its body streams in.
@@ -20773,10 +20784,11 @@ function windyWebcamRender(data) {
   windyWebcamSelect(first.id);
 }
 
-function openWindyWebcamModal(data) {
+function openWindyWebcamModal(data, selectedId = "") {
   if (!windyWebcamPanelEl) return;
   openChatModal(windyWebcamPanelEl, "Windy Webcam", String(data?.display_name || data?.query || ""));
   windyWebcamRender(data);
+  if (selectedId) windyWebcamSelect(selectedId);
 }
 
 function resetWindyWebcamPanel() {
@@ -25625,6 +25637,7 @@ function renderNewsModal(item) {
   renderOsmDetails(item);
   renderYelpDetails(item);
   renderMapPlaceLocation(item);
+  renderGamePlaceWebcams(item);
   renderMapVideos(item);
   renderGamePlaceLocalNews(item);
   renderGamePlaceProperties(item);
@@ -26359,6 +26372,7 @@ function openNewsModal(item, options = {}) {
     ensureGamePlaceNews(item);
     ensureGamePlaceWebSearch(item);
     ensureGamePlaceProperties(item);
+    ensureGamePlaceWebcams(item);
   }
   if (item.osm) ensureOsmDetails(item);
   if (item.yelp) ensureYelpDetails(item);
@@ -27891,6 +27905,145 @@ function renderYelpDetails(item) {
       link.textContent = "Open on Yelp ↗";
       section.appendChild(link);
     }
+  }
+
+  newsBodyEl.appendChild(section);
+}
+
+/* Explorer place modals show nearby Windy webcams before the YouTube list.
+ * The section fetches the same /api/windy_webcam data used by the command and
+ * opens the full webcam player modal when a camera is selected. */
+function ensureGamePlaceWebcams(item) {
+  if (!item || String(item.articleApi || "") !== "/api/game_place") return;
+  if (item.windyWebcamsFetched || item.windyWebcamsLoading) return;
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+
+  item.windyWebcamsLoading = true;
+  item.windyWebcamsError = "";
+  if (newsItem === item) renderNewsModal(item);
+  const params = new URLSearchParams({
+    q: `${latitude.toFixed(6)},${longitude.toFixed(6)}`,
+  });
+  fetch(`/api/windy_webcam?${params.toString()}`, { cache: "no-store" })
+    .then((response) => response.json().then((data) => {
+      if (!response.ok) {
+        throw new Error(data?.error || `HTTP ${response.status}`);
+      }
+      return data;
+    }))
+    .then((data) => {
+      item.windyWebcamsFetched = true;
+      item.windyWebcamData = data;
+      item.windyWebcams = Array.isArray(data?.webcams) ? data.webcams : [];
+    })
+    .catch((error) => {
+      item.windyWebcamsError = error?.message || String(error);
+    })
+    .finally(() => {
+      item.windyWebcamsLoading = false;
+      if (newsItem === item) renderNewsModal(item);
+    });
+}
+
+function renderGamePlaceWebcams(item) {
+  if (!item || String(item.articleApi || "") !== "/api/game_place") return;
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+
+  const webcams = Array.isArray(item.windyWebcams) ? item.windyWebcams : [];
+  const section = document.createElement("section");
+  section.className = "video-results map-videos map-windy-webcams";
+  const head = document.createElement("div");
+  head.className = "video-list-head";
+  const label = document.createElement("span");
+  label.textContent = "Windy Web Cam";
+  const note = document.createElement("span");
+  note.className = "video-list-note";
+  if (item.windyWebcamsError) {
+    note.textContent = "not loaded";
+  } else if (item.windyWebcamsLoading) {
+    note.textContent = "searching…";
+  } else if (item.windyWebcamsFetched) {
+    const count = webcams.length;
+    note.textContent = count
+      ? `${count} webcam${count === 1 ? "" : "s"}`
+      : "no webcams";
+  } else {
+    note.textContent = "near this place";
+  }
+  head.appendChild(label);
+  head.appendChild(note);
+  section.appendChild(head);
+
+  if (item.windyWebcamsError) {
+    const error = document.createElement("div");
+    error.className = "video-more-error";
+    error.textContent = item.windyWebcamsError;
+    section.appendChild(error);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "video-more-btn";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      item.windyWebcamsFetched = false;
+      item.windyWebcamsError = "";
+      item.windyWebcams = [];
+      ensureGamePlaceWebcams(item);
+    });
+    section.appendChild(retry);
+  } else if (item.windyWebcamsLoading) {
+    const loading = document.createElement("div");
+    loading.className = "news-loading";
+    loading.textContent = "Searching Windy for nearby webcams…";
+    section.appendChild(loading);
+  } else if (webcams.length) {
+    const list = document.createElement("div");
+    list.className = "windy-webcam-game-list";
+    for (const webcam of webcams) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "windy-webcam-item";
+      if (webcam.preview) {
+        const image = document.createElement("img");
+        image.className = "windy-webcam-thumb";
+        image.src = webcam.preview;
+        image.alt = "";
+        image.loading = "lazy";
+        image.referrerPolicy = "no-referrer";
+        image.addEventListener("error", () => image.remove(), { once: true });
+        button.appendChild(image);
+      }
+      const text = document.createElement("div");
+      text.className = "windy-webcam-item-text";
+      const title = document.createElement("div");
+      title.className = "windy-webcam-item-title";
+      title.textContent = webcam.title || "Webcam";
+      const sub = document.createElement("div");
+      sub.className = "windy-webcam-item-sub";
+      sub.textContent = windyWebcamItemMeta(webcam);
+      text.append(title, sub);
+      button.appendChild(text);
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openWindyWebcamModal(
+          item.windyWebcamData || { webcams: [webcam] },
+          webcam.id
+        );
+      });
+      list.appendChild(button);
+    }
+    section.appendChild(list);
+  } else if (item.windyWebcamsFetched) {
+    const empty = document.createElement("div");
+    empty.className = "map-yelp-note-body";
+    empty.textContent = "No Windy webcams were found near this place.";
+    section.appendChild(empty);
   }
 
   newsBodyEl.appendChild(section);
