@@ -20477,8 +20477,9 @@ rustUniversityMessagesEl?.addEventListener("click", (event) => {
 /* ------------------------------------------------------------------ *
  *  /learn_git_repo repository chat
  *
- *  The command clones and indexes a remote repository on the server, then
- *  opens this modal. Answers are scoped to the repository's text pages.
+ *  The command shallow-clones a remote repository (or uses a local git
+ *  directory in place), then opens this modal. Answers come from pi reading
+ *  the repository directly.
  * ------------------------------------------------------------------ */
 let learnGitRepoUrl = "";
 let learnGitRepoController = null;
@@ -20487,6 +20488,7 @@ let learnGitRepoPreparing = false;
 let learnGitRepoReady = false;
 let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
+let learnGitRepoIsLocal = false;
 
 function learnGitRepoClearMessages() {
   if (!learnGitRepoMessagesEl) return;
@@ -20494,7 +20496,7 @@ function learnGitRepoClearMessages() {
   const empty = document.createElement("div");
   empty.className = "video-chat-empty";
   empty.textContent =
-    "Ask a question and the answer will be grounded in this repository's text files.";
+    "Ask a question and pi will read this repository directly.";
   learnGitRepoMessagesEl.appendChild(empty);
 }
 
@@ -20585,6 +20587,7 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoPreparing = false;
   learnGitRepoReady = false;
   learnGitRepoFresh = true;
+  learnGitRepoIsLocal = false;
   if (learnGitRepoInputEl) {
     learnGitRepoInputEl.value = "";
     learnGitRepoInputEl.disabled = true;
@@ -20604,7 +20607,7 @@ function learnGitRepoPrepare() {
   learnGitRepoReady = false;
   if (learnGitRepoInputEl) learnGitRepoInputEl.disabled = true;
   if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
-  learnGitRepoSetStatus("Cloning and indexing the repository…");
+  learnGitRepoSetStatus("Preparing the repository…");
   const controller = new AbortController();
   learnGitRepoController = controller;
   streamSSE(
@@ -20613,6 +20616,12 @@ function learnGitRepoPrepare() {
     {
       meta: (data) => {
         if (!isCurrent()) return;
+        learnGitRepoIsLocal = Boolean(data?.local);
+        learnGitRepoSetStatus(
+          learnGitRepoIsLocal
+            ? "Opening the local repository…"
+            : "Cloning the repository…"
+        );
         if (data?.title && learnGitRepoTitleEl) {
           learnGitRepoTitleEl.textContent = String(data.title);
         }
@@ -20625,18 +20634,16 @@ function learnGitRepoPrepare() {
       ready: (data) => {
         if (!isCurrent()) return;
         const title = String(data?.title || learnGitRepoUrl);
-        const files = Number(data?.file_count) || 0;
-        const chunks = Number(data?.chunk_count) || 0;
+        const local = Boolean(data?.local ?? learnGitRepoIsLocal);
         const commit = String(data?.commit || "").trim();
         const meta = [
-          `${files} file${files === 1 ? "" : "s"}`,
-          `${chunks} chunk${chunks === 1 ? "" : "s"}`,
+          local ? "local repository" : "remote clone",
           commit ? `commit ${commit}` : "",
         ].filter(Boolean).join(" · ");
         if (learnGitRepoTitleEl) learnGitRepoTitleEl.textContent = title;
         openChatModal(learnGitRepoEl, title, meta);
         learnGitRepoSetStatus(
-          "Ready. Questions are answered from this repository only."
+          "Ready. pi answers from this repository only."
         );
       },
       done: (data) => {
@@ -20678,7 +20685,7 @@ function openLearnGitRepoModal(url) {
   resetLearnGitRepoChat();
   learnGitRepoUrl = String(url || "").trim();
   if (!learnGitRepoUrl) {
-    toast("Usage: /learn_git_repo <git_repo_url>");
+    toast("Usage: /learn_git_repo <git_repo_url_or_path>");
     return;
   }
   if (learnGitRepoTitleEl) learnGitRepoTitleEl.textContent = "Git Repository";
@@ -30435,12 +30442,12 @@ function submitText(text, fromChoice = false) {
     setMode("insert", { moveCaret: false });
     return;
   }
-  // /learn_git_repo clones and indexes a repository, then opens its own
+  // /learn_git_repo opens its own modal and answers from pi inside the repo.
   // scoped chat modal. The command does not go to the main chat.
   if (!fromChoice && /^\/learn_git_repo(?:\s|$)/i.test(question)) {
     const repoUrl = question.replace(/^\/learn_git_repo\b/i, "").trim();
     if (!repoUrl) {
-      toast("Usage: /learn_git_repo <git_repo_url>");
+      toast("Usage: /learn_git_repo <git_repo_url_or_path>");
     } else {
       openLearnGitRepoModal(repoUrl);
     }

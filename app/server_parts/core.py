@@ -140,7 +140,7 @@ WEB_COMMANDS = {
     "/mathtutor": "upload Microsoft Word test papers and practice similar math problems with detailed answers",
     "/changelog": "list completed-task summaries from .logs (newest first); click one to read it",
     "/system_design_and_architecture": "read the English System Design and Architecture chapters from puncsky/system-design-and-architecture; /system_design_and_architecture off returns to the main chat",
-    "/learn_git_repo": "learn a remote git repository and open a chat modal grounded in all of its text pages and subdirectories: /learn_git_repo <git_repo_url>",
+    "/learn_git_repo": "open a chat modal and answer questions by running pi inside a remote git repository or a local git directory: /learn_git_repo <git_repo_url_or_path>",
     "/stackoverflow": "search Stack Overflow: /stackoverflow tag <tag> or /stackoverflow search <keywords>",
     "/reddit": "search Reddit posts by keywords: /reddit <keywords>; also searches related subreddits; click a post to read it",
     "/tablelog": "japan food and restaurant guide for travelers - search Tabelog restaurant pages by keywords: /tablelog <keywords>",

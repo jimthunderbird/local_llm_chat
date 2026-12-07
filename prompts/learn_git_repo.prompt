@@ -1,18 +1,19 @@
 spec {
-  command: /learn_git_repo <git_repo_url>
+  command: /learn_git_repo <git_repo_url_or_local_path>
   behavior:
-  - clones a shallow copy of the repository under .chat/git_repos/<repo_id>/repo
-  - indexes every readable text file (Markdown, source, configuration, and other
-    text pages) in every subdirectory, plus a repository overview chunk
-  - opens a dedicated chat modal; questions are streamed from
-    `pi --model ornith-1.5:35b <question>` run with the cloned repository as
-    its working directory, so the agent reads the repository files directly
-    instead of using the trunks/RAG pipeline
-  - accepts GitHub/GitLab/Bitbucket web URLs and ssh git URLs
+  - remote URL: clone a shallow copy under .chat/git_repos/<repo_id>/repo
+  - local git directory: use it in place; do not copy or store the repository
+    under .chat
+  - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
+    repository is read directly by pi
+  - open a dedicated chat modal; every question is rewritten to
+    "research only, do not have any code modification: <question>" and is
+    streamed from `pi --model ornith-1.5:35b <rewritten_question>` with the
+    repository as its working directory
+  - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
+    local filesystem paths
   cache:
-  - .chat/git_repos/<repo_id>/repo
-  - .chat/git_repos/<repo_id>/trunks/<repo_id>.<index>.trunk
-  - .chat/git_repos/<repo_id>/meta.json
+  - .chat/git_repos/<repo_id>/repo (remote repositories only)
   endpoints:
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset}
@@ -20,6 +21,20 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.question_filtering (completed) {
+  after receiving the <quetion>, add the following guardrail:
+  - modify the <question> to: "research only, do not have any code modification: <question>"
+}
+
+task.local_repo (completed) {
+  - please add support to local repo, if <git_repo_url> is not a remote url but instead, a local directory containing a git repo, we do not need to check out that repo and store int {spec.cache}, all we need is just cd into that folder, run pi --model ornith-1.5:35b <question>
+}
+
+task.refactor.never_generate_trunks_for_indexing (completed) {
+  seems like when we check out a repo, we will also create indexes and trunks, please, DO NOT do that!
+  all we need is just use "pi --model ornith-1.5:35b <question>"
+}
 
 task.major_refactor.use_pi_and_local_model (completed) {
   instead of using trunks and RAG pipeline, stream the output of "pi --model ornith-1.5:35b <question>" as the answer

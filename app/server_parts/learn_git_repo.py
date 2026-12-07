@@ -1,11 +1,11 @@
-"""Learn a remote git repository and answer questions with the pi agent.
+"""Learn a git repository and answer questions with the pi agent.
 
-``/learn_git_repo <url>`` clones a shallow copy under ``.chat/git_repos`` and
-opens a dedicated chat modal. Questions are no longer answered by the
-trunks/RAG pipeline: the server runs ``pi --model ornith-1.5:35b`` with the
-cloned repository as its working directory and streams the agent's text
-deltas back to the browser, so the model can inspect the repository files
-directly.
+``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
+under ``.chat/git_repos`` (a local repository is used in place) and opens a
+dedicated chat modal. Questions are answered only by running
+``pi --model ornith-1.5:35b`` with the repository as its working directory, so
+the agent reads the repository files directly. No trunks, BM25 index, or RAG
+pipeline are created for repository chats.
 """
 
 from __future__ import annotations
@@ -18,64 +18,63 @@ GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_MAX_FILE_BYTES = 750_000
-GIT_REPO_MAX_TOTAL_CHARS = 24_000_000
-GIT_REPO_MAX_CHUNK_CHARS = 1_800
-GIT_REPO_MIN_CHUNK_CHARS = 40
-GIT_REPO_MAX_CHUNKS = 30_000
-GIT_REPO_MAX_LISTED_FILES = 400
-GIT_REPO_ID_RE = re.compile(r"^git_[0-9a-f]{16}$")
-
-# Repository chat streams answers from the pi agent instead of the RAG
-# pipeline. pi runs inside the shallow clone, so the model can read the
-# repository with its own tools.
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 
-# Directories that never contain useful documentation or source pages and can
-# be very large in monorepos. Paths inside .github are kept because they often
-# contain project documentation and contribution guides.
-GIT_REPO_SKIP_DIRS = {
-    ".git",
-    ".hg",
-    ".svn",
-    ".venv",
-    "venv",
-    "env",
-    "node_modules",
-    "bower_components",
-    "vendor",
-    "dist",
-    "build",
-    "builds",
-    "target",
-    "out",
-    "coverage",
-    ".next",
-    ".nuxt",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".ruff_cache",
-    "__pycache__",
-    "Pods",
-    "DerivedData",
-    ".idea",
-    ".vscode",
-}
+# Every repository question is forced into research mode. The repository may
+# be someone else's working tree, so the agent must explain it rather than
+# editing files.
+GIT_REPO_QUESTION_GUARDRAIL = (
+    "research only, do not have any code modification: "
+)
 
 
-def normalize_git_repo_url(value: str) -> str:
-    """Return a canonical clone URL for a user-supplied repository address."""
+def _strip_repo_argument(value: str) -> str:
     raw = " ".join(str(value or "").split())
     if not raw:
-        raise ValueError("Usage: /learn_git_repo <git_repo_url>")
+        raise ValueError("Usage: /learn_git_repo <git_repo_url_or_path>")
     if len(raw) > 500:
-        raise ValueError("The repository URL is too long")
+        raise ValueError("The repository address is too long")
     if raw[0] in {"'", '"'} and raw[-1] == raw[0]:
         raw = raw[1:-1].strip()
     if not raw:
-        raise ValueError("Usage: /learn_git_repo <git_repo_url>")
+        raise ValueError("Usage: /learn_git_repo <git_repo_url_or_path>")
+    return raw
+
+
+def _local_git_repo_path(value: str) -> Path | None:
+    """Return an absolute path when ``value`` names a local git repository."""
+    raw = _strip_repo_argument(value)
+    if raw.startswith("file://"):
+        parsed = urlparse(raw)
+        raw = unquote(parsed.path or "")
+        if not raw:
+            return None
+    elif (
+        "://" in raw
+        or re.match(r"^[^/@\s]+@[^:/\s]+:.+$", raw)
+    ):
+        return None
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    try:
+        candidate = candidate.resolve()
+    except OSError:
+        return None
+    if candidate.is_dir() and (candidate / ".git").exists():
+        return candidate
+    return None
+
+
+def normalize_git_repo_url(value: str) -> str:
+    """Return a canonical clone URL or an absolute local repository path."""
+    raw = _strip_repo_argument(value)
+
+    local = _local_git_repo_path(raw)
+    if local is not None:
+        return str(local)
 
     # scp-like SSH address: git@github.com:owner/repo.git
     if re.match(r"^[^/@\s]+@[^:/\s]+:.+$", raw):
@@ -86,7 +85,9 @@ def normalize_git_repo_url(value: str) -> str:
         raw = "https://" + raw
     parsed = urlparse(raw)
     if parsed.scheme not in {"http", "https"}:
-        raise ValueError("Use an http(s) or ssh git repository URL")
+        raise ValueError(
+            "Use an http(s)/ssh git repository URL or a local git directory"
+        )
     host = (parsed.hostname or "").casefold()
     if not host:
         raise ValueError("The repository URL has no host")
@@ -118,9 +119,20 @@ def normalize_git_repo_url(value: str) -> str:
     return f"{parsed.scheme}://{netloc}/{'/'.join(parts)}"
 
 
-def git_repo_title(url: str) -> str:
-    """Return a short display title (the repository name) for a clone URL."""
-    value = str(url or "").rstrip("/")
+def is_local_git_repo(value: str) -> bool:
+    """Whether a user-supplied repository address is a local directory."""
+    try:
+        return _local_git_repo_path(value) is not None
+    except ValueError:
+        return False
+
+
+def git_repo_title(value: str) -> str:
+    """Return a short display title (the repository name)."""
+    local = _local_git_repo_path(value)
+    if local is not None:
+        return local.name or "git repository"
+    value = str(value or "").rstrip("/")
     if value.endswith(".git"):
         value = value[:-4]
     if "://" in value:
@@ -133,22 +145,23 @@ def git_repo_title(url: str) -> str:
     return name or "git repository"
 
 
-def git_repo_id(url: str) -> str:
-    """Return the stable cache id for a normalized clone URL."""
-    return "git_" + hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+def git_repo_id(value: str) -> str:
+    """Return the stable session/cache id for a normalized repository."""
+    return "git_" + hashlib.sha1(value.encode("utf-8")).hexdigest()[:16]
 
 
-def _git_repo_paths(url: str) -> tuple[str, str, Path, Path, Path, Path]:
+def _remote_repo_paths(url: str) -> tuple[str, Path, Path]:
     repo_id = git_repo_id(url)
     root = GIT_REPO_CACHE_DIR / repo_id
-    return (
-        repo_id,
-        url,
-        root,
-        root / "repo",
-        root / "trunks",
-        root / "meta.json",
-    )
+    return repo_id, root, root / "repo"
+
+
+def _repo_dir_for_target(target: str) -> Path:
+    local = _local_git_repo_path(target)
+    if local is not None:
+        return local
+    _repo_id, _root, repo_dir = _remote_repo_paths(target)
+    return repo_dir
 
 
 def _pi_executable() -> str:
@@ -180,6 +193,19 @@ def _pi_text_delta(event: dict) -> str:
     return delta if isinstance(delta, str) else ""
 
 
+def _guarded_question(question: str) -> str:
+    prompt = str(question or "").strip()
+    if not prompt:
+        raise ValueError("The question is empty")
+    if len(prompt) > GIT_REPO_PI_MAX_QUESTION_CHARS:
+        raise ValueError("The question is too long")
+    if prompt.casefold().startswith(
+        GIT_REPO_QUESTION_GUARDRAIL.casefold()
+    ):
+        return prompt
+    return GIT_REPO_QUESTION_GUARDRAIL + prompt
+
+
 def stream_pi_git_repo_answer(
     value: str,
     question: str,
@@ -190,25 +216,18 @@ def stream_pi_git_repo_answer(
 ) -> str:
     """Stream a repository answer from ``pi --model ornith-1.5:35b``.
 
-    pi runs with the cloned repository as its working directory and emits
+    pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
     ``on_delta`` as they arrive. The final answer text is returned.
     """
     log = on_log or (lambda _line: None)
-    url = normalize_git_repo_url(value)
-    _repo_id, _url, _root, repo_dir, _trunks_dir, _meta_path = (
-        _git_repo_paths(url)
-    )
-    if not (repo_dir / ".git").is_dir():
+    target = normalize_git_repo_url(value)
+    repo_dir = _repo_dir_for_target(target)
+    if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
         raise RuntimeError(
-            "This repository has not been cloned yet. Run "
-            "/learn_git_repo again."
+            "This repository is not available. Run /learn_git_repo again."
         )
-    prompt = str(question or "").strip()
-    if not prompt:
-        raise ValueError("The question is empty")
-    if len(prompt) > GIT_REPO_PI_MAX_QUESTION_CHARS:
-        raise ValueError("The question is too long")
+    prompt = _guarded_question(question)
 
     command = [
         _pi_executable(),
@@ -348,43 +367,14 @@ def _run_git(args: list[str], *, timeout: int) -> str:
     return result.stdout.strip()
 
 
-def _read_repo_meta(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _write_meta(path: Path, meta: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
-
-
-def _public_git_repo_meta(meta: dict) -> dict:
-    keys = (
-        "url",
-        "title",
-        "repo_id",
-        "branch",
-        "commit",
-        "file_count",
-        "chunk_count",
-        "total_chars",
-        "prepared_at",
-    )
-    return {key: meta.get(key) for key in keys}
-
-
 def _ensure_clone(
-    url: str, repo_dir: Path, *, refresh: bool, log: Callable[[str], None]
+    url: str,
+    repo_dir: Path,
+    *,
+    refresh: bool,
+    log: Callable[[str], None],
 ) -> None:
-    if (repo_dir / ".git").is_dir() and not refresh:
+    if (repo_dir / ".git").exists() and not refresh:
         log("[learn_git_repo: reusing the cached clone]")
         return
     if repo_dir.exists():
@@ -425,298 +415,17 @@ def _repo_commit(repo_dir: Path) -> tuple[str, str]:
     return branch, commit
 
 
-def _is_binary(data: bytes) -> bool:
-    if b"\x00" in data[:8192]:
-        return True
-    sample = data[:8192]
-    if not sample:
-        return True
-    # A small number of control bytes can occur in text, but a high ratio is
-    # characteristic of images, archives, and compiled files.
-    control = sum(
-        1
-        for byte in sample
-        if byte < 9 or (13 < byte < 32) or byte == 127
+def _public_git_repo_meta(meta: dict) -> dict:
+    keys = (
+        "url",
+        "title",
+        "repo_id",
+        "branch",
+        "commit",
+        "local",
+        "prepared_at",
     )
-    return control > max(8, len(sample) * 0.02)
-
-
-def _read_text_file(path: Path) -> str | None:
-    try:
-        if path.stat().st_size > GIT_REPO_MAX_FILE_BYTES:
-            return None
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if not data or _is_binary(data):
-        return None
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("utf-8", errors="replace")
-    if not text.strip():
-        return None
-    replacements = text.count("\ufffd")
-    if replacements > max(4, len(text) * 0.01):
-        return None
-    return text
-
-
-def _iter_text_pages(repo_dir: Path):
-    """Yield (relative path, UTF-8 text) for every readable repository page."""
-    for root, dirnames, filenames in os.walk(repo_dir):
-        dirnames[:] = sorted(
-            name for name in dirnames if name not in GIT_REPO_SKIP_DIRS
-        )
-        for filename in sorted(filenames):
-            path = Path(root) / filename
-            text = _read_text_file(path)
-            if text is None:
-                continue
-            relative = path.relative_to(repo_dir).as_posix()
-            yield relative, text
-
-
-def _split_long_block(block: str) -> list[str]:
-    if len(block) <= GIT_REPO_MAX_CHUNK_CHARS:
-        return [block]
-    parts: list[str] = []
-    current: list[str] = []
-    size = 0
-    for line in block.split("\n"):
-        if (
-            current
-            and size + len(line) + 1 > GIT_REPO_MAX_CHUNK_CHARS
-        ):
-            parts.append("\n".join(current).strip())
-            current = []
-            size = 0
-        if len(line) > GIT_REPO_MAX_CHUNK_CHARS:
-            # Minified source or a very long line: slice it so one line cannot
-            # create an enormous trunk.
-            if current:
-                parts.append("\n".join(current).strip())
-                current = []
-                size = 0
-            for start in range(0, len(line), GIT_REPO_MAX_CHUNK_CHARS):
-                parts.append(line[start : start + GIT_REPO_MAX_CHUNK_CHARS])
-            continue
-        current.append(line)
-        size += len(line) + 1
-    if current:
-        parts.append("\n".join(current).strip())
-    return [part for part in parts if part]
-
-
-def _text_blocks(text: str) -> list[str]:
-    """Split one file into paragraph or code-block sized pieces."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    blocks: list[str] = []
-    buffer: list[str] = []
-    in_fence = False
-    fence_re = re.compile(r"^\s*(```|~~~)")
-    for line in lines:
-        if fence_re.match(line):
-            in_fence = not in_fence
-        if not line.strip() and not in_fence:
-            if buffer:
-                block = "\n".join(buffer).strip()
-                if block:
-                    blocks.append(block)
-                buffer = []
-            continue
-        buffer.append(line.rstrip())
-    if buffer:
-        block = "\n".join(buffer).strip()
-        if block:
-            blocks.append(block)
-
-    pieces: list[str] = []
-    for block in blocks:
-        pieces.extend(_split_long_block(block))
-    return [
-        piece
-        for piece in pieces
-        if len(piece) >= GIT_REPO_MIN_CHUNK_CHARS
-    ]
-
-
-def _write_trunk(path: Path, title: str, body: str) -> None:
-    path.write_text(
-        "<article><title>"
-        + xml_escape(title)
-        + "</title><paragraph>"
-        + xml_escape(body)
-        + "</paragraph></article>\n",
-        encoding="utf-8",
-    )
-
-
-def _overview_text(
-    url: str,
-    title: str,
-    branch: str,
-    commit: str,
-    files: list[str],
-    readme: str,
-) -> str:
-    top_level: dict[str, int] = {}
-    for relative in files:
-        head = relative.split("/", 1)[0]
-        top_level[head] = top_level.get(head, 0) + 1
-    listing = "\n".join(
-        f"- {relative}" for relative in files[:GIT_REPO_MAX_LISTED_FILES]
-    )
-    if len(files) > GIT_REPO_MAX_LISTED_FILES:
-        listing += (
-            f"\n- ... and {len(files) - GIT_REPO_MAX_LISTED_FILES} "
-            "more files"
-        )
-    directories = "\n".join(
-        f"- {name} ({count} readable file(s))"
-        for name, count in sorted(top_level.items())
-    )
-    parts = [
-        f"Repository: {title}",
-        f"URL: {url}",
-        f"Default branch: {branch or 'unknown'}",
-        f"Commit: {commit or 'unknown'}",
-        f"Readable text files indexed: {len(files)}",
-        "Top-level entries:",
-        directories or "- (empty)",
-        "File list:",
-        listing or "- (empty)",
-    ]
-    if readme:
-        parts.extend(["README excerpt:", readme[:6_000]])
-    return "\n\n".join(parts)
-
-
-def _index_repo(
-    repo_dir: Path,
-    repo_id: str,
-    url: str,
-    title: str,
-    trunks_dir: Path,
-    *,
-    log: Callable[[str], None],
-) -> dict:
-    branch, commit = _repo_commit(repo_dir)
-    log("[learn_git_repo: reading text files from the working tree]")
-
-    pages: list[tuple[str, str]] = []
-    total_chars = 0
-    skipped_large = 0
-    for relative, text in _iter_text_pages(repo_dir):
-        if total_chars + len(text) > GIT_REPO_MAX_TOTAL_CHARS:
-            skipped_large += 1
-            continue
-        pages.append((relative, text))
-        total_chars += len(text)
-
-    if not pages:
-        raise RuntimeError(
-            "The repository has no readable text files to learn"
-        )
-
-    def page_order(item: tuple[str, str]) -> tuple[int, str]:
-        relative = item[0].casefold()
-        base = relative.rsplit("/", 1)[-1]
-        is_readme = (
-            base in {"readme.md", "readme.rst", "readme.txt"}
-            or base.startswith("readme.")
-        )
-        return (0 if is_readme else 1, relative)
-
-    pages.sort(key=page_order)
-    files = [relative for relative, _text in pages]
-    readme = ""
-    for relative, text in pages:
-        base = relative.rsplit("/", 1)[-1].casefold()
-        if base.startswith("readme."):
-            readme = text
-            break
-
-    log(
-        f"[learn_git_repo: indexing {len(pages)} text file(s), "
-        f"{total_chars:,} character(s)]"
-        + (
-            f" ({skipped_large} file(s) skipped after the size cap)"
-            if skipped_large
-            else ""
-        )
-    )
-
-    trunks_dir.mkdir(parents=True, exist_ok=True)
-    old_chunks: list[chat.Chunk] = []
-    old_pattern = re.compile(rf"^{re.escape(repo_id)}\.(\d+)\.trunk$")
-    for old in trunks_dir.glob(f"{repo_id}.*.trunk"):
-        match = old_pattern.fullmatch(old.name)
-        if match is None:
-            continue
-        old_chunks.append(
-            chat.Chunk(
-                video_id=repo_id,
-                index=int(match.group(1)),
-                trunk_path=old,
-            )
-        )
-    if old_chunks:
-        # Remove the old scope rows before replacing the trunk files so a
-        # re-learn with fewer chunks cannot leave stale searchable rows.
-        try:
-            old_keys = [chat.chunk_key(chunk) for chunk in old_chunks]
-            chat.delete_chunks_in_sqlite(
-                old_keys,
-                corpus_key=chat._bm25_corpus_key(old_chunks, old_keys),
-            )
-        except Exception:
-            pass
-    for old in trunks_dir.glob(f"{repo_id}.*.trunk"):
-        try:
-            old.unlink()
-        except OSError:
-            pass
-
-    _write_trunk(
-        trunks_dir / f"{repo_id}.0.trunk",
-        title,
-        _overview_text(url, title, branch, commit, files, readme),
-    )
-
-    chunk_index = 0
-    truncated = False
-    for relative, text in pages:
-        for block in _text_blocks(text):
-            if chunk_index >= GIT_REPO_MAX_CHUNKS:
-                truncated = True
-                break
-            chunk_index += 1
-            _write_trunk(
-                trunks_dir / f"{repo_id}.{chunk_index}.trunk",
-                relative,
-                block,
-            )
-        if truncated:
-            break
-
-    if truncated:
-        log(
-            "[learn_git_repo: the repository exceeded the chunk limit; "
-            f"indexed the first {chunk_index} chunks]"
-        )
-
-    return {
-        "url": url,
-        "title": title,
-        "repo_id": repo_id,
-        "branch": branch,
-        "commit": commit,
-        "file_count": len(pages),
-        "chunk_count": chunk_index + 1,
-        "total_chars": total_chars,
-        "prepared_at": time.time(),
-    }
+    return {key: meta.get(key) for key in keys}
 
 
 def prepare_git_repo(
@@ -725,106 +434,64 @@ def prepare_git_repo(
     refresh: bool = False,
     on_log: Callable[[str], None] | None = None,
 ) -> dict:
-    """Clone (if needed) and index a repository, returning public metadata."""
+    """Prepare a repository for pi chat without indexing its contents.
+
+    Remote repositories are shallow-cloned. Local repositories are used in
+    place. No trunks, BM25 rows, or RAG index are generated.
+    """
     log = on_log or (lambda _line: None)
-    url = normalize_git_repo_url(value)
-    title = git_repo_title(url)
-    repo_id, url, root, repo_dir, trunks_dir, meta_path = _git_repo_paths(url)
-    with GIT_REPO_LOCK:
-        if not refresh:
-            meta = _read_repo_meta(meta_path)
-            if (
-                meta
-                and (repo_dir / ".git").is_dir()
-                and int(meta.get("chunk_count") or 0) > 0
-            ):
-                log("[learn_git_repo: using the cached repository index]")
-                return _public_git_repo_meta(meta)
-        _ensure_clone(url, repo_dir, refresh=refresh, log=log)
-        meta = _index_repo(
-            repo_dir,
-            repo_id,
-            url,
-            title,
-            trunks_dir,
-            log=log,
-        )
-        _write_meta(meta_path, meta)
-        GIT_REPO_STATES.pop(repo_id, None)
-        try:
-            chunks = _load_git_repo_chunks(meta)
-            if chunks:
-                keys = [chat.chunk_key(chunk) for chunk in chunks]
-                chat.index_chunks_in_sqlite(
-                    chunks,
-                    corpus_key=chat._bm25_corpus_key(chunks, keys),
-                )
-        except Exception:
-            # Indexing is best-effort; the first question rebuilds lazily.
-            pass
-        log(
-            f"[learn_git_repo: ready — {meta['file_count']} file(s), "
-            f"{meta['chunk_count']} chunk(s)]"
-        )
-        return _public_git_repo_meta(meta)
+    target = normalize_git_repo_url(value)
+    local = _local_git_repo_path(target)
+    if local is not None:
+        repo_dir = local
+        log(f"[learn_git_repo: using local repository {repo_dir}]")
+    else:
+        _repo_id, _root, repo_dir = _remote_repo_paths(target)
+        _ensure_clone(target, repo_dir, refresh=refresh, log=log)
 
-
-def _load_git_repo_chunks(meta: dict) -> list[chat.Chunk]:
-    repo_id = str(meta.get("repo_id") or "")
-    if not GIT_REPO_ID_RE.fullmatch(repo_id):
-        return []
-    _repo_id, _url, _root, _repo_dir, trunks_dir, _meta_path = (
-        _git_repo_paths(str(meta.get("url") or ""))
+    branch, commit = _repo_commit(repo_dir)
+    meta = {
+        "url": target,
+        "title": git_repo_title(target),
+        "repo_id": git_repo_id(target),
+        "branch": branch,
+        "commit": commit,
+        "local": local is not None,
+        "prepared_at": time.time(),
+    }
+    log(
+        f"[learn_git_repo: ready — {meta['title']} "
+        f"({commit or 'unknown commit'})]"
     )
-    chunks: list[chat.Chunk] = []
-    pattern = re.compile(rf"^{re.escape(repo_id)}\.(\d+)\.trunk$")
-    try:
-        paths = list(trunks_dir.glob(f"{repo_id}.*.trunk"))
-    except OSError:
-        return []
-    for path in paths:
-        match = pattern.fullmatch(path.name)
-        if match is None:
-            continue
-        chunks.append(
-            chat.Chunk(
-                video_id=repo_id,
-                index=int(match.group(1)),
-                trunk_path=path,
-            )
-        )
-    chunks.sort(key=lambda chunk: chunk.index)
-    return chunks
+    return _public_git_repo_meta(meta)
 
 
 def get_git_repo_chat_state(value: str) -> ChatState:
     """Return (creating if needed) the isolated chat session for a repository."""
-    url = normalize_git_repo_url(value)
-    repo_id = git_repo_id(url)
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
     with GIT_REPO_LOCK:
         session = GIT_REPO_STATES.get(repo_id)
         if session is not None:
             return session
-        _repo_id, _url, _root, _repo_dir, _trunks_dir, meta_path = (
-            _git_repo_paths(url)
-        )
-        meta = _read_repo_meta(meta_path)
-        if not meta:
-            meta = prepare_git_repo(url)
-        chunks = _load_git_repo_chunks(meta)
-        if not chunks:
-            raise RuntimeError(
-                "This repository has not been learned yet. Run "
-                "/learn_git_repo again."
+        repo_dir = _repo_dir_for_target(target)
+        if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
+            if _local_git_repo_path(target) is not None:
+                raise RuntimeError(
+                    "This local repository is no longer available. Run "
+                    "/learn_git_repo again."
+                )
+            _ensure_clone(
+                target,
+                repo_dir,
+                refresh=False,
+                log=lambda _line: None,
             )
-        session = ChatState(chunks=chunks)
-        session.git_repo_url = str(meta.get("url") or url)
-        session.git_repo_title = str(
-            meta.get("title") or git_repo_title(url)
-        )
-        session.global_chunks = chunks
-        # Repository chat must answer only from the repository corpus; it must
-        # not inherit the main chat's Online mode.
+        session = ChatState(chunks=[])
+        session.git_repo_url = target
+        session.git_repo_title = git_repo_title(target)
+        # Repository chat must answer only by running pi inside the repository.
+        # It must not inherit the main chat's Online mode or RAG corpus.
         session.use_scoped_corpus_mode()
         GIT_REPO_STATES[repo_id] = session
         return session
@@ -833,8 +500,8 @@ def get_git_repo_chat_state(value: str) -> ChatState:
 def forget_git_repo_chat_state(value: str) -> None:
     """Drop a cached repository chat session."""
     try:
-        url = normalize_git_repo_url(value)
+        target = normalize_git_repo_url(value)
     except ValueError:
         return
     with GIT_REPO_LOCK:
-        GIT_REPO_STATES.pop(git_repo_id(url), None)
+        GIT_REPO_STATES.pop(git_repo_id(target), None)

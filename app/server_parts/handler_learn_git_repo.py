@@ -8,6 +8,7 @@ from .learn_git_repo import (
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     git_repo_title,
+    is_local_git_repo,
     normalize_git_repo_url,
     prepare_git_repo,
     stream_pi_git_repo_answer,
@@ -31,6 +32,7 @@ class HandlerLearnGitRepoMixin:
                 {
                     "url": normalized,
                     "title": git_repo_title(normalized),
+                    "local": is_local_git_repo(normalized),
                     "refresh": bool(refresh),
                 },
             )
@@ -87,8 +89,9 @@ class HandlerLearnGitRepoMixin:
                 try:
                     self._sse("meta", session.snapshot())
                     # The repository modal answers through the pi agent instead
-                    # of the trunks/RAG pipeline. pi runs inside the clone and
-                    # its streamed text deltas become the answer.
+                    # of the trunks/RAG pipeline. pi runs inside the local
+                    # repository or shallow clone and its streamed text deltas
+                    # become the answer.
                     stream_pi_git_repo_answer(
                         session.git_repo_url,
                         question,
