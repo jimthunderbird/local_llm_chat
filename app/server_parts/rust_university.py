@@ -11,8 +11,12 @@ from .core import *
 
 RUST_UNIVERSITY_MODEL = "hf.co/mradermacher/HydraCoder-GGUF:Q4_K_M"
 RUST_UNIVERSITY_NUM_CTX = 32768
-RUST_UNIVERSITY_HISTORY_TURNS = 20
-RUST_UNIVERSITY_ASSISTANT_HISTORY_CHARS = 4_000
+RUST_UNIVERSITY_CONCISE_INSTRUCTION = (
+    "Answer in at most 150 words. Focus on the essential explanation and "
+    "include one short example when helpful. Do not restate the question."
+)
+RUST_UNIVERSITY_HISTORY_TURNS = 12
+RUST_UNIVERSITY_ASSISTANT_HISTORY_CHARS = 3_000
 RUST_UNIVERSITY_CHAT_HISTORY_DIR = (
     SCRIPT_DIR / ".chat" / "rust_university" / "chat_history"
 )
@@ -328,6 +332,9 @@ def build_rust_university_messages(
         )
     else:
         user_content = question
+    user_content = (
+        f"{user_content}\n\n{RUST_UNIVERSITY_CONCISE_INSTRUCTION}"
+    )
     messages.append({"role": "user", "content": user_content})
     return messages
 

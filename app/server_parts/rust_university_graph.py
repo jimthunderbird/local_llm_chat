@@ -35,14 +35,16 @@ RUST_GRAPH_PATH = RUST_GRAPH_DIR / "graph.json"
 RUST_GRAPH_VERSION = 2
 RUST_GRAPH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 RUST_GRAPH_SOURCE = "https://doc.rust-lang.org/stable/"
-RUST_GRAPH_TOP_CHUNKS = 5
-RUST_GRAPH_NEIGHBOUR_CHUNKS = 3
-RUST_GRAPH_NEIGHBOUR_PAGES = 16
+RUST_GRAPH_TOP_CHUNKS = 4
+RUST_GRAPH_NEIGHBOUR_CHUNKS = 2
+RUST_GRAPH_NEIGHBOUR_PAGES = 12
 
 _GRAPH_CACHE_LOCK = threading.Lock()
 _GRAPH_CACHE_MTIME = 0.0
 _GRAPH_CACHE_DATA: dict | None = None
 _GRAPH_CACHE_CHUNKS: list[dict] | None = None
+_GRAPH_CACHE_TOKENIZED: list[list[str]] | None = None
+_GRAPH_CACHE_BM25 = None
 
 
 def _rust_docs_module():
@@ -219,8 +221,9 @@ def ensure_rust_university_knowledge_graph(
     return build_rust_university_knowledge_graph(log)
 
 
-def _load_graph() -> tuple[dict, list[dict]]:
+def _load_graph() -> tuple[dict, list[dict], list[list[str]], object | None]:
     global _GRAPH_CACHE_MTIME, _GRAPH_CACHE_DATA, _GRAPH_CACHE_CHUNKS
+    global _GRAPH_CACHE_TOKENIZED, _GRAPH_CACHE_BM25
     with _GRAPH_CACHE_LOCK:
         try:
             mtime = RUST_GRAPH_PATH.stat().st_mtime
@@ -229,9 +232,15 @@ def _load_graph() -> tuple[dict, list[dict]]:
         if (
             _GRAPH_CACHE_DATA is not None
             and _GRAPH_CACHE_CHUNKS is not None
+            and _GRAPH_CACHE_TOKENIZED is not None
             and mtime == _GRAPH_CACHE_MTIME
         ):
-            return _GRAPH_CACHE_DATA, _GRAPH_CACHE_CHUNKS
+            return (
+                _GRAPH_CACHE_DATA,
+                _GRAPH_CACHE_CHUNKS,
+                _GRAPH_CACHE_TOKENIZED,
+                _GRAPH_CACHE_BM25,
+            )
         if not RUST_GRAPH_PATH.is_file():
             ensure_rust_university_knowledge_graph()
         data = json.loads(RUST_GRAPH_PATH.read_text(encoding="utf-8"))
@@ -244,11 +253,27 @@ def _load_graph() -> tuple[dict, list[dict]]:
             for node in data.get("nodes") or []
             if isinstance(node, dict) and (node.get("url") or node.get("id"))
         ]
-        chunks = _rust_docs_module().chunk_pages(pages)
+        docs = _rust_docs_module()
+        chunks = docs.chunk_pages(pages)
+        # Tokenize the whole corpus and build BM25 once per graph version.
+        # Recomputing this for every question was the dominant retrieval cost.
+        tokenized = [
+            docs.tokenize(
+                str(chunk.get("text") or "")
+                + " "
+                + str(chunk.get("title") or "")
+            )
+            for chunk in chunks
+        ]
+        bm25 = None
+        if docs.BM25Okapi is not None and tokenized:
+            bm25 = docs.BM25Okapi(tokenized)
         _GRAPH_CACHE_MTIME = RUST_GRAPH_PATH.stat().st_mtime
         _GRAPH_CACHE_DATA = data
         _GRAPH_CACHE_CHUNKS = chunks
-        return data, chunks
+        _GRAPH_CACHE_TOKENIZED = tokenized
+        _GRAPH_CACHE_BM25 = bm25
+        return data, chunks, tokenized, bm25
 
 
 def _query_tokens(question: str) -> list[str]:
@@ -257,16 +282,31 @@ def _query_tokens(question: str) -> list[str]:
     return tokens or [str(question or "").strip().lower()]
 
 
-def _rank_chunks(question: str, chunks: list[dict], limit: int) -> list[tuple[float, dict]]:
+def _rank_chunks(
+    question: str,
+    chunks: list[dict],
+    limit: int,
+    *,
+    tokenized: list[list[str]] | None = None,
+    bm25: object | None = None,
+) -> list[tuple[float, dict]]:
     docs = _rust_docs_module()
     tokens = _query_tokens(question)
-    tokenized = [
-        docs.tokenize(str(chunk.get("text") or "") + " " + str(chunk.get("title") or ""))
-        for chunk in chunks
-    ]
+    if tokenized is None or len(tokenized) != len(chunks):
+        tokenized = [
+            docs.tokenize(
+                str(chunk.get("text") or "")
+                + " "
+                + str(chunk.get("title") or "")
+            )
+            for chunk in chunks
+        ]
+        bm25 = None
     if not any(tokenized):
         return []
-    if docs.BM25Okapi is not None:
+    if bm25 is not None:
+        scores = list(bm25.get_scores(tokens))
+    elif docs.BM25Okapi is not None:
         scores = list(docs.BM25Okapi(tokenized).get_scores(tokens))
     else:  # simple fallback used only when rank-bm25 is unavailable
         query_counts = _counts(tokens)
@@ -314,18 +354,24 @@ def _is_version_question(question: str) -> bool:
     )
 
 
-def related_rust_context(question: str, *, max_chars: int = 12_000) -> str:
+def related_rust_context(question: str, *, max_chars: int = 8_000) -> str:
     """Return graph-expanded Rust documentation context for one question."""
     question = " ".join(str(question or "").split())
     if not question:
         return ""
     try:
-        graph, chunks = _load_graph()
+        graph, chunks, tokenized, bm25 = _load_graph()
     except Exception:
         return ""
     if not chunks:
         return ""
-    direct = _rank_chunks(question, chunks, RUST_GRAPH_TOP_CHUNKS)
+    direct = _rank_chunks(
+        question,
+        chunks,
+        RUST_GRAPH_TOP_CHUNKS,
+        tokenized=tokenized,
+        bm25=bm25,
+    )
     if not direct:
         return ""
     direct_urls = {
