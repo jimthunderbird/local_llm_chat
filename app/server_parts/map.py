@@ -50,6 +50,7 @@ MAP_RETRY_MAX_SECONDS = 20.0
 # the main Overpass instance is rate-limited or down.
 OVERPASS_API_URLS = (
     "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 )

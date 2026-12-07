@@ -659,11 +659,180 @@ def saved_game_start(game_name: str) -> dict | None:
 
 def _game_place_category(tags: dict) -> str:
     """Return a short readable category for one OSM element."""
+    # OSM calls a gas station ``amenity=fuel``; use the familiar label in the
+    # marker tooltip and place modal instead of the raw tag value.
+    if _map_plain_text(tags.get("amenity")) == "fuel":
+        return "Gas Station"
     for key in ("tourism", "historic", "leisure", "amenity"):
         value = _map_plain_text(tags.get(key)).replace("_", " ").strip()
         if value:
             return value.title()
     return "Place"
+
+
+def _fetch_overpass_json(
+    query: str,
+) -> tuple[dict | None, Exception | None]:
+    """Fetch one Overpass query from the first mirror that answers."""
+    last_error: Exception | None = None
+    for endpoint in OVERPASS_API_URLS:
+        try:
+            response = requests.get(
+                endpoint,
+                params={"data": query},
+                headers={**chat.HTTP_HEADERS, "User-Agent": MAP_USER_AGENT},
+                timeout=(8, 35),
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Overpass returned a non-object payload")
+            return payload, None
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+    return None, last_error
+
+
+def _game_place_results_from_overpass(
+    data: dict | None,
+    latitude: float,
+    longitude: float,
+) -> list[dict]:
+    """Turn an Overpass response into explorer place markers."""
+    elements = data.get("elements") if isinstance(data, dict) else None
+    results: list[dict] = []
+    seen_links: set[str] = set()
+    seen_names: set[str] = set()
+    if not isinstance(elements, list):
+        return results
+    for element in elements:
+        if not isinstance(element, dict):
+            continue
+        tags = element.get("tags")
+        if not isinstance(tags, dict):
+            continue
+        name = _osm_tag_text(tags, "name:en", "name")
+        if not name or name.lower() in seen_names:
+            continue
+
+        element_latitude = element.get("lat")
+        element_longitude = element.get("lon")
+        if not isinstance(element_latitude, (int, float)) or not isinstance(
+            element_longitude, (int, float)
+        ):
+            center = element.get("center")
+            if isinstance(center, dict):
+                element_latitude = center.get("lat")
+                element_longitude = center.get("lon")
+        if not isinstance(element_latitude, (int, float)) or not isinstance(
+            element_longitude, (int, float)
+        ):
+            continue
+
+        osm_type = str(element.get("type") or "node")
+        osm_id = element.get("id")
+        if osm_id is None:
+            continue
+        link = f"https://www.openstreetmap.org/{osm_type}/{osm_id}"
+        if link in seen_links:
+            continue
+
+        place_latitude = float(element_latitude)
+        place_longitude = float(element_longitude)
+        distance = _haversine_meters(
+            latitude, longitude, place_latitude, place_longitude
+        )
+        category = _game_place_category(tags)
+        # Fuel and pharmacy markers remain useful even when they sit right beside
+        # the player, so keep them within a tighter 5 m overlap radius. Other
+        # features within 15 m are the place the player is already standing on.
+        skip_within = 5.0 if category in {"Gas Station", "Pharmacy"} else 15.0
+        if distance is not None and distance < skip_within:
+            continue
+
+        seen_links.add(link)
+        seen_names.add(name.lower())
+        description = _map_plain_text(
+            tags.get("description:en") or tags.get("description")
+        )
+        distance_text = _map_distance(distance)
+        section = " · ".join(
+            value for value in (distance_text, category) if value
+        )
+        results.append(
+            {
+                "title": name,
+                "link": link,
+                "category": category,
+                "section": section,
+                "summary": description or category,
+                "latitude": place_latitude,
+                "longitude": place_longitude,
+                "distance_m": distance,
+                "distance_text": distance_text,
+                "source": "OpenStreetMap",
+                "osm_type": osm_type,
+                "osm_id": osm_id,
+            }
+        )
+    return results
+
+
+def _sort_game_place_results(results: list[dict]) -> list[dict]:
+    """Sort explorer markers by distance, then name."""
+    results.sort(
+        key=lambda item: (
+            item["distance_m"] is None,
+            item["distance_m"] if item["distance_m"] is not None else 0.0,
+            item["title"].lower(),
+        )
+    )
+    return results
+
+
+def _search_essential_game_amenities(
+    latitude: float,
+    longitude: float,
+    radius: int,
+) -> tuple[list[dict], dict | None]:
+    """Fetch gas stations and pharmacies with a compact Overpass query.
+
+    Public Overpass mirrors sometimes reject the larger explorer query while
+    still serving this smaller one. Keeping this fallback separate means gas
+    stations do not disappear from the nearby list during a partial outage.
+    """
+    query = (
+        "[out:json][timeout:20];\n"
+        "(\n"
+        '  nwr["name"]["amenity"~"^(fuel|pharmacy)$"]'
+        f"(around:{radius},{latitude:.6f},{longitude:.6f});\n"
+        ");\n"
+        "out center 50;"
+    )
+    data, _ = _fetch_overpass_json(query)
+    return _game_place_results_from_overpass(data, latitude, longitude), data
+
+
+_TRANSIT_STOP_PAGE_RE = re.compile(
+    r"\b(?:station|stop|platform|bus|metro|tram|transit)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_transit_stop_page(page: dict) -> bool:
+    """Return True for Wikipedia transit-stop pages.
+
+    Muni and other rail/bus stops are often the closest Wikipedia articles to
+    a coordinate, but they are not destinations the explorer should offer in
+    place of gas stations and other nearby amenities.
+    """
+    title = _map_plain_text(page.get("title"))
+    description = _map_plain_text(page.get("description"))
+    if not title:
+        return True
+    if re.search(r"\b(?:station|stop|platform)\s*$", title, re.IGNORECASE):
+        return True
+    return bool(_TRANSIT_STOP_PAGE_RE.search(description))
 
 def search_game_places(
     latitude: float,
@@ -674,11 +843,11 @@ def search_game_places(
     """List named places near one coordinate for the /game explorer.
 
     Overpass supplies the landmarks, parks, museums, historic sites, markets,
-    hospitals, libraries, schools, churches, and other visitor-friendly places
-    around the current location. Named elements only are kept because every
-    result becomes a clickable marker in the explorer modal. If Overpass is
-    unavailable, the Wikipedia GeoSearch fallback still gives the game useful
-    places to walk between.
+    hospitals, libraries, schools, churches, pharmacies, gas stations, and
+    other visitor-friendly places around the current location. Named elements
+    only are kept because every result becomes a clickable marker in the
+    explorer modal. If Overpass is unavailable, the Wikipedia GeoSearch
+    fallback still gives the game useful places to walk between.
     """
     radius = max(100, min(int(radius_meters), 15_000))
     limit = max(1, min(int(limit), 30))
@@ -694,112 +863,26 @@ def search_game_places(
         '  nwr["name"]["leisure"~"^(park|garden|nature_reserve)$"]'
         f"(around:{radius},{latitude:.6f},{longitude:.6f});\n"
         '  nwr["name"]["amenity"~"^(theatre|arts_centre|marketplace|hospital|'
-        'library|school|place_of_worship)$"]'
+        'library|school|place_of_worship|pharmacy|fuel)$"]'
         f"(around:{radius},{latitude:.6f},{longitude:.6f});\n"
         '  nwr["name"]["building"="church"]'
         f"(around:{radius},{latitude:.6f},{longitude:.6f});\n"
         ");\n"
         "out center 100;"
     )
-    data = None
-    last_error: Exception | None = None
-    for endpoint in OVERPASS_API_URLS:
-        try:
-            response = requests.get(
-                endpoint,
-                params={"data": query},
-                headers={**chat.HTTP_HEADERS, "User-Agent": MAP_USER_AGENT},
-                timeout=(8, 35),
-            )
-            response.raise_for_status()
-            data = response.json()
-            break
-        except (requests.RequestException, ValueError) as exc:
-            last_error = exc
-
-    elements = data.get("elements") if isinstance(data, dict) else None
-    results: list[dict] = []
-    seen_links: set[str] = set()
-    seen_names: set[str] = set()
-    if isinstance(elements, list):
-        for element in elements:
-            if not isinstance(element, dict):
-                continue
-            tags = element.get("tags")
-            if not isinstance(tags, dict):
-                continue
-            name = _osm_tag_text(tags, "name:en", "name")
-            if not name or name.lower() in seen_names:
-                continue
-
-            element_latitude = element.get("lat")
-            element_longitude = element.get("lon")
-            if not isinstance(element_latitude, (int, float)) or not isinstance(
-                element_longitude, (int, float)
-            ):
-                center = element.get("center")
-                if isinstance(center, dict):
-                    element_latitude = center.get("lat")
-                    element_longitude = center.get("lon")
-            if not isinstance(element_latitude, (int, float)) or not isinstance(
-                element_longitude, (int, float)
-            ):
-                continue
-
-            osm_type = str(element.get("type") or "node")
-            osm_id = element.get("id")
-            if osm_id is None:
-                continue
-            link = f"https://www.openstreetmap.org/{osm_type}/{osm_id}"
-            if link in seen_links:
-                continue
-            seen_links.add(link)
-            seen_names.add(name.lower())
-
-            place_latitude = float(element_latitude)
-            place_longitude = float(element_longitude)
-            distance = _haversine_meters(
-                latitude, longitude, place_latitude, place_longitude
-            )
-            # The current location may also be tagged as an attraction; do not
-            # offer it as a place to click while standing on it.
-            if distance is not None and distance < 15:
-                continue
-
-            category = _game_place_category(tags)
-            description = _map_plain_text(
-                tags.get("description:en") or tags.get("description")
-            )
-            distance_text = _map_distance(distance)
-            section = " · ".join(
-                value for value in (distance_text, category) if value
-            )
-            results.append(
-                {
-                    "title": name,
-                    "link": link,
-                    "category": category,
-                    "section": section,
-                    "summary": description or category,
-                    "latitude": place_latitude,
-                    "longitude": place_longitude,
-                    "distance_m": distance,
-                    "distance_text": distance_text,
-                    "source": "OpenStreetMap",
-                    "osm_type": osm_type,
-                    "osm_id": osm_id,
-                }
-            )
-
-    results.sort(
-        key=lambda item: (
-            item["distance_m"] is None,
-            item["distance_m"] if item["distance_m"] is not None else 0.0,
-            item["title"].lower(),
-        )
-    )
+    data, last_error = _fetch_overpass_json(query)
+    results = _game_place_results_from_overpass(data, latitude, longitude)
+    _sort_game_place_results(results)
     if results:
         return results[:limit]
+
+    # A full explorer query can fail on a rate-limited mirror while a compact
+    # amenity query still succeeds. Try fuel/pharmacy separately so gas
+    # stations stay visible instead of dropping through to Wikipedia stops.
+    essential, essential_data = _search_essential_game_amenities(
+        latitude, longitude, radius
+    )
+    _sort_game_place_results(essential)
 
     # Overpass returned nothing (or failed). Wikipedia's GeoSearch API uses a
     # different service, so it can keep the explorer playable during an
@@ -809,8 +892,8 @@ def search_game_places(
             latitude, longitude, radius_meters=radius, limit=limit
         )
     except RuntimeError:
-        if isinstance(data, dict):
-            return []
+        if isinstance(data, dict) or isinstance(essential_data, dict):
+            return essential[:limit]
         raise RuntimeError(f"OpenStreetMap place search failed: {last_error}")
 
     fallback: list[dict] = []
@@ -820,6 +903,7 @@ def search_game_places(
         page_longitude = page.get("longitude")
         if (
             not title
+            or _is_transit_stop_page(page)
             or not isinstance(page_latitude, (int, float))
             or not isinstance(page_longitude, (int, float))
         ):
@@ -843,7 +927,9 @@ def search_game_places(
                 "source": "Wikipedia",
             }
         )
-    return fallback[:limit]
+    combined = essential + fallback
+    _sort_game_place_results(combined)
+    return combined[:limit]
 
 @lru_cache(maxsize=512)
 def _game_wikipedia_page(language: str, page_title: str) -> dict:

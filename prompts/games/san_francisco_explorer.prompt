@@ -3,6 +3,14 @@ youtube_video_search_prefix: San Francisco
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
 
+task (completed) {
+  i need to show gas stations, not bus stations!
+}
+
+task.nearby_place_add_pharmacy (completed) {
+  in the nearby place, please add pharmacies and gas stations as well
+}
+
 task.show_question_to_youtube (completed) {
   next to the youtube section, show me the question that's being asked to youtube
 }
