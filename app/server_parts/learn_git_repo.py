@@ -2,16 +2,10 @@
 
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
-dedicated chat modal. Questions are answered by running
+dedicated chat modal. Questions are answered only by running
 ``pi --model ornith-1.5:35b`` with the repository as its working directory, so
 the agent reads the repository files directly. No trunks, BM25 index, or RAG
 pipeline are created for repository chats.
-
-Each repository also gets a code-review graph built by
-`code-review-graph <https://github.com/tirth8205/code-review-graph>`__ under
-``.chat/git_repos/<repo_id>/graph``. The graph is queried before every question
-and its matching symbols, files, and architecture overview are added to the pi
-prompt so the agent can read only the parts of the repository that matter.
 """
 
 from __future__ import annotations
@@ -27,17 +21,6 @@ GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
-
-# The code-review graph lives next to each repository's shallow clone. It is
-# always kept in CRG_DATA_DIR (graph.db plus artefacts) so a local repository
-# is never polluted with .code-review-graph/ files.
-GIT_REPO_GRAPH_BUILD_TIMEOUT = 1800
-GIT_REPO_GRAPH_UPDATE_TIMEOUT = 600
-GIT_REPO_GRAPH_QUERY_TIMEOUT = 90
-GIT_REPO_GRAPH_SEARCH_LIMIT = 8
-GIT_REPO_GRAPH_MAX_CONTEXT_CHARS = 6_000
-GIT_REPO_GRAPH_LOCK = threading.RLock()
-GIT_REPO_GRAPH_ERRORS: dict[str, str] = {}
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -199,92 +182,6 @@ def _pi_executable() -> str:
     )
 
 
-def _crg_executable() -> str | None:
-    """Return the code-review-graph CLI path, or None when it is not installed."""
-    found = shutil.which("code-review-graph")
-    if found:
-        return found
-    uv_tools = Path.home() / ".local" / "share" / "uv" / "tools"
-    for candidate in (
-        Path.home() / ".local" / "bin" / "code-review-graph",
-        "/opt/homebrew/bin/code-review-graph",
-        "/usr/local/bin/code-review-graph",
-        uv_tools / "code-review-graph" / "bin" / "code-review-graph",
-    ):
-        if Path(candidate).is_file():
-            return str(candidate)
-    return None
-
-
-def git_repo_graph_dir(value: str) -> Path:
-    """Return the code-review graph directory for a normalized repository."""
-    return GIT_REPO_CACHE_DIR / git_repo_id(value) / "graph"
-
-
-def _crg_env(graph_dir: Path) -> dict[str, str]:
-    env = dict(os.environ)
-    env["CRG_DATA_DIR"] = str(graph_dir)
-    env.setdefault("NO_COLOR", "1")
-    return env
-
-
-def _run_crg(
-    args: list[str],
-    *,
-    cwd: Path,
-    graph_dir: Path,
-    timeout: int,
-) -> subprocess.CompletedProcess[str]:
-    """Run one code-review-graph command against this repository's graph."""
-    executable = _crg_executable()
-    if executable is None:
-        raise RuntimeError(
-            "code-review-graph is not installed; run "
-            "`uv tool install code-review-graph` to enable graph-assisted "
-            "repository answers"
-        )
-    graph_dir.mkdir(parents=True, exist_ok=True)
-    return subprocess.run(
-        [executable, *args],
-        cwd=str(cwd),
-        env=_crg_env(graph_dir),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-
-
-def _crg_error_detail(result: subprocess.CompletedProcess[str]) -> str:
-    detail = (result.stderr or result.stdout or "").strip()
-    lines = [line.strip() for line in detail.splitlines() if line.strip()]
-    return " ".join(lines[-4:])[-800:]
-
-
-def _read_graph_status(
-    repo_dir: Path, graph_dir: Path
-) -> dict | None:
-    """Return the graph status JSON, or None when there is no usable graph."""
-    if not (graph_dir / "graph.db").is_file():
-        return None
-    try:
-        result = _run_crg(
-            ["status", "--json"],
-            cwd=repo_dir,
-            graph_dir=graph_dir,
-            timeout=60,
-        )
-    except (OSError, subprocess.TimeoutExpired, RuntimeError):
-        return None
-    if result.returncode != 0:
-        return None
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _pi_text_delta(event: dict) -> str:
     """Extract one streamed text delta from a pi JSON event."""
     if event.get("type") != "message_update":
@@ -309,250 +206,6 @@ def _guarded_question(question: str) -> str:
     return GIT_REPO_QUESTION_GUARDRAIL + prompt
 
 
-def _relative_repo_path(path_value: object, repo_dir: Path) -> str:
-    raw = str(path_value or "")
-    if not raw:
-        return ""
-    try:
-        candidate = Path(raw)
-        if candidate.is_absolute():
-            return str(candidate.resolve().relative_to(repo_dir.resolve()))
-        return str(candidate)
-    except (OSError, ValueError):
-        return raw
-
-
-def _graph_search_context(
-    repo_dir: Path, graph_dir: Path, question: str
-) -> str:
-    """Return a compact prompt section with graph hits for ``question``."""
-    try:
-        result = _run_crg(
-            [
-                "search",
-                question,
-                "--limit",
-                str(GIT_REPO_GRAPH_SEARCH_LIMIT),
-            ],
-            cwd=repo_dir,
-            graph_dir=graph_dir,
-            timeout=GIT_REPO_GRAPH_QUERY_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired, RuntimeError):
-        return ""
-    if result.returncode != 0:
-        return ""
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    rows = data.get("results")
-    if not isinstance(rows, list) or not rows:
-        return ""
-
-    lines: list[str] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("name") or "").strip()
-        if not name:
-            continue
-        kind = str(row.get("kind") or "Symbol").strip()
-        file_path = _relative_repo_path(row.get("file_path"), repo_dir)
-        line_start = row.get("line_start")
-        location = file_path
-        if file_path and line_start:
-            location = f"{file_path}:{line_start}"
-        signature = str(row.get("signature") or "").strip()
-        entry = f"- {name} ({kind})"
-        if location:
-            entry += f" at {location}"
-        if signature and signature != name:
-            entry += f" — {signature}"
-        lines.append(entry)
-    if not lines:
-        return ""
-    header = (
-        "Repository graph matches for the question "
-        "(from code-review-graph; open these files to verify):"
-    )
-    return header + "\n" + "\n".join(lines)
-
-
-def _graph_architecture_context(
-    repo_dir: Path, graph_dir: Path
-) -> str:
-    """Return a compact architecture overview for broad questions."""
-    try:
-        result = _run_crg(
-            ["architecture", "--detail-level", "minimal"],
-            cwd=repo_dir,
-            graph_dir=graph_dir,
-            timeout=GIT_REPO_GRAPH_QUERY_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired, RuntimeError):
-        return ""
-    if result.returncode != 0:
-        return ""
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    communities = data.get("communities")
-    if not isinstance(communities, list) or not communities:
-        return ""
-    lines: list[str] = []
-    for row in communities[:12]:
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("name") or "").strip()
-        if not name:
-            continue
-        size = row.get("size")
-        language = str(row.get("dominant_language") or "").strip()
-        entry = f"- {name}"
-        if size:
-            entry += f" ({size} nodes"
-            if language:
-                entry += f", {language}"
-            entry += ")"
-        lines.append(entry)
-    if not lines:
-        return ""
-    summary = str(data.get("summary") or "").strip()
-    header = "Repository architecture overview (from code-review-graph)"
-    if summary:
-        header += f": {summary}"
-    return header + "\n" + "\n".join(lines)
-
-
-def _graph_context(
-    value: str, repo_dir: Path, question: str
-) -> str:
-    """Build the graph context prepended to one pi repository question."""
-    target = normalize_git_repo_url(value)
-    graph_dir = git_repo_graph_dir(target)
-    if not (graph_dir / "graph.db").is_file():
-        return ""
-    sections: list[str] = []
-    search_context = _graph_search_context(repo_dir, graph_dir, question)
-    if search_context:
-        sections.append(search_context)
-    broad_question = re.search(
-        r"\b(architecture|overview|structure|entry\s*points?|design|"
-        r"modules?|flows?|how\s+does\s+.*\bwork)\b",
-        question,
-        re.IGNORECASE,
-    )
-    if broad_question:
-        architecture_context = _graph_architecture_context(
-            repo_dir, graph_dir
-        )
-        if architecture_context:
-            sections.append(architecture_context)
-    if not sections:
-        return ""
-    context = "\n\n".join(sections)
-    return context[:GIT_REPO_GRAPH_MAX_CONTEXT_CHARS]
-
-
-def ensure_git_repo_graph(
-    value: str,
-    *,
-    refresh: bool = False,
-    on_log: Callable[[str], None] | None = None,
-) -> Path | None:
-    """Build or incrementally update a repository's code-review graph.
-
-    The graph is stored under ``.chat/git_repos/<repo_id>/graph`` and is
-    queried later by :func:`stream_pi_git_repo_answer`. When
-    ``code-review-graph`` is not installed the chat still works without graph
-    context; a log line explains how to enable it.
-    """
-    log = on_log or (lambda _line: None)
-    target = normalize_git_repo_url(value)
-    repo_dir = _repo_dir_for_target(target)
-    if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
-        return None
-    graph_dir = git_repo_graph_dir(target)
-    executable = _crg_executable()
-    if executable is None:
-        log(
-            "[learn_git_repo: code-review-graph is not installed; "
-            "install it with `uv tool install code-review-graph` to "
-            "enable graph-assisted answers]"
-        )
-        return None
-
-    with GIT_REPO_GRAPH_LOCK:
-        _branch, commit = _repo_commit(repo_dir)
-        status = _read_graph_status(repo_dir, graph_dir)
-        built_at = str((status or {}).get("built_at_commit") or "")
-        graph_is_current = bool(
-            commit
-            and built_at
-            and (built_at.startswith(commit) or commit.startswith(built_at))
-        )
-        try:
-            if (
-                status
-                and not refresh
-                and not status.get("build_incomplete")
-                and graph_is_current
-            ):
-                log("[learn_git_repo: code-review graph is up to date]")
-                GIT_REPO_GRAPH_ERRORS.pop(target, None)
-                return graph_dir
-
-            if status is not None:
-                log("[learn_git_repo: updating the code-review graph]")
-                result = _run_crg(
-                    ["update", "--wait", "-q"],
-                    cwd=repo_dir,
-                    graph_dir=graph_dir,
-                    timeout=GIT_REPO_GRAPH_UPDATE_TIMEOUT,
-                )
-                if result.returncode == 0:
-                    log("[learn_git_repo: code-review graph updated]")
-                    GIT_REPO_GRAPH_ERRORS.pop(target, None)
-                    return graph_dir
-                detail = _crg_error_detail(result)
-                log(
-                    "[learn_git_repo: graph update failed; rebuilding "
-                    f"({detail})]"
-                )
-
-            log("[learn_git_repo: building the code-review graph]")
-            result = _run_crg(
-                ["build", "--wait", "-q"],
-                cwd=repo_dir,
-                graph_dir=graph_dir,
-                timeout=GIT_REPO_GRAPH_BUILD_TIMEOUT,
-            )
-            if result.returncode != 0:
-                detail = _crg_error_detail(result)
-                GIT_REPO_GRAPH_ERRORS[target] = detail
-                log(
-                    "[learn_git_repo: could not build the code-review graph; "
-                    f"answering without graph context ({detail})]"
-                )
-                return None
-            log("[learn_git_repo: code-review graph built]")
-            GIT_REPO_GRAPH_ERRORS.pop(target, None)
-            return graph_dir
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            GIT_REPO_GRAPH_ERRORS[target] = str(exc)
-            log(
-                "[learn_git_repo: code-review graph step failed; "
-                f"answering without graph context ({exc})]"
-            )
-            return None
-
-
 def stream_pi_git_repo_answer(
     value: str,
     question: str,
@@ -575,19 +228,6 @@ def stream_pi_git_repo_answer(
             "This repository is not available. Run /learn_git_repo again."
         )
     prompt = _guarded_question(question)
-    graph_context = _graph_context(value, repo_dir, question)
-    if graph_context:
-        prompt += (
-            "\n\nUse this repository graph context to target your reading, "
-            "but verify it against the actual files:\n"
-            + graph_context
-        )
-        log(
-            "[learn_git_repo: using the code-review graph "
-            f"({len(graph_context)} chars of context)]"
-        )
-    elif GIT_REPO_GRAPH_ERRORS.get(normalize_git_repo_url(value)):
-        log("[learn_git_repo: answering without graph context]")
 
     command = [
         _pi_executable(),
@@ -794,11 +434,10 @@ def prepare_git_repo(
     refresh: bool = False,
     on_log: Callable[[str], None] | None = None,
 ) -> dict:
-    """Prepare a repository for pi chat and build its code-review graph.
+    """Prepare a repository for pi chat without indexing its contents.
 
     Remote repositories are shallow-cloned. Local repositories are used in
-    place. No trunks, BM25 rows, or RAG index are generated; the separate
-    code-review graph only supplies symbol/file hints for the pi prompt.
+    place. No trunks, BM25 rows, or RAG index are generated.
     """
     log = on_log or (lambda _line: None)
     target = normalize_git_repo_url(value)
@@ -820,7 +459,6 @@ def prepare_git_repo(
         "local": local is not None,
         "prepared_at": time.time(),
     }
-    ensure_git_repo_graph(target, refresh=refresh, on_log=log)
     log(
         f"[learn_git_repo: ready — {meta['title']} "
         f"({commit or 'unknown commit'})]"

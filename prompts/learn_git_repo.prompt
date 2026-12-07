@@ -4,28 +4,16 @@ spec {
   - remote URL: clone a shallow copy under .chat/git_repos/<repo_id>/repo
   - local git directory: use it in place; do not copy or store the repository
     under .chat
-  - do NOT create trunks, BM25 rows, or a RAG index; the repository is read
-    directly by pi. The only index is the separate code-review graph under
-    cache.graph, which supplies symbol/file hints to the prompt
+  - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
+    repository is read directly by pi
   - open a dedicated chat modal; every question is rewritten to
     "research only, do not have any code modification: <question>" and is
     streamed from `pi --model ornith-1.5:35b <rewritten_question>` with the
     repository as its working directory
-  - before each question, query the code-review graph for matching symbols and
-    files (plus an architecture overview for broad questions) and prepend that
-    context to the pi prompt
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
   - .chat/git_repos/<repo_id>/repo (remote repositories only)
-  - .chat/git_repos/<repo_id>/graph (code-review-graph data for remote and
-    local repositories; CRG_DATA_DIR is pointed here so a local checkout is
-    never modified)
-  graph:
-  - built and incrementally updated with
-    https://github.com/tirth8205/code-review-graph (`uv tool install
-    code-review-graph`)
-  - graph context is only a hint: pi verifies it against the actual files
   endpoints:
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset}
@@ -33,6 +21,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.remove.combine_code_review_graph (completed) {
+  reference task.refactor.combine_code_review_graph:
+  - DO NOT build and use the code review graph anymore, just use pi itself is good enough
+}
 
 task.refactor.combine_code_review_graph (completed) {
   use "https://github.com/tirth8205/code-review-graph" to build the repo's code review graph in .chat/git_repo/<repo_id>/graph, then use the graph to help answer the question
