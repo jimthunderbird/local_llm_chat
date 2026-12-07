@@ -1,11 +1,11 @@
-"""Learn a remote git repository and answer questions from its files.
+"""Learn a remote git repository and answer questions with the pi agent.
 
 ``/learn_git_repo <url>`` clones a shallow copy under ``.chat/git_repos`` and
-indexes every readable text file (Markdown, source code, configuration, and
-other text pages) as paragraph trunks. The browser opens a dedicated chat
-modal backed by the same scoped iterative retrieval pipeline as the article
-readers, so answers stay grounded in the repository rather than the global
-corpus.
+opens a dedicated chat modal. Questions are no longer answered by the
+trunks/RAG pipeline: the server runs ``pi --model ornith-1.5:35b`` with the
+cloned repository as its working directory and streams the agent's text
+deltas back to the browser, so the model can inspect the repository files
+directly.
 """
 
 from __future__ import annotations
@@ -25,6 +25,13 @@ GIT_REPO_MIN_CHUNK_CHARS = 40
 GIT_REPO_MAX_CHUNKS = 30_000
 GIT_REPO_MAX_LISTED_FILES = 400
 GIT_REPO_ID_RE = re.compile(r"^git_[0-9a-f]{16}$")
+
+# Repository chat streams answers from the pi agent instead of the RAG
+# pipeline. pi runs inside the shallow clone, so the model can read the
+# repository with its own tools.
+GIT_REPO_PI_MODEL = "ornith-1.5:35b"
+GIT_REPO_PI_TIMEOUT = 900
+GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 
 # Directories that never contain useful documentation or source pages and can
 # be very large in monorepos. Paths inside .github are kept because they often
@@ -142,6 +149,174 @@ def _git_repo_paths(url: str) -> tuple[str, str, Path, Path, Path, Path]:
         root / "trunks",
         root / "meta.json",
     )
+
+
+def _pi_executable() -> str:
+    """Return the pi CLI path, checking PATH and common install locations."""
+    found = shutil.which("pi")
+    if found:
+        return found
+    for candidate in (
+        "/opt/homebrew/bin/pi",
+        "/usr/local/bin/pi",
+        str(Path.home() / ".local" / "bin" / "pi"),
+    ):
+        if Path(candidate).is_file():
+            return candidate
+    raise RuntimeError(
+        "pi is not installed or is not on PATH; install pi to answer "
+        "repository questions"
+    )
+
+
+def _pi_text_delta(event: dict) -> str:
+    """Extract one streamed text delta from a pi JSON event."""
+    if event.get("type") != "message_update":
+        return ""
+    update = event.get("assistantMessageEvent")
+    if not isinstance(update, dict) or update.get("type") != "text_delta":
+        return ""
+    delta = update.get("delta")
+    return delta if isinstance(delta, str) else ""
+
+
+def stream_pi_git_repo_answer(
+    value: str,
+    question: str,
+    *,
+    on_delta: Callable[[str], None],
+    on_log: Callable[[str], None] | None = None,
+    timeout: int = GIT_REPO_PI_TIMEOUT,
+) -> str:
+    """Stream a repository answer from ``pi --model ornith-1.5:35b``.
+
+    pi runs with the cloned repository as its working directory and emits
+    newline-delimited JSON events. Text deltas are forwarded through
+    ``on_delta`` as they arrive. The final answer text is returned.
+    """
+    log = on_log or (lambda _line: None)
+    url = normalize_git_repo_url(value)
+    _repo_id, _url, _root, repo_dir, _trunks_dir, _meta_path = (
+        _git_repo_paths(url)
+    )
+    if not (repo_dir / ".git").is_dir():
+        raise RuntimeError(
+            "This repository has not been cloned yet. Run "
+            "/learn_git_repo again."
+        )
+    prompt = str(question or "").strip()
+    if not prompt:
+        raise ValueError("The question is empty")
+    if len(prompt) > GIT_REPO_PI_MAX_QUESTION_CHARS:
+        raise ValueError("The question is too long")
+
+    command = [
+        _pi_executable(),
+        "--mode",
+        "json",
+        "--no-session",
+        "--model",
+        GIT_REPO_PI_MODEL,
+        prompt,
+    ]
+    log(f"[learn_git_repo: answering with pi --model {GIT_REPO_PI_MODEL}]")
+    process = subprocess.Popen(
+        command,
+        cwd=str(repo_dir),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+
+    stderr_lines: list[str] = []
+    answer_parts: list[str] = []
+    process_error = ""
+    timed_out = threading.Event()
+
+    def stop_process() -> None:
+        if process.poll() is not None:
+            return
+        try:
+            process.terminate()
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+    def drain_stderr() -> None:
+        try:
+            assert process.stderr is not None
+            for line in process.stderr:
+                text = line.rstrip()
+                if text:
+                    stderr_lines.append(text)
+        except (OSError, ValueError):
+            pass
+
+    def watchdog() -> None:
+        timed_out.set()
+        stop_process()
+
+    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+    stderr_thread.start()
+    timer = threading.Timer(max(1, int(timeout)), watchdog)
+    timer.daemon = True
+    timer.start()
+
+    try:
+        assert process.stdout is not None
+        for line in process.stdout:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                event = json.loads(stripped)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "message_end":
+                message = event.get("message")
+                if (
+                    isinstance(message, dict)
+                    and message.get("role") == "assistant"
+                    and message.get("stopReason") == "error"
+                ):
+                    process_error = str(
+                        message.get("errorMessage") or ""
+                    )
+            delta = _pi_text_delta(event)
+            if not delta:
+                continue
+            answer_parts.append(delta)
+            on_delta(delta)
+        returncode = process.wait()
+    except BaseException:
+        stop_process()
+        raise
+    finally:
+        timer.cancel()
+        stop_process()
+        stderr_thread.join(timeout=2)
+
+    answer = "".join(answer_parts).strip()
+    if timed_out.is_set():
+        raise RuntimeError(
+            f"pi did not finish within {timeout}s; try a smaller question "
+            "or a smaller repository"
+        )
+    if not answer:
+        detail = process_error or " ".join(stderr_lines[-6:]).strip()
+        if detail:
+            raise RuntimeError(f"pi did not return an answer: {detail[-800:]}")
+        if returncode != 0:
+            raise RuntimeError(f"pi exited with status {returncode}")
+        raise RuntimeError("pi returned an empty answer")
+    return answer
 
 
 def _run_git(args: list[str], *, timeout: int) -> str:

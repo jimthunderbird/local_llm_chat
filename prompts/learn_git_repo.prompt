@@ -4,8 +4,10 @@ spec {
   - clones a shallow copy of the repository under .chat/git_repos/<repo_id>/repo
   - indexes every readable text file (Markdown, source, configuration, and other
     text pages) in every subdirectory, plus a repository overview chunk
-  - opens a dedicated chat modal; questions are answered only from this
-    repository's indexed pages using the scoped iterative RAG pipeline
+  - opens a dedicated chat modal; questions are streamed from
+    `pi --model ornith-1.5:35b <question>` run with the cloned repository as
+    its working directory, so the agent reads the repository files directly
+    instead of using the trunks/RAG pipeline
   - accepts GitHub/GitLab/Bitbucket web URLs and ssh git URLs
   cache:
   - .chat/git_repos/<repo_id>/repo
@@ -18,6 +20,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.major_refactor.use_pi_and_local_model (completed) {
+  instead of using trunks and RAG pipeline, stream the output of "pi --model ornith-1.5:35b <question>" as the answer
+}
 
 task (completed) {
   create command /learn_git_repo <git_repo_url> {
