@@ -20941,6 +20941,7 @@ function learnGitRepoSetStatus(text, isError = false) {
 }
 
 function resetLearnGitRepoChat(hide = true) {
+  const previousUrl = learnGitRepoUrl;
   learnGitRepoGeneration += 1;
   if (learnGitRepoController) {
     learnGitRepoController.abort();
@@ -20951,6 +20952,16 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoReady = false;
   learnGitRepoFresh = true;
   learnGitRepoIsLocal = false;
+  if (previousUrl) {
+    // Closing the modal also closes the dedicated pi conversation session.
+    fetch("/api/learn_git_repo_close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: previousUrl }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+  learnGitRepoUrl = "";
   if (learnGitRepoInputEl) {
     learnGitRepoInputEl.value = "";
     learnGitRepoInputEl.disabled = true;

@@ -27,6 +27,9 @@ class HandlerLearnGitRepoMixin:
             return
         self._begin_sse()
         try:
+            # Opening this modal starts a brand-new pi conversation. Close any
+            # previous session for the same repository before preparing it.
+            forget_git_repo_chat_state(normalized)
             self._sse(
                 "meta",
                 {
@@ -41,6 +44,8 @@ class HandlerLearnGitRepoMixin:
                 refresh=refresh,
                 on_log=lambda text: self._sse_text("log", text),
             )
+            # Create the modal's pi session as soon as the modal is ready.
+            get_git_repo_chat_state(normalized)
             self._sse("ready", meta)
             self._sse("done", meta)
         except ClientDisconnected:
@@ -96,6 +101,11 @@ class HandlerLearnGitRepoMixin:
                         session.git_repo_url,
                         question,
                         on_delta=lambda text: self._sse_text("delta", text),
+                        session_id=session.git_repo_pi_session_id,
+                        session_dir=session.git_repo_pi_session_dir,
+                        on_process=lambda process: setattr(
+                            session, "git_repo_pi_process", process
+                        ),
                     )
                     self._sse(
                         "done",

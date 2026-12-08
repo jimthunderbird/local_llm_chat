@@ -21,6 +21,7 @@ GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
+GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -206,6 +207,28 @@ def _guarded_question(question: str) -> str:
     return GIT_REPO_QUESTION_GUARDRAIL + prompt
 
 
+def _terminate_process(process: subprocess.Popen | None) -> None:
+    """Stop a pi subprocess if it is still running."""
+    if process is None or process.poll() is not None:
+        return
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+def _start_pi_session(repo_id: str) -> tuple[Path, str]:
+    """Create a fresh pi session directory and id for one modal."""
+    session_dir = GIT_REPO_CACHE_DIR / repo_id / GIT_REPO_PI_SESSION_DIRNAME
+    shutil.rmtree(session_dir, ignore_errors=True)
+    session_dir.mkdir(parents=True, exist_ok=True)
+    return session_dir, f"repo_{uuid.uuid4().hex}"
+
+
 def stream_pi_git_repo_answer(
     value: str,
     question: str,
@@ -213,12 +236,17 @@ def stream_pi_git_repo_answer(
     on_delta: Callable[[str], None],
     on_log: Callable[[str], None] | None = None,
     timeout: int = GIT_REPO_PI_TIMEOUT,
+    session_id: str = "",
+    session_dir: str | Path | None = None,
+    on_process: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> str:
     """Stream a repository answer from ``pi --model ornith-1.5:35b``.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
-    ``on_delta`` as they arrive. The final answer text is returned.
+    ``on_delta`` as they arrive. When ``session_id`` and ``session_dir`` are
+    supplied, every question continues the same pi conversation; otherwise a
+    one-off ephemeral session is used. The final answer text is returned.
     """
     log = on_log or (lambda _line: None)
     target = normalize_git_repo_url(value)
@@ -229,11 +257,24 @@ def stream_pi_git_repo_answer(
         )
     prompt = _guarded_question(question)
 
+    if session_id and session_dir:
+        session_path = Path(session_dir)
+        session_path.mkdir(parents=True, exist_ok=True)
+        session_args = [
+            "--session-dir",
+            str(session_path),
+            "--session-id",
+            session_id,
+        ]
+        log(f"[learn_git_repo: continuing pi session {session_id}]")
+    else:
+        session_args = ["--no-session"]
+
     command = [
         _pi_executable(),
         "--mode",
         "json",
-        "--no-session",
+        *session_args,
         "--model",
         GIT_REPO_PI_MODEL,
         prompt,
@@ -248,6 +289,8 @@ def stream_pi_git_repo_answer(
         text=True,
         bufsize=1,
     )
+    if on_process is not None:
+        on_process(process)
 
     stderr_lines: list[str] = []
     answer_parts: list[str] = []
@@ -255,16 +298,7 @@ def stream_pi_git_repo_answer(
     timed_out = threading.Event()
 
     def stop_process() -> None:
-        if process.poll() is not None:
-            return
-        try:
-            process.terminate()
-            process.wait(timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            try:
-                process.kill()
-            except OSError:
-                pass
+        _terminate_process(process)
 
     def drain_stderr() -> None:
         try:
@@ -321,6 +355,8 @@ def stream_pi_git_repo_answer(
         timer.cancel()
         stop_process()
         stderr_thread.join(timeout=2)
+        if on_process is not None:
+            on_process(None)
 
     answer = "".join(answer_parts).strip()
     if timed_out.is_set():
@@ -490,6 +526,10 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session = ChatState(chunks=[])
         session.git_repo_url = target
         session.git_repo_title = git_repo_title(target)
+        session_dir, session_id = _start_pi_session(repo_id)
+        session.git_repo_pi_session_dir = str(session_dir)
+        session.git_repo_pi_session_id = session_id
+        session.git_repo_pi_process = None
         # Repository chat must answer only by running pi inside the repository.
         # It must not inherit the main chat's Online mode or RAG corpus.
         session.use_scoped_corpus_mode()
@@ -498,10 +538,16 @@ def get_git_repo_chat_state(value: str) -> ChatState:
 
 
 def forget_git_repo_chat_state(value: str) -> None:
-    """Drop a cached repository chat session."""
+    """Drop a cached repository chat session and close its pi conversation."""
     try:
         target = normalize_git_repo_url(value)
     except ValueError:
         return
     with GIT_REPO_LOCK:
-        GIT_REPO_STATES.pop(git_repo_id(target), None)
+        session = GIT_REPO_STATES.pop(git_repo_id(target), None)
+        if session is None:
+            return
+        _terminate_process(getattr(session, "git_repo_pi_process", None))
+        session_dir = getattr(session, "git_repo_pi_session_dir", "")
+        if session_dir:
+            shutil.rmtree(session_dir, ignore_errors=True)

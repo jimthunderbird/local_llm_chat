@@ -10,6 +10,10 @@ spec {
     "research only, do not have any code modification: <question>" and is
     streamed from `pi --model ornith-1.5:35b <rewritten_question>` with the
     repository as its working directory
+  - each modal open starts a brand-new pi session with a unique session id
+    and session directory; every question in that modal continues the same
+    session; closing the modal terminates the running pi process and deletes
+    the session files
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
@@ -21,6 +25,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.pi_session_management (completed) {
+  after typing {spec.command} <git_repo_url_or_local_path>, when the modal shows up, start a brand new session in pi, all questions should be on this session
+  when the modal is closed, he pi session should be closed as well
+}
 
 task.revert_back_to_pi (completed) {
   please DO NOT use jcode anymore, revert back to using pi

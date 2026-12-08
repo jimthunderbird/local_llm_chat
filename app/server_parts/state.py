@@ -84,6 +84,11 @@ class ChatState:
         # Set on an isolated in-modal session for one learned git repository.
         self.git_repo_url: str | None = None
         self.git_repo_title: str = ""
+        # One pi conversation session per open /learn_git_repo modal. Every
+        # question in the modal uses the same session id and directory.
+        self.git_repo_pi_session_id: str = ""
+        self.git_repo_pi_session_dir: str = ""
+        self.git_repo_pi_process: subprocess.Popen | None = None
         self.article_path: str | None = None
         self.article_title: str = ""
         self.article_structure: dict | None = None
