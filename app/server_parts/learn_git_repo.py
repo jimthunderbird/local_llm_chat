@@ -1,11 +1,11 @@
-"""Learn a git repository and answer questions with the pi agent.
+"""Learn a git repository and answer questions with the jcode agent.
 
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
 dedicated chat modal. Questions are answered only by running
-``pi --model ornith-1.5:35b`` with the repository as its working directory, so
-the agent reads the repository files directly. No trunks, BM25 index, or RAG
-pipeline are created for repository chats.
+``jcode run --provider ollama --model ornith-1.5:35b`` with the repository as
+its working directory, so the agent reads the repository files directly. No
+trunks, BM25 index, or RAG pipeline are created for repository chats.
 """
 
 from __future__ import annotations
@@ -18,9 +18,10 @@ GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_PI_MODEL = "ornith-1.5:35b"
-GIT_REPO_PI_TIMEOUT = 900
-GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
+GIT_REPO_JCODE_MODEL = "ornith-1.5:35b"
+GIT_REPO_JCODE_PROVIDER = "ollama"
+GIT_REPO_JCODE_TIMEOUT = 900
+GIT_REPO_JCODE_MAX_QUESTION_CHARS = 20_000
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -164,40 +165,37 @@ def _repo_dir_for_target(target: str) -> Path:
     return repo_dir
 
 
-def _pi_executable() -> str:
-    """Return the pi CLI path, checking PATH and common install locations."""
-    found = shutil.which("pi")
+def _jcode_executable() -> str:
+    """Return the jcode CLI path, checking PATH and common install locations."""
+    found = shutil.which("jcode")
     if found:
         return found
     for candidate in (
-        "/opt/homebrew/bin/pi",
-        "/usr/local/bin/pi",
-        str(Path.home() / ".local" / "bin" / "pi"),
+        "/opt/homebrew/bin/jcode",
+        "/usr/local/bin/jcode",
+        str(Path.home() / ".local" / "bin" / "jcode"),
     ):
         if Path(candidate).is_file():
             return candidate
     raise RuntimeError(
-        "pi is not installed or is not on PATH; install pi to answer "
+        "jcode is not installed or is not on PATH; install jcode to answer "
         "repository questions"
     )
 
 
-def _pi_text_delta(event: dict) -> str:
-    """Extract one streamed text delta from a pi JSON event."""
-    if event.get("type") != "message_update":
+def _jcode_text_delta(event: dict) -> str:
+    """Extract one streamed text delta from a jcode NDJSON event."""
+    if event.get("type") != "text_delta":
         return ""
-    update = event.get("assistantMessageEvent")
-    if not isinstance(update, dict) or update.get("type") != "text_delta":
-        return ""
-    delta = update.get("delta")
-    return delta if isinstance(delta, str) else ""
+    text = event.get("text")
+    return text if isinstance(text, str) else ""
 
 
 def _guarded_question(question: str) -> str:
     prompt = str(question or "").strip()
     if not prompt:
         raise ValueError("The question is empty")
-    if len(prompt) > GIT_REPO_PI_MAX_QUESTION_CHARS:
+    if len(prompt) > GIT_REPO_JCODE_MAX_QUESTION_CHARS:
         raise ValueError("The question is too long")
     if prompt.casefold().startswith(
         GIT_REPO_QUESTION_GUARDRAIL.casefold()
@@ -206,17 +204,17 @@ def _guarded_question(question: str) -> str:
     return GIT_REPO_QUESTION_GUARDRAIL + prompt
 
 
-def stream_pi_git_repo_answer(
+def stream_jcode_git_repo_answer(
     value: str,
     question: str,
     *,
     on_delta: Callable[[str], None],
     on_log: Callable[[str], None] | None = None,
-    timeout: int = GIT_REPO_PI_TIMEOUT,
+    timeout: int = GIT_REPO_JCODE_TIMEOUT,
 ) -> str:
-    """Stream a repository answer from ``pi --model ornith-1.5:35b``.
+    """Stream a repository answer from ``jcode run`` with the local model.
 
-    pi runs inside the local repository or shallow clone and emits
+    jcode runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
     ``on_delta`` as they arrive. The final answer text is returned.
     """
@@ -230,15 +228,22 @@ def stream_pi_git_repo_answer(
     prompt = _guarded_question(question)
 
     command = [
-        _pi_executable(),
-        "--mode",
-        "json",
-        "--no-session",
+        _jcode_executable(),
+        "run",
+        "--provider",
+        GIT_REPO_JCODE_PROVIDER,
         "--model",
-        GIT_REPO_PI_MODEL,
+        GIT_REPO_JCODE_MODEL,
+        "--ndjson",
+        "--quiet",
+        "--no-update",
+        "--no-selfdev",
         prompt,
     ]
-    log(f"[learn_git_repo: answering with pi --model {GIT_REPO_PI_MODEL}]")
+    log(
+        "[learn_git_repo: answering with jcode --provider "
+        f"{GIT_REPO_JCODE_PROVIDER} --model {GIT_REPO_JCODE_MODEL}]"
+    )
     process = subprocess.Popen(
         command,
         cwd=str(repo_dir),
@@ -251,6 +256,7 @@ def stream_pi_git_repo_answer(
 
     stderr_lines: list[str] = []
     answer_parts: list[str] = []
+    final_answer = ""
     process_error = ""
     timed_out = threading.Event()
 
@@ -299,16 +305,22 @@ def stream_pi_git_repo_answer(
             if not isinstance(event, dict):
                 continue
             if event.get("type") == "message_end":
-                message = event.get("message")
-                if (
-                    isinstance(message, dict)
-                    and message.get("role") == "assistant"
-                    and message.get("stopReason") == "error"
-                ):
+                stop_reason = str(event.get("stop_reason") or "")
+                if stop_reason in {"error", "aborted", "cancelled"}:
                     process_error = str(
-                        message.get("errorMessage") or ""
+                        event.get("error") or event.get("message") or ""
                     )
-            delta = _pi_text_delta(event)
+            if event.get("type") == "error":
+                process_error = str(
+                    event.get("message") or event.get("error") or ""
+                )
+            if event.get("type") == "done":
+                done_text = event.get("text")
+                if isinstance(done_text, str):
+                    final_answer = done_text
+                if event.get("error"):
+                    process_error = str(event.get("error"))
+            delta = _jcode_text_delta(event)
             if not delta:
                 continue
             answer_parts.append(delta)
@@ -322,19 +334,21 @@ def stream_pi_git_repo_answer(
         stop_process()
         stderr_thread.join(timeout=2)
 
-    answer = "".join(answer_parts).strip()
+    answer = (final_answer or "".join(answer_parts)).strip()
     if timed_out.is_set():
         raise RuntimeError(
-            f"pi did not finish within {timeout}s; try a smaller question "
+            f"jcode did not finish within {timeout}s; try a smaller question "
             "or a smaller repository"
         )
     if not answer:
         detail = process_error or " ".join(stderr_lines[-6:]).strip()
         if detail:
-            raise RuntimeError(f"pi did not return an answer: {detail[-800:]}")
+            raise RuntimeError(
+                f"jcode did not return an answer: {detail[-800:]}"
+            )
         if returncode != 0:
-            raise RuntimeError(f"pi exited with status {returncode}")
-        raise RuntimeError("pi returned an empty answer")
+            raise RuntimeError(f"jcode exited with status {returncode}")
+        raise RuntimeError("jcode returned an empty answer")
     return answer
 
 
@@ -434,7 +448,7 @@ def prepare_git_repo(
     refresh: bool = False,
     on_log: Callable[[str], None] | None = None,
 ) -> dict:
-    """Prepare a repository for pi chat without indexing its contents.
+    """Prepare a repository for jcode chat without indexing its contents.
 
     Remote repositories are shallow-cloned. Local repositories are used in
     place. No trunks, BM25 rows, or RAG index are generated.
@@ -490,7 +504,7 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session = ChatState(chunks=[])
         session.git_repo_url = target
         session.git_repo_title = git_repo_title(target)
-        # Repository chat must answer only by running pi inside the repository.
+        # Repository chat must answer only by running jcode inside the repository.
         # It must not inherit the main chat's Online mode or RAG corpus.
         session.use_scoped_corpus_mode()
         GIT_REPO_STATES[repo_id] = session
