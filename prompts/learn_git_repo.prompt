@@ -14,6 +14,10 @@ spec {
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
     the session files
+  - pi uses a repository-scoped agent config whose model context window
+    matches the local Ollama runner (32k tokens); long conversations are
+    compacted before that limit is exhausted instead of returning an empty
+    answer, and harmless startup warnings are never shown as answer errors
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
@@ -25,6 +29,13 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.bug.pi_no_answer (completed) {
+  if i ask a couple more questions, i will get:
+  pi did not return an answer: Deprecation warning: registerProvider("ollama-cloud") apiKey value "OLLAMA_CLOUD_API_KEY" is treated as a legacy environment variable reference. This will no longer be detected as an environment variable reference in a future release. Pass "$OLLAMA_CLOUD_API_KEY" instead.
+
+  please fix this in a systematic way
+}
 
 task.pi_session_management (completed) {
   after typing {spec.command} <git_repo_url_or_local_path>, when the modal shows up, start a brand new session in pi, all questions should be on this session

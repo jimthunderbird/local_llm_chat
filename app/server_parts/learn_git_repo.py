@@ -22,6 +22,17 @@ GIT_REPO_PI_MODEL = "ornith-1.5:35b"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
+# Repository chat uses its own pi agent configuration so the model's real
+# context window is respected. The local Ollama runner serves ornith-1.5:35b
+# with a 32,768-token context, while the user's global models.json advertises
+# 262,144. Without the override, pi never compacts and the model silently
+# returns only thinking content (stopReason "length") once the session fills.
+GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
+GIT_REPO_PI_CONTEXT_WINDOW = 32_768
+GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
+GIT_REPO_PI_COMPACTION_RESERVE_TOKENS = 12_288
+GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS = 10_000
+GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -229,6 +240,113 @@ def _start_pi_session(repo_id: str) -> tuple[Path, str]:
     return session_dir, f"repo_{uuid.uuid4().hex}"
 
 
+def _ensure_pi_agent_config() -> Path:
+    """Write the repo-chat pi config with the real model context window.
+
+    A dedicated ``PI_CODING_AGENT_DIR`` keeps this correction scoped to
+    ``/learn_git_repo`` and avoids changing the user's global pi setup. pi
+    reloads ``models.json`` at startup, and compaction is enabled with enough
+    reserve that a long repository conversation is summarized before the
+    Ollama runner's 32k context is exhausted.
+    """
+    models = {
+        "providers": {
+            "ollama": {
+                "api": "openai-completions",
+                "apiKey": "ollama",
+                "baseUrl": "http://127.0.0.1:11434/v1",
+                "models": [
+                    {
+                        "id": GIT_REPO_PI_MODEL,
+                        "name": "Ornith 1.5 35B (Local, repository chat)",
+                        "reasoning": True,
+                        "input": ["text", "image"],
+                        "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
+                        "maxTokens": GIT_REPO_PI_MAX_OUTPUT_TOKENS,
+                        "compat": {
+                            "supportsDeveloperRole": False,
+                            "supportsReasoningEffort": False,
+                        },
+                    }
+                ],
+            }
+        }
+    }
+    settings = {
+        "compaction": {
+            "enabled": True,
+            "reserveTokens": GIT_REPO_PI_COMPACTION_RESERVE_TOKENS,
+            "keepRecentTokens": GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS,
+        }
+    }
+    with GIT_REPO_PI_CONFIG_LOCK:
+        GIT_REPO_PI_AGENT_DIR.mkdir(parents=True, exist_ok=True)
+        for name, payload in (
+            ("models.json", models),
+            ("settings.json", settings),
+        ):
+            path = GIT_REPO_PI_AGENT_DIR / name
+            text = json.dumps(payload, indent=2) + "\n"
+            try:
+                if path.read_text() == text:
+                    continue
+            except OSError:
+                pass
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_text(text)
+            tmp.replace(path)
+    return GIT_REPO_PI_AGENT_DIR
+
+
+def _pi_message_text(message: dict) -> str:
+    """Extract the text blocks from one finalized pi message."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict) or part.get("type") != "text":
+            continue
+        text = part.get("text")
+        if isinstance(text, str):
+            parts.append(text)
+    return "".join(parts)
+
+
+def _pi_usage_tokens(message: dict) -> int:
+    """Return the total context tokens reported for one assistant message."""
+    usage = message.get("usage")
+    if not isinstance(usage, dict):
+        return 0
+    for key in ("totalTokens", "total_tokens"):
+        value = usage.get(key)
+        if isinstance(value, (int, float)):
+            return int(value)
+    input_tokens = usage.get("input", usage.get("inputTokens", 0)) or 0
+    output_tokens = usage.get("output", usage.get("outputTokens", 0)) or 0
+    try:
+        return int(input_tokens) + int(output_tokens)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pi_stderr_detail(lines: list[str]) -> str:
+    """Drop harmless startup warnings before showing stderr to the user."""
+    kept: list[str] = []
+    for line in lines:
+        text = line.strip()
+        if not text:
+            continue
+        if text.startswith("Deprecation warning:"):
+            continue
+        if "registerProvider(" in text:
+            continue
+        kept.append(text)
+    return " ".join(kept[-6:]).strip()
+
+
 def stream_pi_git_repo_answer(
     value: str,
     question: str,
@@ -279,6 +397,8 @@ def stream_pi_git_repo_answer(
         GIT_REPO_PI_MODEL,
         prompt,
     ]
+    env = dict(os.environ)
+    env["PI_CODING_AGENT_DIR"] = str(_ensure_pi_agent_config())
     log(f"[learn_git_repo: answering with pi --model {GIT_REPO_PI_MODEL}]")
     process = subprocess.Popen(
         command,
@@ -288,12 +408,16 @@ def stream_pi_git_repo_answer(
         stderr=subprocess.PIPE,
         text=True,
         bufsize=1,
+        env=env,
     )
     if on_process is not None:
         on_process(process)
 
     stderr_lines: list[str] = []
     answer_parts: list[str] = []
+    last_assistant_text = ""
+    last_usage_tokens = 0
+    stop_reason = ""
     process_error = ""
     timed_out = threading.Event()
 
@@ -332,16 +456,30 @@ def stream_pi_git_repo_answer(
                 continue
             if not isinstance(event, dict):
                 continue
+            if event.get("type") == "compaction_end":
+                compaction_error = event.get("errorMessage")
+                if compaction_error:
+                    process_error = str(compaction_error)
+            if event.get("type") == "message_update":
+                update = event.get("assistantMessageEvent")
+                if isinstance(update, dict) and update.get("type") == "error":
+                    process_error = str(
+                        update.get("message") or update.get("error") or ""
+                    )
             if event.get("type") == "message_end":
                 message = event.get("message")
-                if (
-                    isinstance(message, dict)
-                    and message.get("role") == "assistant"
-                    and message.get("stopReason") == "error"
-                ):
-                    process_error = str(
-                        message.get("errorMessage") or ""
+                if isinstance(message, dict) and message.get("role") == "assistant":
+                    stop_reason = str(message.get("stopReason") or "")
+                    text = _pi_message_text(message)
+                    if text:
+                        last_assistant_text = text
+                    last_usage_tokens = max(
+                        last_usage_tokens, _pi_usage_tokens(message)
                     )
+                    if stop_reason == "error":
+                        process_error = str(
+                            message.get("errorMessage") or ""
+                        )
             delta = _pi_text_delta(event)
             if not delta:
                 continue
@@ -359,13 +497,26 @@ def stream_pi_git_repo_answer(
             on_process(None)
 
     answer = "".join(answer_parts).strip()
+    if not answer:
+        answer = last_assistant_text.strip()
     if timed_out.is_set():
         raise RuntimeError(
             f"pi did not finish within {timeout}s; try a smaller question "
             "or a smaller repository"
         )
     if not answer:
-        detail = process_error or " ".join(stderr_lines[-6:]).strip()
+        if stop_reason == "length":
+            detail = (
+                f" ({last_usage_tokens} tokens)"
+                if last_usage_tokens
+                else ""
+            )
+            raise RuntimeError(
+                "pi reached the model context limit before answering"
+                f"{detail}. The next question will be answered after the "
+                "repository session is compacted."
+            )
+        detail = process_error or _pi_stderr_detail(stderr_lines)
         if detail:
             raise RuntimeError(f"pi did not return an answer: {detail[-800:]}")
         if returncode != 0:
