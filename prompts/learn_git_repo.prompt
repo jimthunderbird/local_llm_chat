@@ -18,6 +18,8 @@ spec {
     matches the local Ollama runner (32k tokens); long conversations are
     compacted before that limit is exhausted instead of returning an empty
     answer, and harmless startup warnings are never shown as answer errors
+  - clicking outside the modal leaves it open; use the × button or Escape to
+    close it
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
@@ -29,6 +31,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.do_not_make_modal_disappear (completed) {
+  when clicking outside of the modal, the modal should not disappear
+}
 
 task.bug.pi_no_answer (completed) {
   if i ask a couple more questions, i will get:
