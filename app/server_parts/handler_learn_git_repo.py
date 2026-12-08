@@ -11,7 +11,7 @@ from .learn_git_repo import (
     is_local_git_repo,
     normalize_git_repo_url,
     prepare_git_repo,
-    stream_jcode_git_repo_answer,
+    stream_pi_git_repo_answer,
 )
 
 
@@ -88,11 +88,11 @@ class HandlerLearnGitRepoMixin:
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
-                    # The repository modal answers through the jcode agent
-                    # instead of the trunks/RAG pipeline. jcode runs inside the
-                    # local repository or shallow clone and its streamed text
-                    # deltas become the answer.
-                    stream_jcode_git_repo_answer(
+                    # The repository modal answers through the pi agent instead
+                    # of the trunks/RAG pipeline. pi runs inside the local
+                    # repository or shallow clone and its streamed text deltas
+                    # become the answer.
+                    stream_pi_git_repo_answer(
                         session.git_repo_url,
                         question,
                         on_delta=lambda text: self._sse_text("delta", text),

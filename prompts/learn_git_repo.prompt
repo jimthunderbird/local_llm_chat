@@ -5,11 +5,11 @@ spec {
   - local git directory: use it in place; do not copy or store the repository
     under .chat
   - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
-    repository is read directly by jcode
+    repository is read directly by pi
   - open a dedicated chat modal; every question is rewritten to
     "research only, do not have any code modification: <question>" and is
-    streamed from `jcode run --provider ollama --model ornith-1.5:35b
-    <rewritten_question>` with the repository as its working directory
+    streamed from `pi --model ornith-1.5:35b <rewritten_question>` with the
+    repository as its working directory
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
@@ -21,6 +21,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.revert_back_to_pi (completed) {
+  please DO NOT use jcode anymore, revert back to using pi
+}
 
 task.refactor.use_jcode (completed) {
   please use jcode with ollama local model ornith-1.5:35b, DO NOT use pi, stream the output of the answer
