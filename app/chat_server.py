@@ -225,6 +225,7 @@ from server_parts.conversation import *  # noqa: F401,F403
 from server_parts.answer import *  # noqa: F401,F403
 from server_parts.article import *  # noqa: F401,F403
 from server_parts.learn_git_repo import *  # noqa: F401,F403
+from server_parts.tutorial_finder_agent import *  # noqa: F401,F403
 from server_parts.library import *  # noqa: F401,F403
 from server_parts.directory_anthem import *  # noqa: F401,F403
 from server_parts.directory_uhc import *  # noqa: F401,F403
@@ -259,6 +260,7 @@ from server_parts.handler_code_review_graph import HandlerCodeReviewGraphMixin
 from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
 from server_parts.handler_learn_git_repo import HandlerLearnGitRepoMixin
+from server_parts.handler_tutorial_finder_agent import HandlerTutorialFinderAgentMixin
 from server_parts.handler_windy_webcam import HandlerWindyWebcamMixin
 from server_parts.article import _iterative_paragraph_chunks
 from server_parts.tts import _keepalive_watchdog, _prewarm_tts
@@ -294,6 +296,7 @@ class ChatRequestHandler(
     HandlerSatMixin,
     HandlerSystemDesignMixin,
     HandlerLearnGitRepoMixin,
+    HandlerTutorialFinderAgentMixin,
     HandlerWindyWebcamMixin,
     BaseHTTPRequestHandler,
 ):

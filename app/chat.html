@@ -4395,6 +4395,64 @@
   }
   .learn-git-repo-status[hidden] { display: none; }
   .learn-git-repo-status.is-error { color: var(--warn); }
+  .tutorial-finder-target-label {
+    padding: 11px 11px 0;
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  .tutorial-finder-target-row {
+    display: flex;
+    align-items: stretch;
+    gap: 7px;
+    padding: 7px 11px 0;
+  }
+  #tutorial-finder-target {
+    flex: 1;
+    min-width: 0;
+    background: #0a121a;
+    color: var(--text);
+    border: 1px solid #30465d;
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  #tutorial-finder-target:focus { outline: 1px solid var(--accent-2); }
+  #tutorial-finder-run {
+    background: #142334;
+    color: var(--accent-2);
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    padding: 3px 12px;
+    font-family: var(--mono);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  #tutorial-finder-run:hover:not(:disabled) {
+    border-color: var(--accent-2);
+    color: #fff;
+  }
+  #tutorial-finder-run:disabled { opacity: .45; cursor: default; }
+  #tutorial-finder-close {
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+  }
+  #tutorial-finder-close:hover { color: var(--text); }
+  #tutorial-finder-messages { max-height: min(56vh, 560px); }
+  .tutorial-finder-log {
+    color: var(--dim);
+    font-size: 11px;
+    font-family: var(--mono);
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .video-chat-compose {
     display: flex;
     align-items: flex-end;
@@ -7307,6 +7365,23 @@
   </div>
 </div>
 
+<div id="tutorial-finder-chat" class="video-chat" hidden>
+  <div class="video-chat-head">
+    <span class="video-action-title" id="tutorial-finder-title">Tutorial Finder Agent</span>
+    <button id="tutorial-finder-close" type="button" title="Close">×</button>
+  </div>
+  <div id="tutorial-finder-status" class="learn-git-repo-status" hidden></div>
+  <div class="tutorial-finder-target-label">What tutorial are you looking for?</div>
+  <div class="tutorial-finder-target-row">
+    <input id="tutorial-finder-target" type="text"
+           placeholder="e.g. Rust ownership and borrowing tutorial" />
+    <button id="tutorial-finder-run" type="button">Find Tutorial</button>
+  </div>
+  <div id="tutorial-finder-messages" class="video-chat-messages">
+    <div class="video-chat-empty">Enter a target tutorial above. The agent searches Google News, picks the most relevant story, loads it, and checks whether it teaches the target.</div>
+  </div>
+</div>
+
 <div id="windy-webcam-panel" class="windy-webcam-panel" hidden>
   <div class="windy-webcam-head">
     <div class="windy-webcam-head-main">
@@ -7846,6 +7921,13 @@ const learnGitRepoMessagesEl = $("#learn-git-repo-messages");
 const learnGitRepoInputEl = $("#learn-git-repo-input");
 const learnGitRepoSendEl = $("#learn-git-repo-send");
 const learnGitRepoCloseEl = $("#learn-git-repo-close");
+const tutorialFinderEl = $("#tutorial-finder-chat");
+const tutorialFinderTitleEl = $("#tutorial-finder-title");
+const tutorialFinderStatusEl = $("#tutorial-finder-status");
+const tutorialFinderMessagesEl = $("#tutorial-finder-messages");
+const tutorialFinderTargetEl = $("#tutorial-finder-target");
+const tutorialFinderRunEl = $("#tutorial-finder-run");
+const tutorialFinderCloseEl = $("#tutorial-finder-close");
 const windyWebcamPanelEl = $("#windy-webcam-panel");
 const windyWebcamTitleEl = $("#windy-webcam-title");
 const windyWebcamMetaEl = $("#windy-webcam-meta");
@@ -21173,6 +21255,203 @@ learnGitRepoMessagesEl?.addEventListener("click", (event) => {
 });
 
 /* ------------------------------------------------------------------ *
+ *  /tutorial_finder_agent
+ *
+ *  The command opens a modal that asks for the wanted tutorial. The server
+ *  then loops through Google News searches, article loads, and model
+ *  judgements, streaming progress back to this panel.
+ * ------------------------------------------------------------------ */
+let tutorialFinderController = null;
+let tutorialFinderBusy = false;
+
+function tutorialFinderClearMessages() {
+  if (!tutorialFinderMessagesEl) return;
+  tutorialFinderMessagesEl.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "video-chat-empty";
+  empty.textContent =
+    "Enter a target tutorial above. The agent searches Google News, picks the most relevant story, loads it, and checks whether it teaches the target.";
+  tutorialFinderMessagesEl.appendChild(empty);
+}
+
+function tutorialFinderScrollToBottom() {
+  if (!tutorialFinderMessagesEl) return;
+  tutorialFinderMessagesEl.scrollTop = tutorialFinderMessagesEl.scrollHeight;
+}
+
+function tutorialFinderSetStatus(text, isError = false) {
+  if (!tutorialFinderStatusEl) return;
+  const value = String(text || "").trim();
+  tutorialFinderStatusEl.hidden = !value;
+  tutorialFinderStatusEl.textContent = value;
+  tutorialFinderStatusEl.classList.toggle("is-error", Boolean(isError));
+}
+
+function tutorialFinderAppendLog(text) {
+  if (!tutorialFinderMessagesEl) return;
+  const value = String(text || "").trim();
+  if (!value) return;
+  tutorialFinderMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const node = document.createElement("div");
+  node.className = "tutorial-finder-log";
+  node.textContent = value;
+  tutorialFinderMessagesEl.appendChild(node);
+  tutorialFinderScrollToBottom();
+}
+
+function tutorialFinderAppendResult(article) {
+  if (!tutorialFinderMessagesEl) return;
+  tutorialFinderMessagesEl.querySelector(".video-chat-empty")?.remove();
+  const paragraphs = Array.isArray(article?.paragraphs)
+    ? article.paragraphs.map((item) => String(item || "").trim()).filter(Boolean)
+    : [];
+  const title = String(article?.title || "Tutorial").trim();
+  const url = String(article?.url || "").trim();
+  const reason = String(article?.reason || "").trim();
+  let markdown = `# ${title}\n\n`;
+  if (url) markdown += `${url}\n\n`;
+  if (reason) markdown += `> ${reason}\n\n`;
+  markdown += paragraphs.join("\n\n");
+
+  const node = document.createElement("div");
+  node.className = "video-chat-msg assistant";
+  const body = document.createElement("div");
+  body.className = "markdown";
+  body.dataset.clickable = "true";
+  body.appendChild(renderMarkdown(markdown, true, null, { highlight: true }));
+  node.appendChild(body);
+  tutorialFinderMessagesEl.appendChild(node);
+  tutorialFinderScrollToBottom();
+}
+
+function resetTutorialFinderAgent(hide = true) {
+  if (tutorialFinderController) {
+    tutorialFinderController.abort();
+    tutorialFinderController = null;
+  }
+  tutorialFinderBusy = false;
+  if (tutorialFinderTargetEl) tutorialFinderTargetEl.value = "";
+  if (tutorialFinderTargetEl) tutorialFinderTargetEl.disabled = false;
+  if (tutorialFinderRunEl) tutorialFinderRunEl.disabled = false;
+  tutorialFinderSetStatus("");
+  tutorialFinderClearMessages();
+  if (tutorialFinderEl && hide) tutorialFinderEl.hidden = true;
+}
+
+function openTutorialFinderAgent(target = "") {
+  resetTutorialFinderAgent();
+  const wanted = String(target || "").trim();
+  if (tutorialFinderTargetEl) tutorialFinderTargetEl.value = wanted;
+  openChatModal(
+    tutorialFinderEl,
+    "Tutorial Finder Agent",
+    wanted || "Google News + ornith-1.5:35b"
+  );
+  if (wanted) {
+    runTutorialFinderAgent();
+  } else {
+    tutorialFinderTargetEl?.focus({ preventScroll: true });
+  }
+}
+
+function runTutorialFinderAgent() {
+  if (!tutorialFinderEl || tutorialFinderBusy) return;
+  const target = String(tutorialFinderTargetEl?.value || "").trim();
+  if (!target) {
+    toast("Tell me what tutorial you are looking for");
+    tutorialFinderTargetEl?.focus({ preventScroll: true });
+    return;
+  }
+  tutorialFinderBusy = true;
+  if (tutorialFinderTargetEl) tutorialFinderTargetEl.disabled = true;
+  if (tutorialFinderRunEl) tutorialFinderRunEl.disabled = true;
+  tutorialFinderClearMessages();
+  tutorialFinderAppendLog(`target: ${target}`);
+  tutorialFinderSetStatus("Searching Google News…");
+  const controller = new AbortController();
+  tutorialFinderController = controller;
+  let found = false;
+
+  streamSSE(
+    "/api/tutorial_finder_agent",
+    { target },
+    {
+      meta: (data) => {
+        tutorialFinderSetStatus(
+          `Searching for ${data?.target || target}…`
+        );
+      },
+      log: (data) => {
+        const text = typeof data === "string" ? data : data?.text || "";
+        tutorialFinderAppendLog(text);
+      },
+      result: (data) => {
+        found = true;
+        tutorialFinderAppendResult(data);
+        tutorialFinderSetStatus("Found a matching tutorial.");
+      },
+      error: (data) => {
+        const message = data?.message || "Unknown server error.";
+        tutorialFinderSetStatus(message, true);
+        tutorialFinderAppendLog(`error: ${message}`);
+      },
+      done: () => {
+        if (!found) {
+          tutorialFinderSetStatus("Search finished.");
+        }
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (error?.name === "AbortError") return;
+      const message = error?.message || String(error);
+      tutorialFinderSetStatus(message, true);
+      tutorialFinderAppendLog(`error: ${message}`);
+    })
+    .finally(() => {
+      if (tutorialFinderController === controller) {
+        tutorialFinderController = null;
+      }
+      tutorialFinderBusy = false;
+      if (tutorialFinderTargetEl) tutorialFinderTargetEl.disabled = false;
+      if (tutorialFinderRunEl) tutorialFinderRunEl.disabled = false;
+    });
+}
+
+tutorialFinderRunEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  runTutorialFinderAgent();
+});
+tutorialFinderTargetEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  runTutorialFinderAgent();
+});
+tutorialFinderCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  closeChatModal();
+});
+tutorialFinderMessagesEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    markdownEl.textContent || "",
+    wordEl
+  );
+});
+
+/* ------------------------------------------------------------------ *
  *  Code Review Graph
  *
  *  /code_review_graph first opens a server-backed folder chooser. After a
@@ -29126,6 +29405,7 @@ function closeChatModal() {
   resetPdfChatHistoryState();
   if (panel === rustUniversityEl) resetRustUniversityChat();
   if (panel === learnGitRepoEl) resetLearnGitRepoChat();
+  if (panel === tutorialFinderEl) resetTutorialFinderAgent();
   if (panel === windyWebcamPanelEl) resetWindyWebcamPanel();
   if (panel === crgChatEl) resetCodeReviewGraphChat();
   if (panel === localRadioEl) resetLocalRadioStation();
@@ -30949,6 +31229,21 @@ function submitText(text, fromChoice = false) {
   // sending anything to the main chat.
   if (!fromChoice && /^\/rust_university(?:\s|$)/i.test(question)) {
     openRustUniversityModal();
+    if (requestTab) requestTab.busy = false;
+    inputEl.value = "";
+    syncInputDisplay();
+    vim.lastValue = "";
+    vim.undo = [];
+    vim.anchor = null;
+    hideCompletion();
+    hideNewsSourcePicker();
+    setMode("insert", { moveCaret: false });
+    return;
+  }
+  // /tutorial_finder_agent opens a modal that asks for the target tutorial.
+  if (!fromChoice && /^\/tutorial_finder_agent(?:\s|$)/i.test(question)) {
+    const target = question.replace(/^\/tutorial_finder_agent\b/i, "").trim();
+    openTutorialFinderAgent(target);
     if (requestTab) requestTab.busy = false;
     inputEl.value = "";
     syncInputDisplay();

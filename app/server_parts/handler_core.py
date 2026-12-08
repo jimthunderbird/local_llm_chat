@@ -2224,6 +2224,13 @@ class HandlerCoreMixin:
             url = str(payload.get("url") or "").strip()
             self._handle_learn_git_repo_close(url)
             return
+        if parsed.path == "/api/tutorial_finder_agent":
+            payload = self._read_json()
+            if payload is None:
+                return
+            target = str(payload.get("target") or "").strip()
+            self._handle_tutorial_finder_agent(target)
+            return
         if parsed.path == "/api/news_learn":
             payload = self._read_json()
             if payload is None:

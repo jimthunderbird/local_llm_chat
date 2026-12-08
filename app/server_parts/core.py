@@ -142,6 +142,7 @@ WEB_COMMANDS = {
     "/changelog": "list completed-task summaries from .logs (newest first); click one to read it",
     "/system_design_and_architecture": "read the English System Design and Architecture chapters from puncsky/system-design-and-architecture; /system_design_and_architecture off returns to the main chat",
     "/learn_git_repo": "open a chat modal and answer questions by running pi inside a remote git repository or a local git directory: /learn_git_repo <git_repo_url_or_path>",
+    "/tutorial_finder_agent": "open a modal, ask what tutorial you want, then search Google News and verify articles until a matching tutorial is found: /tutorial_finder_agent [target]",
     "/stackoverflow": "search Stack Overflow: /stackoverflow tag <tag> or /stackoverflow search <keywords>",
     "/reddit": "search Reddit posts by keywords: /reddit <keywords>; also searches related subreddits; click a post to read it",
     "/tablelog": "japan food and restaurant guide for travelers - search Tabelog restaurant pages by keywords: /tablelog <keywords>",

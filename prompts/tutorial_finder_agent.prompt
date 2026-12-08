@@ -1,0 +1,43 @@
+spec {
+  command: /tutorial_finder_agent [target]
+  behavior:
+  - opens a modal that asks what tutorial the user is looking for
+  - on confirmation, searches Google News (/googlenews), selects the most
+    relevant URL, loads the article, and checks whether it matches
+  - streams search progress in the modal and shows the matched article
+    content with its URL
+  endpoint: POST /api/tutorial_finder_agent {target} (SSE: meta, log,
+  result, error, done)
+}
+
+restriction: update spec after each task is completed
+
+agent_brain_llm: ollama local model ornith-1.5:35b
+
+information_source: /googlenews
+
+task.bug.no_progress_show (completed) {
+  after confirmed on the specific tutorial, I see no progress updates in the answer, please show me the progress details
+}
+
+task (completed) {
+  in the modal, once i typed a specific tutorial to search for:
+  - stream the progress and display it gradually in the modal, showing me what keywords are used, what urls are fetched and which one url is picked...etc
+}
+
+task (completed) {
+  once the {spec.command} is entered:
+  - open up a modal, in the modal:
+    - it should ask me about what tutorials I am looking for
+    - once confirmed on the specific target tutorial {target_tutorial}:
+      start a loop, run for 20 times {
+        - result: come up with keywords to search {information_source}
+        - url: use {agent_brain_llm} to find out the most related 1 url that are based on {result}
+        - article_content: load the article of {url}
+        - use {agent_brain_llm} to check the {article_content}:
+          - if the {article_content} is a good match for {target_tutorial}
+            - break out of the loop and return the {article_content} and {url}
+          - else:
+            continue the loop
+      } 
+}
