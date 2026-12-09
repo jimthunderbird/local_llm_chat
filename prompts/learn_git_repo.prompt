@@ -28,6 +28,9 @@ spec {
   - the modal shows the repository path at the top (the local working tree or
     the shallow clone under .chat/git_repos/<repo_id>/repo)
   compaction:
+  - workflow: question based on the current checkpoint -> answer -> fold the
+    context and answer into an updated checkpoint of at most 1024 words -> the
+    next question uses that checkpoint as its conversation history
   - after every answer the pi session context is compacted into a checkpoint
     summary of at most 1024 words; the next question continues the same
     session from that summary
@@ -39,7 +42,13 @@ spec {
 
 restriction: update spec after completing each task
 
-task (completed) {
+task.update_context (completed) {
+  reference task.modal_improvement:
+  - once the context compacting is completed, use it as the new chat conversation history so the next question will be based on the this new context, we will bascially follow this workflow:
+  question based on context -> answer -> compact the context + answer and set the new context
+}
+
+task.modal_improvement (completed) {
   - on top of the modal, show the repo information (the repo's path)
   - after each answer, always compact the context to maximum 1024 words 
 }
