@@ -4398,6 +4398,15 @@
   }
   .learn-git-repo-status[hidden] { display: none; }
   .learn-git-repo-status.is-error { color: var(--warn); }
+  .learn-git-repo-path {
+    padding: 6px 11px 0;
+    color: var(--accent-2);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .learn-git-repo-path[hidden] { display: none; }
   .tutorial-finder-target-label {
     padding: 11px 11px 0;
     color: var(--dim);
@@ -7363,6 +7372,7 @@
     <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
     <button id="learn-git-repo-close" type="button" title="Close chat">×</button>
   </div>
+  <div id="learn-git-repo-path" class="learn-git-repo-path" hidden></div>
   <div id="learn-git-repo-status" class="learn-git-repo-status" hidden></div>
   <div id="learn-git-repo-messages" class="video-chat-messages">
     <div class="video-chat-empty">Ask a question and the answer will be grounded in this repository's text files.</div>
@@ -7930,6 +7940,7 @@ const rustUniversityCloseEl = $("#rust-university-close");
 const rustUniversityAnswerAgainEl = $("#rust-university-answer-again");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
+const learnGitRepoPathEl = $("#learn-git-repo-path");
 const learnGitRepoStatusEl = $("#learn-git-repo-status");
 const learnGitRepoMessagesEl = $("#learn-git-repo-messages");
 const learnGitRepoInputEl = $("#learn-git-repo-input");
@@ -21028,6 +21039,14 @@ function scheduleLearnGitRepoRender(message) {
   }, 55);
 }
 
+function learnGitRepoSetPath(path) {
+  if (!learnGitRepoPathEl) return;
+  const value = String(path || "").trim();
+  learnGitRepoPathEl.hidden = !value;
+  learnGitRepoPathEl.textContent = value ? `Repository: ${value}` : "";
+  learnGitRepoPathEl.title = value;
+}
+
 function learnGitRepoSetStatus(text, isError = false) {
   if (!learnGitRepoStatusEl) return;
   const value = String(text || "").trim();
@@ -21063,6 +21082,7 @@ function resetLearnGitRepoChat(hide = true) {
     learnGitRepoInputEl.disabled = true;
   }
   if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
+  learnGitRepoSetPath("");
   learnGitRepoSetStatus("");
   learnGitRepoClearMessages();
   if (learnGitRepoEl && hide) learnGitRepoEl.hidden = true;
@@ -21111,6 +21131,7 @@ function learnGitRepoPrepare() {
           commit ? `commit ${commit}` : "",
         ].filter(Boolean).join(" · ");
         if (learnGitRepoTitleEl) learnGitRepoTitleEl.textContent = title;
+        learnGitRepoSetPath(data?.path || "");
         openChatModal(learnGitRepoEl, title, meta);
         learnGitRepoSetStatus(
           "Ready. pi answers from this repository only."
@@ -21194,6 +21215,11 @@ function sendLearnGitRepoMessage() {
       message.text = "";
       message.error = "";
       scheduleLearnGitRepoRender(message);
+    },
+    log: (data) => {
+      if (!isCurrent()) return;
+      const text = String(data?.text || "").trim();
+      if (text) learnGitRepoSetStatus(text);
     },
     error: (data) => {
       if (!isCurrent() || !message) return;

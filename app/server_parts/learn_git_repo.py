@@ -34,6 +34,15 @@ GIT_REPO_PI_COMPACTION_RESERVE_TOKENS = 12_288
 GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS = 10_000
 GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
+# /learn_git_repo keeps its own conversation context bounded. After every
+# answer the pi session is checkpointed into a summary of at most 1024 words;
+# the next question continues the same pi session from that summary.
+GIT_REPO_COMPACT_MAX_WORDS = 1_024
+GIT_REPO_COMPACT_MAX_INPUT_CHARS = 32_000
+GIT_REPO_COMPACT_NUM_PREDICT = 2_048
+GIT_REPO_COMPACT_MODEL = GIT_REPO_PI_MODEL
+GIT_REPO_COMPACT_LOCK = threading.RLock()
+
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
 # editing files.
@@ -525,6 +534,228 @@ def stream_pi_git_repo_answer(
     return answer
 
 
+def _git_repo_session_file(session_dir: str | Path, session_id: str) -> Path | None:
+    """Return the JSONL file that stores one repository pi session."""
+    directory = Path(session_dir)
+    if not directory.is_dir():
+        return None
+    pattern = f"*_{session_id}.jsonl" if session_id else "*.jsonl"
+    matches = sorted(directory.glob(pattern))
+    return matches[-1] if matches else None
+
+
+def _read_session_entries(path: Path) -> list[dict]:
+    entries: list[dict] = []
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                text = line.strip()
+                if not text:
+                    continue
+                try:
+                    entry = json.loads(text)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(entry, dict):
+                    entries.append(entry)
+    except OSError:
+        return []
+    return entries
+
+
+def _session_message_text(message: dict) -> str:
+    """Extract readable text from one pi session message."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text":
+            text = part.get("text")
+            if isinstance(text, str) and text.strip():
+                parts.append(text.strip())
+        elif part.get("type") == "toolCall":
+            name = str(part.get("name") or "")
+            if name:
+                parts.append(f"[used tool {name}]")
+    return "\n".join(parts).strip()
+
+
+def _repo_session_conversation(entries: list[dict]) -> tuple[str, str]:
+    """Return the previous checkpoint plus messages added since it."""
+    compaction_index = -1
+    for index in range(len(entries) - 1, -1, -1):
+        if entries[index].get("type") == "compaction":
+            compaction_index = index
+            break
+    previous_summary = ""
+    if compaction_index >= 0:
+        previous_summary = str(
+            entries[compaction_index].get("summary") or ""
+        ).strip()
+
+    turns: list[str] = []
+    for entry in entries[compaction_index + 1:]:
+        if entry.get("type") != "message":
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role not in {"user", "assistant"}:
+            continue
+        text = _session_message_text(message)
+        if not text:
+            continue
+        turns.append(f"{role.title()}: {text}")
+    return previous_summary, "\n\n".join(turns)
+
+
+def _limit_summary_words(text: str, max_words: int = GIT_REPO_COMPACT_MAX_WORDS) -> str:
+    """Enforce the compact checkpoint's hard word limit."""
+    words = str(text or "").split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    return " ".join(words[:max_words]).rstrip() + " ..."
+
+
+def _fallback_repo_summary(previous_summary: str, turns: str) -> str:
+    """Deterministic checkpoint used when the summary model fails."""
+    parts = []
+    if previous_summary:
+        parts.append(previous_summary)
+    if turns:
+        parts.append(turns)
+    return _limit_summary_words("\n\n".join(parts))
+
+
+def _summarize_repo_conversation(previous_summary: str, turns: str) -> str:
+    """Update the repository chat checkpoint with the local helper model."""
+    if not previous_summary and not turns:
+        return ""
+    if len(turns) > GIT_REPO_COMPACT_MAX_INPUT_CHARS:
+        turns = turns[-GIT_REPO_COMPACT_MAX_INPUT_CHARS:]
+    prompt = f"""You are a conversation checkpoint summarizer. Do not answer the user's
+questions and do not say that information is missing. Summarize what has already
+been discussed in the repository chat below.
+
+Update the checkpoint using the previous checkpoint and the new conversation turns.
+Keep the checkpoint at or under {GIT_REPO_COMPACT_MAX_WORDS} words. Include:
+- the user's goals and questions
+- the repository files, functions, architecture, and facts that were discussed
+- the answers and any follow-up context needed for the next question
+
+Return only the updated checkpoint, with no preamble or commentary.
+
+<previous_checkpoint>
+{previous_summary or "(none)"}
+</previous_checkpoint>
+
+<new_turns>
+{turns or "(none)"}
+</new_turns>"""
+    try:
+        summary = chat.generate_text(
+            prompt,
+            model=GIT_REPO_COMPACT_MODEL,
+            temperature=0.1,
+            num_predict=GIT_REPO_COMPACT_NUM_PREDICT,
+            num_ctx=chat.ANSWER_NUM_CTX,
+            stop=["</checkpoint>"],
+        )
+    except Exception:
+        summary = ""
+    summary = str(summary or "").strip()
+    if not summary:
+        return _fallback_repo_summary(previous_summary, turns)
+    return _limit_summary_words(summary)
+
+
+def _append_repo_compaction(
+    path: Path, summary: str, tokens_before: int
+) -> bool:
+    """Append a checkpoint-only compaction entry to the pi session file."""
+    entries = _read_session_entries(path)
+    if not entries:
+        return False
+    if entries[-1].get("type") == "compaction":
+        return False
+    last_id = str(entries[-1].get("id") or "")
+    if not last_id:
+        return False
+
+    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    marker_id = uuid.uuid4().hex[:8]
+    compaction_id = uuid.uuid4().hex[:8]
+    marker = {
+        "type": "custom",
+        "id": marker_id,
+        "parentId": last_id,
+        "timestamp": timestamp,
+        "customType": "learn_git_repo_compact_marker",
+        "data": {},
+    }
+    compaction = {
+        "type": "compaction",
+        "id": compaction_id,
+        "parentId": marker_id,
+        "timestamp": timestamp,
+        "summary": summary,
+        "firstKeptEntryId": marker_id,
+        "tokensBefore": max(1, int(tokens_before)),
+        "fromHook": True,
+        "details": {"readFiles": [], "modifiedFiles": []},
+    }
+    try:
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(marker, separators=(",", ":")) + "\n")
+            handle.write(json.dumps(compaction, separators=(",", ":")) + "\n")
+    except OSError:
+        return False
+    return True
+
+
+def compact_git_repo_context(
+    session_dir: str | Path,
+    session_id: str,
+    *,
+    on_log: Callable[[str], None] | None = None,
+) -> bool:
+    """Checkpoint a repository conversation to at most 1024 words.
+
+    pi's session file is updated with a compaction entry whose summary becomes
+    the context for the next question. A non-message marker is used as the
+    ``firstKeptEntryId`` so the next turn starts from the summary alone instead
+    of replaying the previous answer verbatim.
+    """
+    log = on_log or (lambda _line: None)
+    with GIT_REPO_COMPACT_LOCK:
+        path = _git_repo_session_file(session_dir, session_id)
+        if path is None:
+            log("[learn_git_repo: no pi session file to compact]")
+            return False
+        entries = _read_session_entries(path)
+        previous_summary, turns = _repo_session_conversation(entries)
+        if not previous_summary and not turns:
+            return False
+        log("[learn_git_repo: compacting the conversation context]")
+        summary = _summarize_repo_conversation(previous_summary, turns)
+        if not summary:
+            log("[learn_git_repo: context compaction produced no summary]")
+            return False
+        tokens_before = max(1, len(previous_summary) + len(turns)) // 4
+        if not _append_repo_compaction(path, summary, tokens_before):
+            log("[learn_git_repo: could not write the compacted context]")
+            return False
+        words = len(summary.split())
+        log(f"[learn_git_repo: context compacted to {words} word(s)]")
+        return True
+
+
 def _run_git(args: list[str], *, timeout: int) -> str:
     """Run git without interactive prompts and return its stripped stdout."""
     env = dict(os.environ)
@@ -607,6 +838,7 @@ def _public_git_repo_meta(meta: dict) -> dict:
         "url",
         "title",
         "repo_id",
+        "path",
         "branch",
         "commit",
         "local",
@@ -641,6 +873,7 @@ def prepare_git_repo(
         "url": target,
         "title": git_repo_title(target),
         "repo_id": git_repo_id(target),
+        "path": str(repo_dir),
         "branch": branch,
         "commit": commit,
         "local": local is not None,

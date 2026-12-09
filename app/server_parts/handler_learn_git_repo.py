@@ -5,6 +5,7 @@ from __future__ import annotations
 from .core import *
 from .retrieval import ClientDisconnected
 from .learn_git_repo import (
+    compact_git_repo_context,
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     git_repo_title,
@@ -106,6 +107,14 @@ class HandlerLearnGitRepoMixin:
                         on_process=lambda process: setattr(
                             session, "git_repo_pi_process", process
                         ),
+                    )
+                    # Keep the repository context bounded: every answer is
+                    # folded into a <=1024-word checkpoint that the next
+                    # question continues from in the same pi session.
+                    compact_git_repo_context(
+                        session.git_repo_pi_session_dir,
+                        session.git_repo_pi_session_id,
+                        on_log=lambda text: self._sse_text("log", text),
                     )
                     self._sse(
                         "done",

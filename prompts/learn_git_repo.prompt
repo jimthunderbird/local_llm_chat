@@ -24,6 +24,13 @@ spec {
     local filesystem paths
   cache:
   - .chat/git_repos/<repo_id>/repo (remote repositories only)
+  repo_info:
+  - the modal shows the repository path at the top (the local working tree or
+    the shallow clone under .chat/git_repos/<repo_id>/repo)
+  compaction:
+  - after every answer the pi session context is compacted into a checkpoint
+    summary of at most 1024 words; the next question continues the same
+    session from that summary
   endpoints:
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset}
@@ -31,6 +38,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task (completed) {
+  - on top of the modal, show the repo information (the repo's path)
+  - after each answer, always compact the context to maximum 1024 words 
+}
 
 task.do_not_make_modal_disappear (completed) {
   when clicking outside of the modal, the modal should not disappear
