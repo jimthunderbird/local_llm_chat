@@ -111,11 +111,14 @@ class HandlerLearnGitRepoMixin:
                     # Keep the repository context bounded: every answer is
                     # folded into a <=1024-word checkpoint that the next
                     # question continues from in the same pi session.
-                    compact_git_repo_context(
-                        session.git_repo_pi_session_dir,
-                        session.git_repo_pi_session_id,
-                        on_log=lambda text: self._sse_text("log", text),
-                    )
+                    self._sse_text("log", "compacting context...")
+                    try:
+                        compact_git_repo_context(
+                            session.git_repo_pi_session_dir,
+                            session.git_repo_pi_session_id,
+                        )
+                    finally:
+                        self._sse_text("log", "done")
                     self._sse(
                         "done",
                         {

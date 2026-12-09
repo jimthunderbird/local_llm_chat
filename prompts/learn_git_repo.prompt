@@ -34,6 +34,8 @@ spec {
   - after every answer the pi session context is compacted into a checkpoint
     summary of at most 1024 words; the next question continues the same
     session from that summary
+  - progress: after each answer the modal streams "compacting context..."
+    while the checkpoint is being written, then streams "done"
   endpoints:
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset}
@@ -41,6 +43,14 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.show_context_compacting_progress (completed) {
+  after each answer, when we are compacting the context, stream the message:
+  compacting context...
+
+  and at the end, stream the message:
+  done
+}
 
 task.update_context (completed) {
   reference task.modal_improvement:
