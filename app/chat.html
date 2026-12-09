@@ -1365,6 +1365,7 @@
   }
   #popup-word { color: var(--accent); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #popup-head .popup-note { color: var(--dim); font-size: 11px; }
+  #popup-head .popup-translate { flex: 0 0 auto; }
   #popup-head .spacer { flex: 1; }
   #popup-close, #popup-minimize, #popup-prev, #popup-next {
     background: transparent;
@@ -1419,6 +1420,8 @@
   }
   #popup-loading { color: var(--warn); font-size: 12px; margin-bottom: 8px; }
   #popup-loading[hidden] { display: none; }
+  #popup-translation { margin-top: 12px; }
+  #popup-translation[hidden] { display: none; }
 
   /* /news story lists in the transcript and the details modal. */
   .news-list { margin: 11px 0 4px; }
@@ -6991,6 +6994,8 @@
       </svg>
     </button>
     <span class="popup-note">/dict</span>
+    <button id="popup-translate" class="translate-btn popup-translate" type="button" disabled
+            title="Translate this full definition into Simplified Chinese with the local LLM">中文</button>
     <span class="spacer"></span>
     <button id="popup-prev" type="button" title="Previous looked-up word" aria-label="Previous word" disabled>‹</button>
     <button id="popup-next" type="button" title="Next looked-up word" aria-label="Next word" disabled>›</button>
@@ -7000,6 +7005,10 @@
   <div id="popup-body">
     <div id="popup-loading">looking up definition…</div>
     <div id="popup-content" class="markdown"></div>
+    <div id="popup-translation" class="translation" hidden>
+      <div id="popup-translation-label" class="translation-label">中文翻译</div>
+      <div id="popup-translation-body" class="markdown"></div>
+    </div>
   </div>
 </div>
 
@@ -7686,6 +7695,7 @@
       <span class="k">Click a book</span><span class="d">open a /gutenberg result in a two-column reader; the right column answers questions from the book's most relevant paragraphs</span>
       <span class="k">中文 in /news</span><span class="d">translate a news or Medium story title, or the open story, into Simplified Chinese</span>
       <span class="k">? in code</span><span class="d">explain that line (rust, golang, and php answers)</span>
+      <span class="k">中文 in popup</span><span class="d">translate the full dictionary definition into Simplified Chinese</span>
       <span class="k">− in popup</span><span class="d">minimize the dictionary popup; click its chip at the right of the status bar to reopen</span>
     </div>
     <div class="close-row"><button id="help-close">Close</button></div>
@@ -7751,6 +7761,10 @@ const popupRestoreEl = $("#popup-restore");
 const popupRestoreWordEl = $("#popup-restore-word");
 const popupPrevEl = $("#popup-prev");
 const popupNextEl = $("#popup-next");
+const popupTranslateEl = $("#popup-translate");
+const popupTranslationEl = $("#popup-translation");
+const popupTranslationLabelEl = $("#popup-translation-label");
+const popupTranslationBodyEl = $("#popup-translation-body");
 const newsPanelEl = $("#news-panel");
 const stockCompanyPanelEl = $("#stock-company-panel");
 const stockCompanyTitleEl = $("#stock-company-title");
@@ -33413,6 +33427,161 @@ function updateDictionaryNav() {
     dictionaryHistoryIndex >= dictionaryHistory.length - 1;
 }
 
+function dictionaryEntryTranslationSource(entry) {
+  return formatDictionarySections(entry?.buffer || "", entry?.word || "");
+}
+
+function dictionaryTranslationDisplayText(text) {
+  // The translation model occasionally echoes the <text> wrapper from the
+  // prompt; it is not part of the translated definition.
+  return String(text || "").replace(/<\/?text>/gi, "");
+}
+
+function syncDictionaryTranslateButton(entry = activeDictionaryEntry()) {
+  const button = popupTranslateEl;
+  if (!button) return;
+  if (!entry) {
+    button.textContent = "中文";
+    button.disabled = true;
+    button.title = "Translate this full definition into Simplified Chinese";
+    return;
+  }
+  if (entry.translationBusy) {
+    button.textContent = "翻译中…";
+    button.disabled = true;
+    button.title = "Streaming Simplified Chinese translation…";
+    return;
+  }
+  if (entry.translationDone) {
+    button.textContent = entry.translationVisible ? "隐藏中文" : "显示中文";
+    button.disabled = false;
+    button.title = entry.translationVisible
+      ? "Hide the Simplified Chinese translation"
+      : "Show the Simplified Chinese translation";
+    return;
+  }
+  button.textContent = "中文";
+  button.disabled = Boolean(entry.loading || entry.error) ||
+    !entry.done || !String(entry.buffer || "").trim();
+  button.title =
+    "Translate this full definition into Simplified Chinese with the local LLM";
+}
+
+function renderDictionaryTranslation(entry) {
+  if (activeDictionaryEntry() !== entry) return;
+  popupTranslationEl.hidden = !entry.translationVisible;
+  popupTranslationLabelEl.textContent = entry.translationBusy
+    ? "中文翻译 · streaming"
+    : "中文翻译";
+  popupTranslationBodyEl.textContent = "";
+  const translated = dictionaryTranslationDisplayText(entry.translationText);
+  if (translated.trim()) {
+    popupTranslationBodyEl.appendChild(
+      renderMarkdown(translated, false)
+    );
+  }
+  if (entry.translationBusy) {
+    const caret = document.createElement("span");
+    caret.className = "caret";
+    popupTranslationBodyEl.appendChild(caret);
+  }
+  if (entry.translationError) {
+    const error = document.createElement("div");
+    error.className = "error-text";
+    error.textContent = entry.translationError;
+    popupTranslationBodyEl.appendChild(error);
+  }
+  syncDictionaryTranslateButton(entry);
+  if (!popupEl.hidden) {
+    positionPopup(popupAnchorEl, popupAnchorRect);
+    if (entry.translationBusy && entry.translationVisible) {
+      popupBodyEl.scrollTop = popupBodyEl.scrollHeight;
+    }
+  }
+}
+
+function scheduleDictionaryTranslationRender(entry) {
+  if (activeDictionaryEntry() !== entry) return;
+  if (entry.translationRenderTimer) return;
+  entry.translationRenderTimer = window.setTimeout(() => {
+    entry.translationRenderTimer = null;
+    renderDictionaryTranslation(entry);
+  }, 55);
+}
+
+function toggleDictionaryTranslation(entry) {
+  if (!entry || entry.translationBusy) return;
+  if (entry.translationDone) {
+    entry.translationVisible = !entry.translationVisible;
+    renderDictionaryTranslation(entry);
+    return;
+  }
+  if (entry.loading || !entry.done) return;
+  const text = dictionaryEntryTranslationSource(entry);
+  if (!text.trim()) return;
+
+  entry.translationVisible = true;
+  entry.translationBusy = true;
+  entry.translationDone = false;
+  entry.translationText = "";
+  entry.translationError = "";
+  renderDictionaryTranslation(entry);
+
+  const controller = new AbortController();
+  entry.translationController = controller;
+  const handlers = {
+    start: (data) => {
+      if (data?.model && activeDictionaryEntry() === entry) {
+        popupTranslationLabelEl.textContent =
+          `中文翻译 · ${displayModelName(data.model)} · streaming`;
+      }
+    },
+    delta: (data) => {
+      if (entry.translationController !== controller) return;
+      if (!data?.text) return;
+      entry.translationText += data.text;
+      scheduleDictionaryTranslationRender(entry);
+    },
+    paragraph: (data) => {
+      if (entry.translationController !== controller) return;
+      if (!data?.total || activeDictionaryEntry() !== entry) return;
+      popupTranslationLabelEl.textContent =
+        `中文翻译 · streaming ${data.index}/${data.total}`;
+    },
+    error: (data) => {
+      if (entry.translationController !== controller) return;
+      entry.translationError = data?.message || "Translation failed.";
+      scheduleDictionaryTranslationRender(entry);
+    },
+    done: () => {
+      if (entry.translationController !== controller) return;
+      entry.translationController = null;
+      entry.translationBusy = false;
+      entry.translationDone = Boolean(
+        dictionaryTranslationDisplayText(entry.translationText).trim()
+      );
+      renderDictionaryTranslation(entry);
+    },
+  };
+
+  streamSSE("/api/translate", { text }, handlers, controller.signal)
+    .catch((error) => {
+      if (entry.translationController !== controller) return;
+      entry.translationError = error?.name === "AbortError"
+        ? "Translation cancelled."
+        : error?.message || String(error);
+    })
+    .finally(() => {
+      if (entry.translationController !== controller) return;
+      entry.translationController = null;
+      entry.translationBusy = false;
+      entry.translationDone = Boolean(
+        dictionaryTranslationDisplayText(entry.translationText).trim()
+      );
+      renderDictionaryTranslation(entry);
+    });
+}
+
 function abortDictionaryEntry(entry) {
   if (!entry) return;
   const controller = entry.controller;
@@ -33420,6 +33589,16 @@ function abortDictionaryEntry(entry) {
   entry.loading = false;
   entry.aborted = true;
   if (controller) controller.abort();
+  if (entry.translationRenderTimer) {
+    window.clearTimeout(entry.translationRenderTimer);
+    entry.translationRenderTimer = null;
+  }
+  if (entry.translationController) {
+    const translationController = entry.translationController;
+    entry.translationController = null;
+    entry.translationBusy = false;
+    translationController.abort();
+  }
 }
 
 function clearDictionaryHistory() {
@@ -33482,6 +33661,7 @@ function renderDictionaryEntry(entry) {
     if (entry.loading) popupBodyEl.scrollTop = popupBodyEl.scrollHeight;
   }
   updateDictionaryNav();
+  renderDictionaryTranslation(entry);
 }
 
 function scheduleDictionaryRender(entry) {
@@ -33601,6 +33781,13 @@ function openDictionaryPopup(word, answerContext, anchorEl, options = {}) {
     done: false,
     controller: null,
     aborted: false,
+    translationText: "",
+    translationError: "",
+    translationBusy: false,
+    translationDone: false,
+    translationVisible: false,
+    translationRenderTimer: null,
+    translationController: null,
   };
   dictionaryHistory.push(entry);
   dictionaryHistoryIndex = dictionaryHistory.length - 1;
@@ -33648,6 +33835,9 @@ function closePopup() {
   popupEl.hidden = true;
   popupContentEl.textContent = "";
   popupContentEl.dataset.buffer = "";
+  popupTranslationEl.hidden = true;
+  popupTranslationBodyEl.textContent = "";
+  popupTranslationLabelEl.textContent = "中文翻译";
   popupLoadingEl.hidden = false;
   updateDictionaryNav();
   inputEl.focus({ preventScroll: true });
@@ -33655,6 +33845,9 @@ function closePopup() {
 $("#popup-close").addEventListener("click", closePopup);
 $("#popup-minimize").addEventListener("click", minimizePopup);
 popupSpeakEl.addEventListener("click", speakDictionaryWord);
+popupTranslateEl.addEventListener("click", () => {
+  toggleDictionaryTranslation(activeDictionaryEntry());
+});
 popupPrevEl.addEventListener("click", () => navigateDictionary(-1));
 popupNextEl.addEventListener("click", () => navigateDictionary(1));
 popupRestoreEl.addEventListener("click", restorePopup);
