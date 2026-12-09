@@ -27,6 +27,12 @@ spec {
   repo_info:
   - the modal shows the repository path at the top (the local working tree or
     the shallow clone under .chat/git_repos/<repo_id>/repo)
+  local_path_picker:
+  - when the local repository argument starts with ".", "/", or "~", a path
+    chooser opens with a search bar on top and live fuzzy path suggestions
+  - the chooser supports arrow-key navigation, Tab to enter a folder, Enter to
+    choose the highlighted path, and Esc to cancel; choosing a path writes it
+    back to "/learn_git_repo <path>"
   compaction:
   - workflow: question based on the current checkpoint -> answer -> fold the
     context and answer into an updated checkpoint of at most 512 words -> the
@@ -43,6 +49,12 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.smart_local_repo_chooser (completed) {
+  once we detect the first character of the  <git_repo_url_or_local_path> is either one of ".", "/", "~"), open up a file chooser, the file chooser should:
+  - have a search bar on top
+  - as i type the path, it should show a dynamic auto complete path selection, similar to the fuzzy search in the vim plugin
+}
 
 task.shrink_context (completed) {
   please shrink the context to 512 words maximum
