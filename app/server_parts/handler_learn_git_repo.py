@@ -109,7 +109,7 @@ class HandlerLearnGitRepoMixin:
                         ),
                     )
                     # Keep the repository context bounded: every answer is
-                    # folded into a <=1024-word checkpoint that the next
+                    # folded into a <=512-word checkpoint that the next
                     # question continues from in the same pi session.
                     self._sse_text("log", "compacting context...")
                     try:

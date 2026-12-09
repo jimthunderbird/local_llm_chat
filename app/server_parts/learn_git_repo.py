@@ -35,9 +35,9 @@ GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS = 10_000
 GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
 # /learn_git_repo keeps its own conversation context bounded. After every
-# answer the pi session is checkpointed into a summary of at most 1024 words;
+# answer the pi session is checkpointed into a summary of at most 512 words;
 # the next question continues the same pi session from that summary.
-GIT_REPO_COMPACT_MAX_WORDS = 1_024
+GIT_REPO_COMPACT_MAX_WORDS = 512
 GIT_REPO_COMPACT_MAX_INPUT_CHARS = 32_000
 GIT_REPO_COMPACT_NUM_PREDICT = 2_048
 GIT_REPO_COMPACT_MODEL = GIT_REPO_PI_MODEL
@@ -620,7 +620,11 @@ def _limit_summary_words(text: str, max_words: int = GIT_REPO_COMPACT_MAX_WORDS)
     words = str(text or "").split()
     if len(words) <= max_words:
         return " ".join(words)
-    return " ".join(words[:max_words]).rstrip() + " ..."
+    if max_words <= 1:
+        return "..."
+    # Reserve one word so the ellipsis does not push the checkpoint over the
+    # configured maximum.
+    return " ".join(words[: max_words - 1]).rstrip() + " ..."
 
 
 def _fallback_repo_summary(previous_summary: str, turns: str) -> str:
@@ -725,7 +729,7 @@ def compact_git_repo_context(
     *,
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
-    """Checkpoint a repository conversation to at most 1024 words.
+    """Checkpoint a repository conversation to at most 512 words.
 
     pi's session file is updated with a compaction entry whose summary becomes
     the context for the next question. A non-message marker is used as the

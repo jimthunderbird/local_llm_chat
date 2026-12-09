@@ -29,10 +29,10 @@ spec {
     the shallow clone under .chat/git_repos/<repo_id>/repo)
   compaction:
   - workflow: question based on the current checkpoint -> answer -> fold the
-    context and answer into an updated checkpoint of at most 1024 words -> the
+    context and answer into an updated checkpoint of at most 512 words -> the
     next question uses that checkpoint as its conversation history
   - after every answer the pi session context is compacted into a checkpoint
-    summary of at most 1024 words; the next question continues the same
+    summary of at most 512 words; the next question continues the same
     session from that summary
   - progress: after each answer the modal streams "compacting context..."
     while the checkpoint is being written, then streams "done"
@@ -43,6 +43,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.shrink_context (completed) {
+  please shrink the context to 512 words maximum
+}
 
 task.show_context_compacting_progress (completed) {
   after each answer, when we are compacting the context, stream the message:
