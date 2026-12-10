@@ -3,7 +3,7 @@
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
 dedicated chat modal. Questions are answered only by running
-``pi --model inkling-2-mini:latest`` with the repository as its working
+``pi --model ornith-1.5:35b`` with the repository as its working
 directory, so the agent reads the repository files directly. No trunks, BM25
 index, or RAG pipeline are created for repository chats.
 """
@@ -20,7 +20,7 @@ GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_PI_MODEL = "inkling-2-mini:latest"
+GIT_REPO_PI_MODEL = "ornith-1.5:35b"
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
@@ -32,10 +32,9 @@ GIT_REPO_OVERVIEW_MAX_CHARS = 3_000
 GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # Repository chat uses its own pi agent configuration so the model's real
 # context window is respected. The local Ollama runner serves
-# inkling-2-mini:latest with a 32,768-token context, while the user's global
-# models.json advertises the model's full 1M-token window. Without the
-# override, pi never compacts and the model can fail once the runner's context
-# is exhausted.
+# ornith-1.5:35b with a 32,768-token context, while the user's global
+# models.json advertises 262,144 tokens. Without the override, pi never
+# compacts and the model can fail once the runner's context is exhausted.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
 GIT_REPO_PI_CONTEXT_WINDOW = 32_768
 GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
@@ -399,7 +398,7 @@ def _ensure_pi_agent_config() -> Path:
                 "models": [
                     {
                         "id": GIT_REPO_PI_MODEL,
-                        "name": "Inkling 2 Mini (Local, repository chat)",
+                        "name": "Ornith 1.5 35B (Local, repository chat)",
                         "reasoning": True,
                         "input": ["text", "image"],
                         "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
@@ -500,7 +499,7 @@ def stream_pi_git_repo_answer(
     on_process: Callable[[subprocess.Popen | None], None] | None = None,
     fast_overview: bool = False,
 ) -> str:
-    """Stream a repository answer from ``pi --model inkling-2-mini:latest``.
+    """Stream a repository answer from ``pi --model ornith-1.5:35b``.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through

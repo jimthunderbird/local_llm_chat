@@ -8,7 +8,7 @@ spec {
     repository is read directly by pi
   - open a dedicated chat modal; every question is rewritten to
     "research only, do not have any code modification: <question>" and is
-    streamed from `pi --model inkling-2-mini:latest <rewritten_question>` with
+    streamed from `pi --model ornith-1.5:35b <rewritten_question>` with
     the repository as its working directory; thinking is disabled and the
     prompt is passed to pi through a file, avoiding command-line length limits
   - a compact repository overview (README/manifests, first files, top-level
@@ -68,6 +68,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.switch_back_to_ornith (completed) {
+  switch back to ornith-1.5:35b as the answering model
+}
 
 task.answer_to_long_arrive (completed) {
   after picking up a repo, the answer for the question "what is this about" takes a long time
