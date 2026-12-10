@@ -6,9 +6,10 @@ spec {
     under .chat
   - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
     repository is read directly by pi
-  - open a dedicated chat modal; every question is rewritten to
-    "research only, do not have any code modification: <question>" and is
-    streamed from `pi --model ornith-1.5:35b <rewritten_question>` with
+  - open a dedicated chat modal; every pi turn is started with the system
+    prompt "for the following conversation, please do a research only, do not
+    invoke any code modification process"; each question is sent exactly as
+    typed and is streamed from `pi --model ornith-1.5:35b <question>` with
     the repository as its working directory; thinking is disabled and the
     prompt is passed to pi through a file, avoiding command-line length limits
   - a compact repository overview (README/manifests, first files, top-level
@@ -77,6 +78,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.system_prompt (completed) {
+  instead of modifying incoming <question> to "research only, do not have any code modification: <question>",
+  in the beginning of the pi session, use a system prompt: "for the following conversation, please do a research only, do not invoke any code modification process", for each turn of conversation, keep the question as is (the same as what's being typed)
+}
 
 task.context_button (completed) {
   on the top right of the chat modal, add a "Context" button:

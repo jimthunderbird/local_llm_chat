@@ -148,11 +148,11 @@ GIT_REPO_COMPACT_LOCK = threading.RLock()
 GIT_REPO_COMPACT_PRELOAD_LOCK = threading.Lock()
 GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
-# Every repository question is forced into research mode. The repository may
-# be someone else's working tree, so the agent must explain it rather than
-# editing files.
-GIT_REPO_QUESTION_GUARDRAIL = (
-    "research only, do not have any code modification: "
+# Repository chat is research-only. The restriction is supplied as a pi
+# system prompt for every turn instead of being prepended to each question.
+GIT_REPO_SYSTEM_PROMPT = (
+    "for the following conversation, please do a research only, do not invoke "
+    "any code modification process"
 )
 
 
@@ -320,16 +320,13 @@ def _pi_text_delta(event: dict) -> str:
 
 
 def _guarded_question(question: str) -> str:
+    """Validate one user question without rewriting it."""
     prompt = str(question or "").strip()
     if not prompt:
         raise ValueError("The question is empty")
     if len(prompt) > GIT_REPO_PI_MAX_QUESTION_CHARS:
         raise ValueError("The question is too long")
-    if prompt.casefold().startswith(
-        GIT_REPO_QUESTION_GUARDRAIL.casefold()
-    ):
-        return prompt
-    return GIT_REPO_QUESTION_GUARDRAIL + prompt
+    return prompt
 
 
 def is_repo_overview_question(question: str) -> bool:
@@ -653,6 +650,8 @@ def stream_pi_git_repo_answer(
         *session_args,
         "--thinking",
         GIT_REPO_PI_THINKING,
+        "--append-system-prompt",
+        GIT_REPO_SYSTEM_PROMPT,
     ]
     if no_tools:
         command.append("--no-tools")
@@ -914,6 +913,7 @@ def get_git_repo_context_text(value: str) -> str:
         f"URL/path: {target}",
         f"Answer model: {GIT_REPO_PI_MODEL}",
         f"Thinking: {GIT_REPO_PI_THINKING}",
+        f"System prompt: {GIT_REPO_SYSTEM_PROMPT}",
         "",
     ]
     if path is None:
