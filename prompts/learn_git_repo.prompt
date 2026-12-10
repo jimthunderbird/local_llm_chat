@@ -41,6 +41,11 @@ spec {
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
+  - the recent-repository store is append-only with respect to history: no
+    entry is ever trimmed, the full list is mirrored to
+    .chat/git_repos/recently_open_gits.json.bak, and every repository also
+    keeps its own .chat/git_repos/<repo_id>/repo_meta.json mirror so the list
+    can be rebuilt even if the index or backup is removed
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
     local filesystem paths
   cache:
@@ -83,6 +88,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.do_not_delete_recently_open_git_repo_entries (completed) {
+  - seems like my recently open git repo entries will be deleted for some reason
+    please DO NOT do that! we should maintain the full recently opened repo history
+}
 
 task.always_show_latest_messages_in_pi_activity (completed) {
   in the "pi activity" collapsible section:

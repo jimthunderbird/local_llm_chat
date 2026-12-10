@@ -19,80 +19,160 @@ GIT_REPO_CACHE_DIR = SCRIPT_DIR / ".chat" / "git_repos"
 GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
 GIT_REPO_RECENT_PATH = GIT_REPO_CACHE_DIR / "recently_open_gits.json"
-GIT_REPO_RECENT_STORE_LIMIT = 50
+GIT_REPO_RECENT_BACKUP_PATH = GIT_REPO_RECENT_PATH.with_name(
+    GIT_REPO_RECENT_PATH.name + ".bak"
+)
+GIT_REPO_RECENT_META_FILENAME = "repo_meta.json"
 GIT_REPO_RECENT_LIST_LIMIT = 10
 GIT_REPO_RECENT_LOCK = threading.RLock()
 
 
-def _read_recent_git_repos() -> list[dict]:
+def _read_json_file(path: Path):
     try:
-        data = json.loads(
-            GIT_REPO_RECENT_PATH.read_text(encoding="utf-8")
-        )
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return []
+        return None
+
+
+def _read_recent_index(path: Path) -> list[dict]:
+    data = _read_json_file(path)
     if not isinstance(data, list):
         return []
     return [item for item in data if isinstance(item, dict)]
 
 
+def _recent_entry(item: dict) -> dict | None:
+    """Normalize one stored recent-repository entry."""
+    url = str(item.get("url") or "").strip()
+    if not url:
+        return None
+    try:
+        opened_at = float(item.get("opened_at") or 0.0)
+    except (TypeError, ValueError):
+        opened_at = 0.0
+    return {
+        "url": url,
+        "title": str(item.get("title") or url).strip(),
+        "path": str(item.get("path") or "").strip(),
+        "local": bool(item.get("local")),
+        "repo_id": str(item.get("repo_id") or git_repo_id(url)).strip(),
+        "opened_at": opened_at,
+    }
+
+
+def _recent_meta_directories() -> list[Path]:
+    try:
+        return [path for path in GIT_REPO_CACHE_DIR.iterdir() if path.is_dir()]
+    except OSError:
+        return []
+
+
+def _read_recent_git_repos() -> list[dict]:
+    """Return the full recent-repository history, newest first.
+
+    Entries are merged from the primary index, its backup, and each
+    repository's own ``repo_meta.json`` mirror. Nothing is ever trimmed, so
+    an entry survives even when one of those files is removed or rewritten.
+    """
+    items: list[dict] = []
+    items.extend(_read_recent_index(GIT_REPO_RECENT_PATH))
+    items.extend(_read_recent_index(GIT_REPO_RECENT_BACKUP_PATH))
+    for directory in _recent_meta_directories():
+        data = _read_json_file(directory / GIT_REPO_RECENT_META_FILENAME)
+        if isinstance(data, dict):
+            items.append(data)
+    merged: dict[str, dict] = {}
+    for item in items:
+        entry = _recent_entry(item)
+        if entry is None:
+            continue
+        previous = merged.get(entry["url"])
+        if previous is None or entry["opened_at"] >= previous["opened_at"]:
+            merged[entry["url"]] = entry
+    return sorted(
+        merged.values(), key=lambda entry: entry["opened_at"], reverse=True
+    )
+
+
+def _write_json_atomic(path: Path, payload) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
 def record_recent_git_repo(meta: dict) -> None:
-    """Move one opened repository to the top of the recent-repos file."""
+    """Record one opened repository without ever dropping older entries."""
     url = str((meta or {}).get("url") or "").strip()
     if not url:
         return
-    entry = {
-        "url": url,
-        "title": str(meta.get("title") or url).strip(),
-        "path": str(meta.get("path") or "").strip(),
-        "local": bool(meta.get("local")),
-        "repo_id": str(meta.get("repo_id") or "").strip(),
-        "opened_at": time.time(),
-    }
+    entry = _recent_entry(
+        {
+            "url": url,
+            "title": str(meta.get("title") or url).strip(),
+            "path": str(meta.get("path") or "").strip(),
+            "local": bool(meta.get("local")),
+            "repo_id": str(meta.get("repo_id") or git_repo_id(url)).strip(),
+            "opened_at": time.time(),
+        }
+    )
+    if entry is None:
+        return
     with GIT_REPO_RECENT_LOCK:
+        # Rebuild from every source before writing, so a stale or empty index
+        # can never erase history that still exists in the backup or in a
+        # repository metadata mirror.
         items = [
             item
             for item in _read_recent_git_repos()
-            if str(item.get("url") or "").strip() != url
+            if item["url"] != url
         ]
         items.insert(0, entry)
-        del items[GIT_REPO_RECENT_STORE_LIMIT:]
+        items.sort(key=lambda item: item["opened_at"], reverse=True)
         try:
-            GIT_REPO_RECENT_PATH.parent.mkdir(parents=True, exist_ok=True)
-            temporary = GIT_REPO_RECENT_PATH.with_suffix(".json.tmp")
-            temporary.write_text(
-                json.dumps(items, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            temporary.replace(GIT_REPO_RECENT_PATH)
+            _write_json_atomic(GIT_REPO_RECENT_BACKUP_PATH, items)
+            _write_json_atomic(GIT_REPO_RECENT_PATH, items)
         except OSError:
             pass
+        # Mirror every entry, not only the new one, so the per-repository
+        # metadata files are backfilled for histories created before this
+        # mirror existed.
+        for item in items:
+            repo_id = str(item.get("repo_id") or "").strip()
+            if not repo_id:
+                continue
+            try:
+                _write_json_atomic(
+                    GIT_REPO_CACHE_DIR
+                    / repo_id
+                    / GIT_REPO_RECENT_META_FILENAME,
+                    item,
+                )
+            except OSError:
+                pass
 
 
 def list_recent_git_repos(
-    limit: int = GIT_REPO_RECENT_LIST_LIMIT,
+    limit: int | None = GIT_REPO_RECENT_LIST_LIMIT,
 ) -> list[dict]:
-    """Return the most recently opened repositories, newest first."""
+    """Return the most recently opened repositories, newest first.
+
+    ``limit=None`` or a non-positive value returns the full history.
+    """
     with GIT_REPO_RECENT_LOCK:
         items = _read_recent_git_repos()
-    recent: list[dict] = []
-    for item in items:
-        url = str(item.get("url") or "").strip()
-        if not url:
-            continue
-        recent.append(
-            {
-                "url": url,
-                "title": str(item.get("title") or url).strip(),
-                "path": str(item.get("path") or "").strip(),
-                "local": bool(item.get("local")),
-                "repo_id": str(item.get("repo_id") or "").strip(),
-                "opened_at": float(item.get("opened_at") or 0.0),
-            }
-        )
-        if len(recent) >= max(1, int(limit)):
-            break
-    return recent
+    if limit is None:
+        return items
+    try:
+        capped = int(limit)
+    except (TypeError, ValueError):
+        capped = GIT_REPO_RECENT_LIST_LIMIT
+    if capped <= 0:
+        return items
+    return items[:capped]
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"
