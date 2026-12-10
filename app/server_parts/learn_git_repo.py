@@ -10,6 +10,8 @@ index, or RAG pipeline are created for repository chats.
 
 from __future__ import annotations
 
+import tempfile
+
 from .core import *
 from .state import ChatState
 
@@ -19,9 +21,15 @@ GIT_REPO_LOCK = threading.RLock()
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "inkling-2-mini:latest"
+GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
+GIT_REPO_OVERVIEW_FILENAME = "repo_overview.txt"
+GIT_REPO_OVERVIEW_MAX_FILES = 80
+GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS = 1_200
+GIT_REPO_OVERVIEW_MAX_CHARS = 3_000
+GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # Repository chat uses its own pi agent configuration so the model's real
 # context window is respected. The local Ollama runner serves
 # inkling-2-mini:latest with a 32,768-token context, while the user's global
@@ -64,6 +72,7 @@ GIT_REPO_COMPACT_NUM_PREDICT = _env_int(
 )
 GIT_REPO_COMPACT_LOCK = threading.RLock()
 GIT_REPO_COMPACT_PRELOAD_LOCK = threading.Lock()
+GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -249,6 +258,107 @@ def _guarded_question(question: str) -> str:
     return GIT_REPO_QUESTION_GUARDRAIL + prompt
 
 
+def is_repo_overview_question(question: str) -> bool:
+    """Return True for broad first questions about the repository itself."""
+    text = " ".join(str(question or "").casefold().split())
+    if not text:
+        return False
+    phrases = (
+        "what is this about",
+        "what's this about",
+        "what is this repo about",
+        "what is this repository about",
+        "what is this project about",
+        "what is the repo about",
+        "what is the repository about",
+        "what does this repo do",
+        "what does this repository do",
+        "what does this project do",
+        "what does the repo do",
+        "what does the repository do",
+        "what does the project do",
+        "tell me about this repo",
+        "tell me about this repository",
+        "tell me about this project",
+    )
+    if any(phrase in text for phrase in phrases):
+        return True
+    if "overview" in text and any(
+        word in text for word in ("repo", "repository", "project", "this")
+    ):
+        return True
+    if any(word in text for word in ("summarize", "summary")) and any(
+        word in text for word in ("repo", "repository", "project", "this")
+    ):
+        return True
+    return False
+
+
+def build_repo_overview(repo_dir: str | Path) -> str:
+    """Build a small, cheap repository overview for the first question."""
+    repo_path = Path(repo_dir)
+    parts: list[str] = []
+    for name in (
+        "README.md",
+        "README",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "package.json",
+        "pyproject.toml",
+        "go.mod",
+        "Cargo.toml",
+        "composer.json",
+        "Makefile",
+    ):
+        path = repo_path / name
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if not text:
+            continue
+        parts.append(
+            f"--- {name} (excerpt) ---\n"
+            f"{text[:GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS]}"
+        )
+    try:
+        files = _run_git(["ls-files"], timeout=30, cwd=repo_path).splitlines()
+    except Exception:
+        files = []
+    if files:
+        parts.append(f"FILES ({len(files)}):")
+        parts.extend(files[:GIT_REPO_OVERVIEW_MAX_FILES])
+        if len(files) > GIT_REPO_OVERVIEW_MAX_FILES:
+            parts.append(
+                f"... {len(files) - GIT_REPO_OVERVIEW_MAX_FILES} more files"
+            )
+        directories = sorted(
+            {item.split("/", 1)[0] for item in files if "/" in item}
+        )
+        if directories:
+            parts.append("TOP-LEVEL DIRECTORIES: " + ", ".join(directories))
+    return "\n".join(parts).strip()[:GIT_REPO_OVERVIEW_MAX_CHARS]
+
+
+def write_repo_overview_file(session: ChatState, repo_dir: str | Path) -> Path | None:
+    """Save the overview in the session directory for the fast first answer."""
+    session_dir = getattr(session, "git_repo_pi_session_dir", "")
+    if not session_dir:
+        return None
+    overview = build_repo_overview(repo_dir)
+    if not overview:
+        return None
+    path = Path(session_dir) / GIT_REPO_OVERVIEW_FILENAME
+    try:
+        path.write_text(overview + "\n", encoding="utf-8")
+    except OSError:
+        return None
+    session.git_repo_overview_path = str(path)
+    return path
+
+
 def _terminate_process(process: subprocess.Popen | None) -> None:
     """Stop a pi subprocess if it is still running."""
     if process is None or process.poll() is not None:
@@ -388,6 +498,7 @@ def stream_pi_git_repo_answer(
     session_id: str = "",
     session_dir: str | Path | None = None,
     on_process: Callable[[subprocess.Popen | None], None] | None = None,
+    fast_overview: bool = False,
 ) -> str:
     """Stream a repository answer from ``pi --model inkling-2-mini:latest``.
 
@@ -396,6 +507,11 @@ def stream_pi_git_repo_answer(
     ``on_delta`` as they arrive. When ``session_id`` and ``session_dir`` are
     supplied, every question continues the same pi conversation; otherwise a
     one-off ephemeral session is used. The final answer text is returned.
+
+    ``fast_overview`` answers a broad first question from the compact
+    repository overview written at modal preparation time, without tools and
+    with thinking disabled. This avoids the file-exploration pass that made
+    "what is this about" slow.
     """
     log = on_log or (lambda _line: None)
     target = normalize_git_repo_url(value)
@@ -405,10 +521,33 @@ def stream_pi_git_repo_answer(
             "This repository is not available. Run /learn_git_repo again."
         )
     prompt = _guarded_question(question)
+    no_tools = False
+    if fast_overview and session_dir:
+        overview_path = Path(session_dir) / GIT_REPO_OVERVIEW_FILENAME
+        try:
+            overview = overview_path.read_text(
+                encoding="utf-8", errors="replace"
+            ).strip()
+        except OSError:
+            overview = ""
+        if overview:
+            prompt = (
+                "<repository_overview>\n"
+                f"{overview}\n"
+                "</repository_overview>\n\n"
+                f"{_guarded_question(question)}\n\n"
+                "Answer in at most "
+                f"{GIT_REPO_OVERVIEW_ANSWER_WORDS} words using the repository "
+                "overview. Do not read any files."
+            )
+            no_tools = True
+            log("[learn_git_repo: using the prepared repository overview]")
 
+    prompt_file_to_remove: Path | None = None
     if session_id and session_dir:
         session_path = Path(session_dir)
         session_path.mkdir(parents=True, exist_ok=True)
+        prompt_path = session_path / "current_question.txt"
         session_args = [
             "--session-dir",
             str(session_path),
@@ -418,16 +557,38 @@ def stream_pi_git_repo_answer(
         log(f"[learn_git_repo: continuing pi session {session_id}]")
     else:
         session_args = ["--no-session"]
+        fd, temp_name = tempfile.mkstemp(
+            prefix="pi_repo_question_", suffix=".txt"
+        )
+        os.close(fd)
+        prompt_path = Path(temp_name)
+        prompt_file_to_remove = prompt_path
+    try:
+        prompt_path.write_text(prompt, encoding="utf-8")
+    except OSError as exc:
+        if prompt_file_to_remove is not None:
+            prompt_file_to_remove.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Could not prepare the question for pi: {exc}"
+        ) from exc
 
     command = [
         _pi_executable(),
         "--mode",
         "json",
         *session_args,
-        "--model",
-        GIT_REPO_PI_MODEL,
-        prompt,
+        "--thinking",
+        GIT_REPO_PI_THINKING,
     ]
+    if no_tools:
+        command.append("--no-tools")
+    command.extend(
+        [
+            "--model",
+            GIT_REPO_PI_MODEL,
+            f"@{prompt_path}",
+        ]
+    )
     env = dict(os.environ)
     env["PI_CODING_AGENT_DIR"] = str(_ensure_pi_agent_config())
     log(f"[learn_git_repo: answering with pi --model {GIT_REPO_PI_MODEL}]")
@@ -526,6 +687,8 @@ def stream_pi_git_repo_answer(
         stderr_thread.join(timeout=2)
         if on_process is not None:
             on_process(None)
+        if prompt_file_to_remove is not None:
+            prompt_file_to_remove.unlink(missing_ok=True)
 
     answer = "".join(answer_parts).strip()
     if not answer:
@@ -783,6 +946,35 @@ def compact_git_repo_context(
         return True
 
 
+def preload_git_repo_answer_model(
+    on_log: Callable[[str], None] | None = None,
+) -> bool:
+    """Warm the large repository answer model while the modal opens."""
+    log = on_log or (lambda _line: None)
+    model = GIT_REPO_PI_MODEL
+    with GIT_REPO_ANSWER_PRELOAD_LOCK:
+        log(f"[learn_git_repo: warming answer model {model}]")
+        try:
+            chat.generate_text(
+                "Reply with OK",
+                model=model,
+                temperature=0.0,
+                num_predict=4,
+                num_ctx=GIT_REPO_PI_CONTEXT_WINDOW,
+            )
+        except Exception as exc:
+            log(f"[learn_git_repo: answer model warmup failed: {exc}]")
+            return False
+        log(f"[learn_git_repo: answer model {model} is warm]")
+        return True
+
+
+def preload_git_repo_models() -> None:
+    """Warm the checkpoint and answer models without blocking the modal."""
+    preload_git_repo_compaction_model()
+    preload_git_repo_answer_model()
+
+
 def preload_git_repo_compaction_model(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
@@ -862,7 +1054,9 @@ def start_git_repo_context_compaction(
     return event
 
 
-def _run_git(args: list[str], *, timeout: int) -> str:
+def _run_git(
+    args: list[str], *, timeout: int, cwd: str | Path | None = None
+) -> str:
     """Run git without interactive prompts and return its stripped stdout."""
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -873,6 +1067,7 @@ def _run_git(args: list[str], *, timeout: int) -> str:
             text=True,
             timeout=timeout,
             env=env,
+            cwd=str(cwd) if cwd is not None else None,
             check=False,
         )
     except FileNotFoundError as exc:
@@ -1022,11 +1217,15 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session.git_repo_pi_process = None
         session.git_repo_compaction_event = None
         session.git_repo_compaction_thread = None
-        # Warm the small checkpoint model while the user reads the repository
+        session.git_repo_overview_path = ""
+        session.git_repo_overview_used = False
+        # Build a compact overview for the fast "what is this about" answer.
+        write_repo_overview_file(session, repo_dir)
+        # Warm both local models while the user reads the repository
         # information and types the first question.
         threading.Thread(
-            target=preload_git_repo_compaction_model,
-            name="learn-git-repo-compaction-warmup",
+            target=preload_git_repo_models,
+            name="learn-git-repo-model-warmup",
             daemon=True,
         ).start()
         # Repository chat must answer only by running pi inside the repository.

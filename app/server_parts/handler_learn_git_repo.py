@@ -9,6 +9,7 @@ from .learn_git_repo import (
     get_git_repo_chat_state,
     git_repo_title,
     is_local_git_repo,
+    is_repo_overview_question,
     normalize_git_repo_url,
     prepare_git_repo,
     start_git_repo_context_compaction,
@@ -102,12 +103,21 @@ class HandlerLearnGitRepoMixin:
                     # of the trunks/RAG pipeline. pi runs inside the local
                     # repository or shallow clone and its streamed text deltas
                     # become the answer.
+                    fast_overview = (
+                        is_repo_overview_question(question)
+                        and not getattr(
+                            session, "git_repo_overview_used", False
+                        )
+                    )
+                    session.git_repo_overview_used = True
                     stream_pi_git_repo_answer(
                         session.git_repo_url,
                         question,
                         on_delta=lambda text: self._sse_text("delta", text),
+                        on_log=lambda text: self._sse_text("log", text),
                         session_id=session.git_repo_pi_session_id,
                         session_dir=session.git_repo_pi_session_dir,
+                        fast_overview=fast_overview,
                         on_process=lambda process: setattr(
                             session, "git_repo_pi_process", process
                         ),

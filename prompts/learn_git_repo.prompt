@@ -9,7 +9,14 @@ spec {
   - open a dedicated chat modal; every question is rewritten to
     "research only, do not have any code modification: <question>" and is
     streamed from `pi --model inkling-2-mini:latest <rewritten_question>` with
-    the repository as its working directory
+    the repository as its working directory; thinking is disabled and the
+    prompt is passed to pi through a file, avoiding command-line length limits
+  - a compact repository overview (README/manifests, first files, top-level
+    directories) is prepared when the modal opens; broad first questions such
+    as "what is this about" answer from that overview without tools in at most
+    120 words instead of exploring the repository first
+  - the repository answer model and the checkpoint summarizer are preloaded in
+    the background while the modal opens
   - each modal open starts a brand-new pi session with a unique session id
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
@@ -61,6 +68,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.answer_to_long_arrive (completed) {
+  after picking up a repo, the answer for the question "what is this about" takes a long time
+}
 
 task.external_context_compaction_speedup.smaller_summary_model (completed) {
   learn from {directory_of_this_prompt}/../research/external_context_compaction_speedup.html, perform the changes described in "Suggested implementation order", use qwen3:1.7b
