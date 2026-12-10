@@ -18,10 +18,11 @@ spec {
     120 words instead of exploring the repository first
   - the repository answer model and the checkpoint summarizer are preloaded in
     the background while the modal opens
-  - pi activity is streamed immediately: agent start, throttled thinking
-    previews, tool start/end with short arguments and result snippets, and
-    answer start; the modal status line and interim assistant message show
-    this progress before the first answer token arrives
+  - pi activity is streamed immediately as progress events: agent start,
+    throttled thinking previews, tool start/end with short arguments and result
+    snippets, and answer start; the modal status line shows the latest activity
+    and the assistant message keeps an expandable "pi activity" block with the
+    streamed messages
   - each modal open starts a brand-new pi session with a unique session id
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
@@ -82,6 +83,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.stream_pi_thinking_messages_to_chat_modal (completed) {
+  Seems like the pi thinking messages are streamed on top section of the chat modal, please stream those messages to the main chat modal as well
+}
 
 task.try_to_show_more_immediate_feedback_from_pi (completed) {
   Sometime, when asked a question, seems like pi takes a long time to respond.
