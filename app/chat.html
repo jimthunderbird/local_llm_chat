@@ -21317,7 +21317,8 @@ function sendLearnGitRepoMessage() {
   const question = String(learnGitRepoInputEl?.value || "").trim();
   if (!question) return;
   const generation = learnGitRepoGeneration;
-  const isCurrent = () => generation === learnGitRepoGeneration;
+  const isCurrent = () =>
+    generation === learnGitRepoGeneration && learnGitRepoController === controller;
   const reset = learnGitRepoFresh;
   learnGitRepoFresh = false;
   learnGitRepoBusy = true;
@@ -21359,6 +21360,12 @@ function sendLearnGitRepoMessage() {
       message.thinking = false;
       message.streaming = false;
       learnGitRepoRenderMessage(message);
+      // The answer is complete even if the background checkpoint is still
+      // running. Release the composer; the server waits for the checkpoint
+      // before it starts pi for the next question.
+      learnGitRepoBusy = false;
+      if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
+      learnGitRepoInputEl?.focus({ preventScroll: true });
     },
   };
 

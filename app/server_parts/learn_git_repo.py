@@ -3,9 +3,9 @@
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
 dedicated chat modal. Questions are answered only by running
-``pi --model ornith-1.5:35b`` with the repository as its working directory, so
-the agent reads the repository files directly. No trunks, BM25 index, or RAG
-pipeline are created for repository chats.
+``pi --model inkling-2-mini:latest`` with the repository as its working
+directory, so the agent reads the repository files directly. No trunks, BM25
+index, or RAG pipeline are created for repository chats.
 """
 
 from __future__ import annotations
@@ -18,15 +18,16 @@ GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_PI_MODEL = "ornith-1.5:35b"
+GIT_REPO_PI_MODEL = "inkling-2-mini:latest"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
 # Repository chat uses its own pi agent configuration so the model's real
-# context window is respected. The local Ollama runner serves ornith-1.5:35b
-# with a 32,768-token context, while the user's global models.json advertises
-# 262,144. Without the override, pi never compacts and the model silently
-# returns only thinking content (stopReason "length") once the session fills.
+# context window is respected. The local Ollama runner serves
+# inkling-2-mini:latest with a 32,768-token context, while the user's global
+# models.json advertises the model's full 1M-token window. Without the
+# override, pi never compacts and the model can fail once the runner's context
+# is exhausted.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
 GIT_REPO_PI_CONTEXT_WINDOW = 32_768
 GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
@@ -36,12 +37,33 @@ GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
 # /learn_git_repo keeps its own conversation context bounded. After every
 # answer the pi session is checkpointed into a summary of at most 512 words;
-# the next question continues the same pi session from that summary.
+# the next question continues the same pi session from that summary.  The
+# checkpoint uses a small local model so it does not compete with the large
+# repository answer model.
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+GIT_REPO_COMPACT_MODEL = os.environ.get(
+    "OLLAMA_GIT_REPO_COMPACT_MODEL", "qwen3:1.7b"
+)
 GIT_REPO_COMPACT_MAX_WORDS = 512
-GIT_REPO_COMPACT_MAX_INPUT_CHARS = 32_000
-GIT_REPO_COMPACT_NUM_PREDICT = 2_048
-GIT_REPO_COMPACT_MODEL = GIT_REPO_PI_MODEL
+GIT_REPO_COMPACT_MIN_WORDS = 200
+GIT_REPO_COMPACT_TARGET_WORDS = 320
+GIT_REPO_COMPACT_MAX_INPUT_CHARS = _env_int(
+    "OLLAMA_GIT_REPO_COMPACT_MAX_INPUT_CHARS", 12_000
+)
+GIT_REPO_COMPACT_NUM_CTX = _env_int(
+    "OLLAMA_GIT_REPO_COMPACT_NUM_CTX", 8_192
+)
+GIT_REPO_COMPACT_NUM_PREDICT = _env_int(
+    "OLLAMA_GIT_REPO_COMPACT_NUM_PREDICT", 512
+)
 GIT_REPO_COMPACT_LOCK = threading.RLock()
+GIT_REPO_COMPACT_PRELOAD_LOCK = threading.Lock()
 
 # Every repository question is forced into research mode. The repository may
 # be someone else's working tree, so the agent must explain it rather than
@@ -267,7 +289,7 @@ def _ensure_pi_agent_config() -> Path:
                 "models": [
                     {
                         "id": GIT_REPO_PI_MODEL,
-                        "name": "Ornith 1.5 35B (Local, repository chat)",
+                        "name": "Inkling 2 Mini (Local, repository chat)",
                         "reasoning": True,
                         "input": ["text", "image"],
                         "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
@@ -367,7 +389,7 @@ def stream_pi_git_repo_answer(
     session_dir: str | Path | None = None,
     on_process: Callable[[subprocess.Popen | None], None] | None = None,
 ) -> str:
-    """Stream a repository answer from ``pi --model ornith-1.5:35b``.
+    """Stream a repository answer from ``pi --model inkling-2-mini:latest``.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
@@ -643,17 +665,18 @@ def _summarize_repo_conversation(previous_summary: str, turns: str) -> str:
         return ""
     if len(turns) > GIT_REPO_COMPACT_MAX_INPUT_CHARS:
         turns = turns[-GIT_REPO_COMPACT_MAX_INPUT_CHARS:]
-    prompt = f"""You are a conversation checkpoint summarizer. Do not answer the user's
-questions and do not say that information is missing. Summarize what has already
-been discussed in the repository chat below.
+    prompt = f"""You are a conversation checkpoint summarizer. Summarize the
+repository chat below. Do not answer the user's questions and do not say that
+information is missing.
 
-Update the checkpoint using the previous checkpoint and the new conversation turns.
-Keep the checkpoint at or under {GIT_REPO_COMPACT_MAX_WORDS} words. Include:
+Return only bullet points, with no preamble, headings, or commentary.
+Write a detailed checkpoint of {GIT_REPO_COMPACT_MIN_WORDS} to
+{GIT_REPO_COMPACT_TARGET_WORDS} words; do not write fewer than
+{GIT_REPO_COMPACT_MIN_WORDS} words. Preserve:
 - the user's goals and questions
 - the repository files, functions, architecture, and facts that were discussed
 - the answers and any follow-up context needed for the next question
-
-Return only the updated checkpoint, with no preamble or commentary.
+- important details from the previous checkpoint
 
 <previous_checkpoint>
 {previous_summary or "(none)"}
@@ -668,7 +691,7 @@ Return only the updated checkpoint, with no preamble or commentary.
             model=GIT_REPO_COMPACT_MODEL,
             temperature=0.1,
             num_predict=GIT_REPO_COMPACT_NUM_PREDICT,
-            num_ctx=chat.ANSWER_NUM_CTX,
+            num_ctx=GIT_REPO_COMPACT_NUM_CTX,
             stop=["</checkpoint>"],
         )
     except Exception:
@@ -758,6 +781,85 @@ def compact_git_repo_context(
         words = len(summary.split())
         log(f"[learn_git_repo: context compacted to {words} word(s)]")
         return True
+
+
+def preload_git_repo_compaction_model(
+    on_log: Callable[[str], None] | None = None,
+) -> bool:
+    """Warm the small checkpoint model so the first answer is not delayed."""
+    log = on_log or (lambda _line: None)
+    model = GIT_REPO_COMPACT_MODEL
+    with GIT_REPO_COMPACT_PRELOAD_LOCK:
+        log(f"[learn_git_repo: warming checkpoint model {model}]")
+        try:
+            chat.generate_text(
+                "Reply with OK",
+                model=model,
+                temperature=0.0,
+                num_predict=4,
+                num_ctx=GIT_REPO_COMPACT_NUM_CTX,
+            )
+        except Exception as exc:
+            log(f"[learn_git_repo: checkpoint model warmup failed: {exc}]")
+            return False
+        log(f"[learn_git_repo: checkpoint model {model} is warm]")
+        return True
+
+
+def wait_for_git_repo_compaction(
+    session: ChatState, timeout: float | None = None
+) -> bool:
+    """Wait until the background checkpoint for ``session`` is finished."""
+    event = getattr(session, "git_repo_compaction_event", None)
+    if event is None:
+        return True
+    return bool(event.wait(timeout))
+
+
+def start_git_repo_context_compaction(
+    session: ChatState,
+    *,
+    on_log: Callable[[str], None] | None = None,
+) -> threading.Event:
+    """Run the 512-word checkpoint in the background for one answer.
+
+    The next question calls :func:`wait_for_git_repo_compaction` before it
+    starts pi, so a checkpoint is never lost and the session file is not read
+    while it is being rewritten.
+    """
+    event = threading.Event()
+    session.git_repo_compaction_event = event
+    session_dir = getattr(session, "git_repo_pi_session_dir", "")
+    session_id = getattr(session, "git_repo_pi_session_id", "")
+
+    def run() -> None:
+        try:
+            compact_git_repo_context(
+                session_dir,
+                session_id,
+                on_log=on_log,
+            )
+        except Exception as exc:
+            log = on_log or (lambda _line: None)
+            log(f"[learn_git_repo: background compaction failed: {exc}]")
+        finally:
+            if getattr(session, "git_repo_compaction_event", None) is event:
+                session.git_repo_compaction_event = None
+            event.set()
+
+    thread = threading.Thread(
+        target=run,
+        name="learn-git-repo-compaction",
+        daemon=True,
+    )
+    session.git_repo_compaction_thread = thread
+    try:
+        thread.start()
+    except Exception:
+        session.git_repo_compaction_event = None
+        event.set()
+        raise
+    return event
 
 
 def _run_git(args: list[str], *, timeout: int) -> str:
@@ -918,6 +1020,15 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session.git_repo_pi_session_dir = str(session_dir)
         session.git_repo_pi_session_id = session_id
         session.git_repo_pi_process = None
+        session.git_repo_compaction_event = None
+        session.git_repo_compaction_thread = None
+        # Warm the small checkpoint model while the user reads the repository
+        # information and types the first question.
+        threading.Thread(
+            target=preload_git_repo_compaction_model,
+            name="learn-git-repo-compaction-warmup",
+            daemon=True,
+        ).start()
         # Repository chat must answer only by running pi inside the repository.
         # It must not inherit the main chat's Online mode or RAG corpus.
         session.use_scoped_corpus_mode()
@@ -935,6 +1046,9 @@ def forget_git_repo_chat_state(value: str) -> None:
         session = GIT_REPO_STATES.pop(git_repo_id(target), None)
         if session is None:
             return
+        # Do not delete the session directory while a background checkpoint is
+        # still appending to its JSONL file.
+        wait_for_git_repo_compaction(session, timeout=30)
         _terminate_process(getattr(session, "git_repo_pi_process", None))
         session_dir = getattr(session, "git_repo_pi_session_dir", "")
         if session_dir:

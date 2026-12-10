@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speeding Up the External 512-Word Context Checkpoint</title>
+<style>
+  :root {
+    --fg: #1b1f23;
+    --muted: #57606a;
+    --line: #d0d7de;
+    --bg: #ffffff;
+    --soft: #f6f8fa;
+    --accent: #0969da;
+    --warn: #9a6700;
+    --good: #1a7f37;
+    --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 1080px;
+    padding: 40px 28px 90px;
+    color: var(--fg);
+    background: var(--bg);
+    font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  h1, h2, h3 { line-height: 1.25; margin-top: 2em; }
+  h1 { margin-top: 0; font-size: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .35em; }
+  h2 { font-size: 1.42rem; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+  h3 { font-size: 1.12rem; }
+  p, li { max-width: 90ch; }
+  a { color: var(--accent); }
+  code {
+    font: .88em/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--soft);
+    border: 1px solid #eaeef2;
+    border-radius: 4px;
+    padding: .1em .3em;
+  }
+  pre {
+    background: #0d1117;
+    color: #e6edf3;
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; border: 0; padding: 0; color: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 1.1em 0; font-size: .93rem; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--soft); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .muted { color: var(--muted); }
+  .small { font-size: .9rem; }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: #f0f6ff;
+    padding: 12px 16px;
+    margin: 1.2em 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .callout.warn { border-left-color: var(--warn); background: #fff8e5; }
+  .callout.good { border-left-color: var(--good); background: #eefbf1; }
+  .callout.bad { border-left-color: var(--bad); background: #fff0f0; }
+  .pill {
+    display: inline-block;
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    padding: .14em .55em;
+    border-radius: 999px;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    vertical-align: middle;
+  }
+  .pill.good { background: #eefbf1; border-color: #b7e4c7; color: var(--good); }
+  .pill.warn { background: #fff8e5; border-color: #f0d58c; color: var(--warn); }
+  footer { margin-top: 3em; border-top: 1px solid var(--line); padding-top: 1em; }
+</style>
+</head>
+<body>
+
+<h1>Speeding Up the External 512-Word Context Checkpoint</h1>
+<p class="muted">
+  Research task in <code>prompts/learn_git_repo.prompt</code>.
+  Written 2026-12-09. This is research only; no runtime behavior was changed.
+  It follows <a href="pi_and_context_compaction.html">pi_and_context_compaction.html</a>
+  and keeps the external 512-word checkpoint after every answer.
+</p>
+
+<div class="callout good">
+  <strong>Short answer.</strong>
+  The checkpoint is slow because it makes a second LLM call with the same
+  26B <code>inkling-2-mini:latest</code> model used for the answer, with a
+  32,768-token context and a 2,048-token output cap, after every answer.
+  Model generation dominates: on a representative 4,364-character checkpoint
+  input, the current path took <strong>44.0 s</strong>, while file parsing and
+  session writing together took about <strong>2 ms</strong>.
+  <ul>
+    <li>Use a small dedicated summarizer model (for example
+        <code>gemma3:1b</code> or <code>qwen3:1.7b</code>) instead of the
+        repository answer model.</li>
+    <li>Right-size the request: <code>num_ctx</code> around 4,096–8,192 and
+        <code>num_predict</code> around 512–768.</li>
+    <li>Preload/keep the summarizer warm; the first call after idle also pays
+        model-load time.</li>
+    <li>Keep the current input trimming, and consider running the checkpoint
+        asynchronously so the answer UI does not wait for it.</li>
+  </ul>
+</div>
+
+<h2>1. Where the time goes</h2>
+<p>
+  <code>compact_git_repo_context()</code> does four things after each answer:
+</p>
+<ol>
+  <li>Read and parse the pi JSONL session file.</li>
+  <li>Extract the previous checkpoint plus the user/assistant turns added since
+      then.</li>
+  <li>Call <code>chat.generate_text()</code> with
+      <code>GIT_REPO_COMPACT_MODEL</code> to produce an updated checkpoint.</li>
+  <li>Append a custom marker and a synthetic <code>compaction</code> entry to
+      the session file.</li>
+</ol>
+<p>Measured on the largest existing repository session:</p>
+<table>
+  <thead><tr><th>Stage</th><th class="num">Time</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Read + parse session JSONL</td><td class="num">1.38 ms</td><td>51 entries, 115 KB file</td></tr>
+    <tr><td>Extract previous summary + new turns</td><td class="num">0.02 ms</td><td>4,364 characters of input</td></tr>
+    <tr><td>Append marker + compaction entry</td><td class="num">0.77 ms</td><td>atomic append, 392 bytes written</td></tr>
+    <tr><td><strong>LLM checkpoint generation</strong></td><td class="num"><strong>44,010 ms</strong></td><td>Current inkling-2-mini settings</td></tr>
+  </tbody>
+</table>
+<p>
+  In other words, more than 99.99% of the checkpoint latency is the local
+  model call. Optimizing JSON parsing or file writes will not help.
+</p>
+
+<h2>2. Current configuration</h2>
+<pre><code>GIT_REPO_PI_MODEL             = "inkling-2-mini:latest"
+GIT_REPO_COMPACT_MODEL        = GIT_REPO_PI_MODEL     # 26.4B, ~20 GB, thinking-capable
+GIT_REPO_COMPACT_MAX_WORDS    = 512
+GIT_REPO_COMPACT_MAX_INPUT_CHARS = 32_000
+GIT_REPO_COMPACT_NUM_PREDICT  = 2_048
+chat.ANSWER_NUM_CTX           = 32_768                # passed as num_ctx
+think                         = False                 # already disabled</code></pre>
+<p>
+  The context and output caps are much larger than this task needs. A
+  512-word checkpoint is roughly 650–750 tokens, and the measured input was
+  only about 1,100 tokens. A 32k context forces a larger KV-cache allocation
+  and more prefill work than necessary, while a 2,048-token output cap lets the
+  model keep writing long structured summaries.
+</p>
+
+<h2>3. Benchmarks</h2>
+<p class="muted small">
+  Same input (previous checkpoint 3,647 chars + new turns 717 chars). Models
+  were warmed with a trivial call where noted. Timings are single runs on the
+  local Ollama server and will vary with load and model residency; treat them
+  as relative guidance, not guarantees.
+</p>
+<table>
+  <thead>
+    <tr>
+      <th>Summarizer</th><th>num_ctx</th><th>num_predict</th>
+      <th class="num">Time</th><th class="num">Words</th><th>Observation</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>inkling-2-mini:latest</code> (current)</td>
+      <td class="num">32,768</td><td class="num">2,048</td>
+      <td class="num">44.0 s</td><td class="num">418</td>
+      <td>Baseline. Large model plus oversized context/output.</td>
+    </tr>
+    <tr>
+      <td><code>inkling-2-mini:latest</code> (tuned)</td>
+      <td class="num">8,192</td><td class="num">768</td>
+      <td class="num">25.0 s</td><td class="num">132</td>
+      <td>About 43% faster by right-sizing the request only.</td>
+    </tr>
+    <tr>
+      <td><code>qwen3:1.7b</code></td>
+      <td class="num">4,096</td><td class="num">512</td>
+      <td class="num">7.7 s</td><td class="num">297</td>
+      <td>About 82% faster and still produces a detailed checkpoint.</td>
+    </tr>
+    <tr>
+      <td><code>gemma3:1b</code></td>
+      <td class="num">4,096</td><td class="num">512</td>
+      <td class="num">3.0 s</td><td class="num">59</td>
+      <td>Fastest, but the short summary may drop details; warm run reached 1.4 s.</td>
+    </tr>
+  </tbody>
+</table>
+<p>
+  A separate earlier run of <code>gemma3:1b</code> took 8.4 s because the
+  model had to load. After it was resident, the same request took 1.4–3.0 s.
+  This is the second big lever: avoid paying model-load time on the first
+  checkpoint after an idle period.
+</p>
+
+<h2>4. Recommended speedups, in order</h2>
+
+<h3>4.1 Decouple the checkpoint model from the answer model <span class="pill good">biggest win</span></h3>
+<p>
+  Summarizing an existing conversation is much simpler than answering a
+  repository question. The answer model should stay
+  <code>inkling-2-mini:latest</code>, but the checkpoint model should be a
+  small, fast local model. Make it configurable rather than deriving it from
+  <code>GIT_REPO_PI_MODEL</code>:
+</p>
+<pre><code>GIT_REPO_COMPACT_MODEL = os.environ.get(
+    "OLLAMA_GIT_REPO_COMPACT_MODEL",
+    "qwen3:1.7b",
+)
+GIT_REPO_COMPACT_NUM_CTX = 4_096
+GIT_REPO_COMPACT_NUM_PREDICT = 512</code></pre>
+<p>
+  Use <code>qwen3:1.7b</code> when checkpoint detail matters;
+  <code>gemma3:1b</code> when latency matters most. Both are far smaller than
+  the 20 GB answer model and can remain resident alongside it.
+</p>
+
+<h3>4.2 Right-size context and output</h3>
+<p>
+  Set a dedicated checkpoint context instead of reusing
+  <code>ANSWER_NUM_CTX</code> (32,768), and cap output near the 512-word
+  target. A checkpoint prompt plus a 4,000–8,000-character input fits in
+  4,096–8,192 tokens. This alone cut the inkling baseline from 44.0 s to
+  25.0 s in the benchmark.
+</p>
+
+<h3>4.3 Preload and keep the summarizer warm</h3>
+<p>
+  The current <code>keep_alive</code> is 30 minutes, but the first checkpoint
+  after a server restart or long idle period still pays the model load. Warm
+  the summarizer at server startup, or immediately when
+  <code>/api/learn_git_repo_prepare</code> opens a modal, with a tiny
+  <code>generate_text("Reply OK", ...)</code> call. When a different small
+  model is used, this also prevents swapping the answer model out of Ollama.
+</p>
+
+<h3>4.4 Shrink the summarizer input further</h3>
+<ul>
+  <li>The code already includes only user/assistant text, not full tool
+      results. Keep that behavior.</li>
+  <li>Reduce <code>GIT_REPO_COMPACT_MAX_INPUT_CHARS</code> from 32,000 to
+      about 12,000–16,000. The measured checkpoint input was only 4,364
+      characters; the 32k cap is rarely needed and inflates the prompt when it
+      is.</li>
+  <li>Optionally keep only the last 8–12 turns plus the previous checkpoint,
+      instead of every turn since the last compaction. The checkpoint itself
+      already carries older context.</li>
+  <li>Ask for a compact bullet-only checkpoint with a hard word target
+      (for example 250–350 words) rather than a long structured document.
+      Fewer generated tokens directly reduce latency.</li>
+</ul>
+
+<h3>4.5 Avoid blocking the answer UI</h3>
+<p>
+  Today <code>_handle_learn_git_repo_chat</code> streams
+  <code>compacting context...</code>, waits for the checkpoint, then sends
+  <code>done</code>. If the next question should use the fresh checkpoint,
+  the wait is unavoidable, but the first answer's UI can be released sooner:
+</p>
+<ol>
+  <li>Send the answer's <code>done</code> immediately after the pi answer.</li>
+  <li>Run the checkpoint in the background under the existing per-session
+      lock.</li>
+  <li>If a new question arrives before the checkpoint finishes, wait for the
+      lock before starting pi; otherwise the next question starts immediately
+      with the previous checkpoint.</li>
+</ol>
+<p>
+  This does not make the checkpoint itself faster, but it removes the
+  checkpoint from the perceived latency of the answer when the user pauses.
+  The “compacting context...” message should remain visible while the
+  background job runs.
+</p>
+
+<h3>4.6 Skip no-op checkpoints</h3>
+<p>
+  If there are no new user/assistant turns, or the new turns are below a small
+  threshold, skip the model call and keep the current checkpoint. The current
+  code already returns early when both the previous summary and turns are
+  empty, but a threshold (for example, fewer than 50 new words) would avoid
+  paying for tiny updates. This is compatible with “after every answer” if the
+  checkpoint only changes when there is meaningful new content.
+</p>
+
+<h2>5. Suggested implementation order</h2>
+<ol>
+  <li>Add <code>GIT_REPO_COMPACT_MODEL</code>,
+      <code>GIT_REPO_COMPACT_NUM_CTX</code>, and a configurable
+      <code>num_predict</code>; default to <code>qwen3:1.7b</code> with
+      <code>num_ctx=4096</code> and <code>num_predict=512</code>.</li>
+  <li>Preload the summarizer when the modal is prepared.</li>
+  <li>Lower the input cap and request a compact bullet checkpoint.</li>
+  <li>Move the checkpoint to the background and guard the next question with
+      the session lock.</li>
+  <li>Measure again; if checkpoint quality is insufficient, raise the word
+      target or switch the default to <code>gemma3:1b</code>/keep
+      <code>qwen3:1.7b</code>.</li>
+</ol>
+
+<h2>6. Expected result</h2>
+<table>
+  <thead><tr><th>Route</th><th class="num">Observed checkpoint time</th><th class="num">Reduction vs current</th></tr></thead>
+  <tbody>
+    <tr><td>Current inkling, 32k ctx, 2,048 output</td><td class="num">44.0 s</td><td class="num">—</td></tr>
+    <tr><td>Inkling, 8k ctx, 768 output</td><td class="num">25.0 s</td><td class="num">43%</td></tr>
+    <tr><td>qwen3:1.7b, 4k ctx, 512 output</td><td class="num">7.7 s</td><td class="num">82%</td></tr>
+    <tr><td>gemma3:1b, 4k ctx, 512 output (warm)</td><td class="num">1.4–3.0 s</td><td class="num">93–97%</td></tr>
+  </tbody>
+</table>
+<p>
+  The recommended small-model + right-sized request route should reduce the
+  checkpoint from tens of seconds to single-digit seconds while preserving the
+  external 512-word checkpoint policy.
+</p>
+
+<footer class="muted small">
+  Research for <code>task.research.external_context_compaction_speedup</code>
+  in <code>prompts/learn_git_repo.prompt</code>. Benchmarks used the local
+  Ollama server and an existing repository session; no production code was
+  changed by this research task.
+</footer>
+
+</body>
+</html>

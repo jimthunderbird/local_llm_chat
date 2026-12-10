@@ -5,14 +5,15 @@ from __future__ import annotations
 from .core import *
 from .retrieval import ClientDisconnected
 from .learn_git_repo import (
-    compact_git_repo_context,
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     git_repo_title,
     is_local_git_repo,
     normalize_git_repo_url,
     prepare_git_repo,
+    start_git_repo_context_compaction,
     stream_pi_git_repo_answer,
+    wait_for_git_repo_compaction,
 )
 
 
@@ -84,6 +85,9 @@ class HandlerLearnGitRepoMixin:
         previous_state = self.state
         self.state = session
         try:
+            # If the previous answer is still writing its checkpoint, let it
+            # finish before pi reads the same session file.
+            wait_for_git_repo_compaction(session)
             with session.lock:
                 if reset:
                     session.reset_conversation()
@@ -109,29 +113,30 @@ class HandlerLearnGitRepoMixin:
                         ),
                     )
                     # Keep the repository context bounded: every answer is
-                    # folded into a <=512-word checkpoint that the next
-                    # question continues from in the same pi session.
+                    # folded into a <=512-word checkpoint. The checkpoint runs
+                    # in the background; the next question waits for it before
+                    # starting pi, so the answer UI is released immediately.
                     self._sse_text("log", "compacting context...")
-                    try:
-                        compact_git_repo_context(
-                            session.git_repo_pi_session_dir,
-                            session.git_repo_pi_session_id,
-                        )
-                    finally:
-                        self._sse_text("log", "done")
-                    self._sse(
-                        "done",
-                        {
-                            "state": session.snapshot(),
-                            "benchmark": (
-                                chat.format_benchmark_line(
-                                    session.latest_benchmark
-                                )
-                                if session.latest_benchmark is not None
-                                else ""
-                            ),
-                        },
+                    compaction_event = start_git_repo_context_compaction(
+                        session
                     )
+                    done_payload = {
+                        "state": session.snapshot(),
+                        "benchmark": (
+                            chat.format_benchmark_line(
+                                session.latest_benchmark
+                            )
+                            if session.latest_benchmark is not None
+                            else ""
+                        ),
+                    }
+                    self._sse("done", done_payload)
+                    compaction_event.wait()
+                    try:
+                        self._sse_text("log", "done")
+                    except ClientDisconnected:
+                        pass
+                    self._sse("done", done_payload)
                 except ClientDisconnected:
                     pass
                 except Exception as exc:

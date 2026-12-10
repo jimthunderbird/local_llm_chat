@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pi Sessions and Context Compaction for /learn_git_repo</title>
+<style>
+  :root {
+    --fg: #1b1f23;
+    --muted: #57606a;
+    --line: #d0d7de;
+    --bg: #ffffff;
+    --soft: #f6f8fa;
+    --accent: #0969da;
+    --warn: #9a6700;
+    --good: #1a7f37;
+    --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 1040px;
+    padding: 40px 28px 90px;
+    color: var(--fg);
+    background: var(--bg);
+    font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  h1, h2, h3 { line-height: 1.25; margin-top: 2em; }
+  h1 { margin-top: 0; font-size: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .35em; }
+  h2 { font-size: 1.42rem; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+  h3 { font-size: 1.12rem; }
+  p, li { max-width: 88ch; }
+  a { color: var(--accent); }
+  code {
+    font: .88em/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--soft);
+    border: 1px solid #eaeef2;
+    border-radius: 4px;
+    padding: .1em .3em;
+  }
+  pre {
+    background: #0d1117;
+    color: #e6edf3;
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font: .84rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  pre code { background: none; border: 0; padding: 0; color: inherit; }
+  table { border-collapse: collapse; width: 100%; margin: 1.1em 0; font-size: .93rem; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+  th { background: var(--soft); }
+  .muted { color: var(--muted); }
+  .small { font-size: .9rem; }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: #f0f6ff;
+    padding: 12px 16px;
+    margin: 1.2em 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .callout.warn { border-left-color: var(--warn); background: #fff8e5; }
+  .callout.good { border-left-color: var(--good); background: #eefbf1; }
+  .callout.bad { border-left-color: var(--bad); background: #fff0f0; }
+  .pill {
+    display: inline-block;
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .02em;
+    padding: .14em .55em;
+    border-radius: 999px;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    vertical-align: middle;
+  }
+  .pill.good { background: #eefbf1; border-color: #b7e4c7; color: var(--good); }
+  .pill.warn { background: #fff8e5; border-color: #f0d58c; color: var(--warn); }
+  footer { margin-top: 3em; border-top: 1px solid var(--line); padding-top: 1em; }
+</style>
+</head>
+<body>
+
+<h1>pi Sessions and Context Compaction for <code>/learn_git_repo</code></h1>
+<p class="muted">
+  Research task in <code>prompts/learn_git_repo.prompt</code>.
+  Written 2026-12-09. Scope: the <code>/learn_git_repo</code> command in
+  <code>app/server_parts/learn_git_repo.py</code>,
+  <code>app/server_parts/handler_learn_git_repo.py</code>, and pi 0.78.0.
+</p>
+
+<div class="callout good">
+  <strong>Short answer.</strong>
+  <ul>
+    <li>Each modal opens one pi session. Every question runs a new pi process
+        with the <em>same</em> <code>--session-dir</code> and
+        <code>--session-id</code>, so all questions in that modal share one
+        conversation. Closing the modal ends and deletes that session.</li>
+    <li>Context compaction is necessary for long repository conversations,
+        but pi already implements it. The current per-answer external
+        compaction is not required for correctness. It is a deliberate
+        product policy (a 512-word checkpoint) that runs in addition to pi's
+        own auto-compaction.</li>
+    <li>Recommendation: keep exactly one mechanism. For best answer quality,
+        rely on pi auto-compaction. If the 512-word checkpoint is a hard
+        requirement, keep the external checkpoint and treat pi auto-compaction
+        as the safety net (or disable it). Do not keep both as the primary
+        strategy.</li>
+  </ul>
+</div>
+
+<h2>1. Is every pi call a new session?</h2>
+<p>
+  No. A new session is created once per modal, not once per question.
+  The prepare endpoint calls <code>forget_git_repo_chat_state(normalized)</code>
+  and then <code>get_git_repo_chat_state(normalized)</code>. The state factory
+  calls <code>_start_pi_session(repo_id)</code>:
+</p>
+<pre><code>session_dir = GIT_REPO_CACHE_DIR / repo_id / "pi_session"
+shutil.rmtree(session_dir, ignore_errors=True)
+session_dir.mkdir(parents=True, exist_ok=True)
+return session_dir, f"repo_{uuid.uuid4().hex}"</code></pre>
+<p>
+  Each request to <code>/api/learn_git_repo_chat</code> starts a fresh
+  <code>pi</code> <em>process</em>, but it passes the saved session identity:
+</p>
+<pre><code>pi --mode json \
+   --session-dir .../.chat/git_repos/&lt;repo_id&gt;/pi_session \
+   --session-id repo_&lt;uuid&gt; \
+   --model inkling-2-mini:latest \
+   "research only, do not have any code modification: &lt;question&gt;"</code></pre>
+<p>
+  <code>pi --help</code> defines <code>--session-id</code> as “Use exact
+  project session ID, creating it if missing”, and
+  <code>--session-dir</code> as the storage/lookup directory. Therefore the
+  first question creates the session file; every later question loads the same
+  file and appends to the same conversation tree.
+</p>
+<table>
+  <thead><tr><th>Event</th><th>pi session behavior</th><th>Code path</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Modal opens</td>
+      <td>New session directory and new <code>repo_&lt;uuid&gt;</code> id;
+          previous state for the same repository is forgotten.</td>
+      <td><code>_handle_learn_git_repo_prepare</code>,
+          <code>get_git_repo_chat_state</code>, <code>_start_pi_session</code></td>
+    </tr>
+    <tr>
+      <td>Question 1</td>
+      <td>pi creates the session file if missing and answers.</td>
+      <td><code>stream_pi_git_repo_answer(..., session_id, session_dir)</code></td>
+    </tr>
+    <tr>
+      <td>Question N</td>
+      <td>New pi process, same session id/directory, so it resumes the same
+          conversation; no <code>--continue</code> or session picker is used.</td>
+      <td>Same function, same saved <code>ChatState</code> fields</td>
+    </tr>
+    <tr>
+      <td>Modal closes</td>
+      <td>The running process is terminated and the session directory is
+          deleted.</td>
+      <td><code>forget_git_repo_chat_state</code></td>
+    </tr>
+    <tr>
+      <td>Reset</td>
+      <td>The chat state is reset for a new conversation; a fresh modal also
+          creates a fresh session id.</td>
+      <td><code>_handle_learn_git_repo_chat(..., reset=True)</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>2. Is context compaction necessary?</h2>
+<p>
+  For a long-running repository conversation, yes. The model and the Ollama
+  runner have a finite context window, and pi sends the system prompt, the
+  conversation history, tool results (file reads, grep output, command
+  output), and the new question on each turn. Without compaction, a long
+  session eventually exceeds the window. The failure mode is not graceful:
+  the model can return an empty answer or only thinking content with
+  <code>stopReason: "length"</code>.
+</p>
+<p>
+  The repository chat deliberately uses a small private pi agent directory
+  (<code>PI_CODING_AGENT_DIR</code>) so that the advertised model window
+  matches what the local Ollama runner actually serves:
+</p>
+<table>
+  <thead><tr><th>Setting</th><th>Value in the repository chat</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>contextWindow</code></td><td>32,768</td><td>The runner is started with <code>-c 32768</code>; pi is told the truth instead of the model card's 1M-token maximum.</td></tr>
+    <tr><td><code>maxTokens</code></td><td>8,192</td><td>Maximum output reservation.</td></tr>
+    <tr><td><code>compaction.enabled</code></td><td><code>true</code></td><td>pi auto-compaction is on.</td></tr>
+    <tr><td><code>compaction.reserveTokens</code></td><td>12,288</td><td>Room reserved for the response and summary work.</td></tr>
+    <tr><td><code>compaction.keepRecentTokens</code></td><td>10,000</td><td>Recent verbatim messages retained after a compaction.</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Does pi support context compaction?</h2>
+<p>
+  Yes. pi supports both automatic and manual compaction
+  (<code>/compact [instructions]</code>). The documented trigger is:
+</p>
+<pre><code>contextTokens &gt; contextWindow - reserveTokens</code></pre>
+<p>
+  With the repository-chat settings, auto-compaction starts when the
+  conversation approaches roughly <code>32,768 - 12,288 = 20,480</code> tokens.
+  pi walks backward to find a cut point, keeps recent tokens, sends the older
+  span to the model for a structured summary, appends a
+  <code>CompactionEntry</code>, and reloads the session as
+  “summary + messages from <code>firstKeptEntryId</code> onward”.
+  pi also supports branch summarization for <code>/tree</code> navigation and
+  extension hooks (<code>session_before_compact</code>) for custom summaries.
+</p>
+<p class="muted small">
+  Sources: pi docs <code>docs/compaction.md</code> and
+  <code>docs/sessions.md</code>; installed version 0.78.0.
+</p>
+
+<h2>4. Do we still need the existing compaction outside pi?</h2>
+<p>
+  Not for correctness. The current external implementation
+  (<code>compact_git_repo_context</code>, called after every answer) does the
+  following:
+</p>
+<ol>
+  <li>Reads the pi JSONL session file.</li>
+  <li>Finds the previous <code>compaction</code> entry and the messages added
+      since it.</li>
+  <li>Asks a local model for an updated checkpoint of at most 512 words.</li>
+  <li>Appends a custom marker plus a synthetic <code>compaction</code> entry
+      whose <code>firstKeptEntryId</code> is that marker.</li>
+</ol>
+<p>
+  The effect is that the next pi turn starts from the 512-word checkpoint
+  alone, rather than from pi's own summary plus recent verbatim messages.
+  This is why pi's automatic compaction almost never fires in practice:
+  the external checkpoint keeps the prompt far below the auto-compaction
+  threshold.
+</p>
+
+<h3>Trade-offs</h3>
+<table>
+  <thead>
+    <tr><th>Approach</th><th>Advantages</th><th>Costs / risks</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>pi auto-compaction only</td>
+      <td>Built-in and maintained; keeps recent tool output and file tracking;
+          compacts only when needed; preserves more evidence for follow-up
+          questions.</td>
+      <td>Prompt grows until the threshold, so late turns can have slower
+          prefill; summary quality depends on pi's structured prompt.</td>
+    </tr>
+    <tr>
+      <td>External 512-word checkpoint after every answer</td>
+      <td>Small, predictable prompt and low latency on every turn; implements
+          the existing product spec exactly.</td>
+      <td>One extra model call per turn; discards verbatim tool results and
+          file excerpts; may lose details needed later; duplicates pi's own
+          compaction machinery.</td>
+    </tr>
+    <tr>
+      <td>Both (current behavior)</td>
+      <td>External checkpoint is primary; pi auto-compaction remains a safety
+          net if a single turn is unusually large.</td>
+      <td>Redundant logic and an unnecessary per-answer summarization call in
+          the normal path; two summary policies can fight each other.</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout warn">
+  <strong>Recommendation.</strong>
+  Pick one primary policy:
+  <ul>
+    <li><strong>Prefer pi auto-compaction</strong> if answer quality and
+        evidence retention matter most. Remove the per-answer
+        <code>compact_git_repo_context</code> call and rely on the existing
+        <code>compaction</code> settings in the private agent directory.</li>
+    <li><strong>Prefer the 512-word checkpoint</strong> if predictable prompt
+        size matters most. Then treat pi auto-compaction as a safety net and
+        document that the external checkpoint intentionally hides verbose
+        tool history from later turns.</li>
+    <li>If custom summarization is desired in the future, implement it through
+        pi's <code>session_before_compact</code> extension hook instead of
+        appending synthetic compaction entries from the server.</li>
+  </ul>
+</div>
+
+<h2>5. Bottom line</h2>
+<ul>
+  <li>All questions in one <code>/learn_git_repo</code> modal use the same pi
+      session; each question is a separate process that reattaches by session
+      id. Closing the modal deletes the session.</li>
+  <li>Compaction is necessary for long chats, and pi provides it natively,
+      including auto-compaction and extension hooks.</li>
+  <li>The existing server-side compaction is therefore optional rather than
+      required. It is a product choice for a fixed-size 512-word memory, not a
+      gap in pi.</li>
+</ul>
+
+<footer class="muted small">
+  Generated for the research task in <code>prompts/learn_git_repo.prompt</code>.
+  No runtime behavior was changed by this research task.
+</footer>
+
+</body>
+</html>

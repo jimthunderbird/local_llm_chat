@@ -8,16 +8,17 @@ spec {
     repository is read directly by pi
   - open a dedicated chat modal; every question is rewritten to
     "research only, do not have any code modification: <question>" and is
-    streamed from `pi --model ornith-1.5:35b <rewritten_question>` with the
-    repository as its working directory
+    streamed from `pi --model inkling-2-mini:latest <rewritten_question>` with
+    the repository as its working directory
   - each modal open starts a brand-new pi session with a unique session id
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
     the session files
   - pi uses a repository-scoped agent config whose model context window
-    matches the local Ollama runner (32k tokens); long conversations are
-    compacted before that limit is exhausted instead of returning an empty
-    answer, and harmless startup warnings are never shown as answer errors
+    matches the local Ollama runner (32k tokens); pi auto-compaction is enabled
+    (12,288 reserved tokens, 10,000 recent tokens kept) and the external
+    512-word checkpoint remains the primary policy after each answer; harmless
+    startup warnings are never shown as answer errors
   - clicking outside the modal leaves it open; use the × button or Escape to
     close it
   - accepts GitHub/GitLab/Bitbucket web URLs, ssh git URLs, file:// URLs, and
@@ -40,8 +41,19 @@ spec {
   - after every answer the pi session context is compacted into a checkpoint
     summary of at most 512 words; the next question continues the same
     session from that summary
+  - the checkpoint summarizer uses the small local model qwen3:1.7b with a
+    8,192-token context, a 512-token output cap, a 12,000-character input cap,
+    and a 200–320-word target (hard limit 512); the model is preloaded when the
+    modal is prepared; the model, context, output and input caps can be
+    overridden with OLLAMA_GIT_REPO_COMPACT_MODEL,
+    OLLAMA_GIT_REPO_COMPACT_NUM_CTX, OLLAMA_GIT_REPO_COMPACT_NUM_PREDICT and
+    OLLAMA_GIT_REPO_COMPACT_MAX_INPUT_CHARS
+  - the checkpoint runs in the background after the answer; the answer UI is
+    released immediately, and the next question waits for the checkpoint
+    before it starts pi
   - progress: after each answer the modal streams "compacting context..."
-    while the checkpoint is being written, then streams "done"
+    while the checkpoint is being written, then streams "done" when the
+    background checkpoint finishes
   endpoints:
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset}
@@ -49,6 +61,27 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.external_context_compaction_speedup.smaller_summary_model (completed) {
+  learn from {directory_of_this_prompt}/../research/external_context_compaction_speedup.html, perform the changes described in "Suggested implementation order", use qwen3:1.7b
+}
+
+task.research.external_context_compaction_speedup (completed) {
+  research only, reference task.research.pi_and_context_compaction:
+  if i want to stick to "External 512-word checkpoint after every answer" route, how to speed it up? currently it is a bit slow
+}
+
+task.research.pi_and_context_compaction (completed) {
+  research only, save the result to {directory_of_this_prompt}/../research/pi_and_context_compaction.html {
+    - in this command, when we call pi, are we calling pi with a new session open, are all subsequent questions going to be associated with the same current session?
+    - is context compaction necessary?
+    - does pi support context compaction, if so, do we still need to do existing comtext compaction outside of pi?
+  }
+}
+
+task.use_inkling_2_mini (completed) {
+  please use pi with ollama local model inkling-2-mini:latest, DO NOT use ornith-1.5:35b 
+}
 
 task.smart_local_repo_chooser (completed) {
   once we detect the first character of the  <git_repo_url_or_local_path> is either one of ".", "/", "~"), open up a file chooser, the file chooser should:
