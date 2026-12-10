@@ -7,6 +7,7 @@ from .retrieval import ClientDisconnected
 from .learn_git_repo import (
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
+    get_git_repo_context_text,
     git_repo_title,
     is_local_git_repo,
     is_repo_overview_question,
@@ -163,6 +164,14 @@ class HandlerLearnGitRepoMixin:
 
     def _handle_learn_git_repo_recent(self) -> None:
         self._send_json({"items": list_recent_git_repos()})
+
+    def _handle_learn_git_repo_context(self, url: str) -> None:
+        try:
+            text = get_git_repo_context_text(url)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._send_json({"url": url, "text": text})
 
     def _handle_learn_git_repo_close(self, url: str) -> None:
         forget_git_repo_chat_state(url)

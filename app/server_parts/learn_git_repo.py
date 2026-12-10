@@ -874,6 +874,97 @@ def _repo_session_conversation(entries: list[dict]) -> tuple[str, str]:
     return previous_summary, "\n\n".join(turns)
 
 
+def get_git_repo_context_text(value: str) -> str:
+    """Return the raw conversation context currently used for one repository."""
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
+    session = None
+    with GIT_REPO_LOCK:
+        session = GIT_REPO_STATES.get(repo_id)
+    session_dir = ""
+    session_id = ""
+    if session is not None:
+        session_dir = str(
+            getattr(session, "git_repo_pi_session_dir", "") or ""
+        )
+        session_id = str(
+            getattr(session, "git_repo_pi_session_id", "") or ""
+        )
+        wait_for_git_repo_compaction(session, timeout=30)
+
+    path: Path | None = None
+    if session_dir:
+        path = _git_repo_session_file(session_dir, session_id)
+    if path is None:
+        session_root = (
+            GIT_REPO_CACHE_DIR / repo_id / GIT_REPO_PI_SESSION_DIRNAME
+        )
+        try:
+            matches = sorted(
+                session_root.glob("*.jsonl"),
+                key=lambda item: item.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            matches = []
+        path = matches[0] if matches else None
+
+    lines = [
+        f"Repository: {git_repo_title(target)}",
+        f"URL/path: {target}",
+        f"Answer model: {GIT_REPO_PI_MODEL}",
+        f"Thinking: {GIT_REPO_PI_THINKING}",
+        "",
+    ]
+    if path is None:
+        lines.append("No pi session context yet. Ask a question first.")
+        return "\n".join(lines)
+
+    entries = _read_session_entries(path)
+    previous_summary, turns = _repo_session_conversation(entries)
+    lines.extend(
+        [
+            "=== CHECKPOINT (previous summary) ===",
+            previous_summary or "(none)",
+            "",
+            "=== TURNS SINCE CHECKPOINT ===",
+            turns or "(none)",
+        ]
+    )
+
+    if session_dir:
+        overview_path = Path(session_dir) / GIT_REPO_OVERVIEW_FILENAME
+        if overview_path.is_file():
+            try:
+                overview = overview_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ).strip()
+            except OSError:
+                overview = ""
+            if overview:
+                lines.extend(
+                    [
+                        "",
+                        "=== PREPARED REPOSITORY OVERVIEW ===",
+                        overview,
+                    ]
+                )
+        prompt_path = Path(session_dir) / "current_question.txt"
+        if prompt_path.is_file():
+            try:
+                last_prompt = prompt_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ).strip()
+            except OSError:
+                last_prompt = ""
+            if last_prompt:
+                lines.extend(
+                    ["", "=== LAST PI PROMPT ===", last_prompt]
+                )
+
+    return "\n".join(lines)
+
+
 def _limit_summary_words(text: str, max_words: int = GIT_REPO_COMPACT_MAX_WORDS) -> str:
     """Enforce the compact checkpoint's hard word limit."""
     words = str(text or "").split()
