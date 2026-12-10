@@ -18,6 +18,81 @@ from .state import ChatState
 GIT_REPO_CACHE_DIR = SCRIPT_DIR / ".chat" / "git_repos"
 GIT_REPO_STATES: dict[str, ChatState] = {}
 GIT_REPO_LOCK = threading.RLock()
+GIT_REPO_RECENT_PATH = GIT_REPO_CACHE_DIR / "recently_open_gits.json"
+GIT_REPO_RECENT_STORE_LIMIT = 50
+GIT_REPO_RECENT_LIST_LIMIT = 10
+GIT_REPO_RECENT_LOCK = threading.RLock()
+
+
+def _read_recent_git_repos() -> list[dict]:
+    try:
+        data = json.loads(
+            GIT_REPO_RECENT_PATH.read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def record_recent_git_repo(meta: dict) -> None:
+    """Move one opened repository to the top of the recent-repos file."""
+    url = str((meta or {}).get("url") or "").strip()
+    if not url:
+        return
+    entry = {
+        "url": url,
+        "title": str(meta.get("title") or url).strip(),
+        "path": str(meta.get("path") or "").strip(),
+        "local": bool(meta.get("local")),
+        "repo_id": str(meta.get("repo_id") or "").strip(),
+        "opened_at": time.time(),
+    }
+    with GIT_REPO_RECENT_LOCK:
+        items = [
+            item
+            for item in _read_recent_git_repos()
+            if str(item.get("url") or "").strip() != url
+        ]
+        items.insert(0, entry)
+        del items[GIT_REPO_RECENT_STORE_LIMIT:]
+        try:
+            GIT_REPO_RECENT_PATH.parent.mkdir(parents=True, exist_ok=True)
+            temporary = GIT_REPO_RECENT_PATH.with_suffix(".json.tmp")
+            temporary.write_text(
+                json.dumps(items, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            temporary.replace(GIT_REPO_RECENT_PATH)
+        except OSError:
+            pass
+
+
+def list_recent_git_repos(
+    limit: int = GIT_REPO_RECENT_LIST_LIMIT,
+) -> list[dict]:
+    """Return the most recently opened repositories, newest first."""
+    with GIT_REPO_RECENT_LOCK:
+        items = _read_recent_git_repos()
+    recent: list[dict] = []
+    for item in items:
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        recent.append(
+            {
+                "url": url,
+                "title": str(item.get("title") or url).strip(),
+                "path": str(item.get("path") or "").strip(),
+                "local": bool(item.get("local")),
+                "repo_id": str(item.get("repo_id") or "").strip(),
+                "opened_at": float(item.get("opened_at") or 0.0),
+            }
+        )
+        if len(recent) >= max(1, int(limit)):
+            break
+    return recent
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"

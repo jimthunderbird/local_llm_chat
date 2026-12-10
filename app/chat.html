@@ -11438,7 +11438,7 @@ function renderEntry(entry) {
     button.type = "button";
     const id = document.createElement("span");
     id.className = "choice-id";
-    id.textContent = choice.value;
+    id.textContent = choice.title || choice.value;
     const title = document.createElement("span");
     title.className = "choice-title";
     title.textContent = choice.description || "";
@@ -11447,6 +11447,10 @@ function renderEntry(entry) {
     button.addEventListener("click", () => {
       if (busy) {
         toast("Wait for the current answer to finish.");
+        return;
+      }
+      if (entry.choicesKind === "recent_repos") {
+        openLearnGitRepoModal(String(choice.value || ""));
         return;
       }
       submitText(`/youtube transcript ${choice.value}`, true);
@@ -21296,6 +21300,42 @@ function learnGitRepoPrepare() {
         learnGitRepoController = null;
       }
     });
+}
+
+async function showRecentGitRepos() {
+  const entry = makeEntry("command", { label: "Recent Repositories" });
+  appendEntry(entry);
+  entry.thinking = true;
+  entry.text = "Loading recent repositories…";
+  renderEntry(entry);
+  try {
+    const response = await fetch("/api/learn_git_repo_recent");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    entry.choices = items
+      .slice(0, 10)
+      .map((item) => ({
+        value: String(item.url || item.path || ""),
+        title: String(item.title || item.url || item.path || "Repository"),
+        description: item.local
+          ? `Local — ${item.path || item.url || ""}`
+          : `Remote — ${item.url || ""}`,
+      }))
+      .filter((item) => item.value);
+    entry.choicesKind = "recent_repos";
+    entry.text = entry.choices.length
+      ? "Click a recent repository to open it."
+      : "No recent repositories yet.";
+    entry.thinking = false;
+    entry.complete = true;
+    renderEntry(entry);
+  } catch (error) {
+    entry.thinking = false;
+    entry.complete = true;
+    entry.error = error?.message || String(error);
+    renderEntry(entry);
+  }
 }
 
 function openLearnGitRepoModal(url) {
@@ -31759,7 +31799,7 @@ function submitText(text, fromChoice = false) {
   if (!fromChoice && /^\/learn_git_repo(?:\s|$)/i.test(question)) {
     const repoUrl = question.replace(/^\/learn_git_repo\b/i, "").trim();
     if (!repoUrl) {
-      toast("Usage: /learn_git_repo <git_repo_url_or_path>");
+      showRecentGitRepos();
     } else {
       openLearnGitRepoModal(repoUrl);
     }

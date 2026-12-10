@@ -10,8 +10,10 @@ from .learn_git_repo import (
     git_repo_title,
     is_local_git_repo,
     is_repo_overview_question,
+    list_recent_git_repos,
     normalize_git_repo_url,
     prepare_git_repo,
+    record_recent_git_repo,
     start_git_repo_context_compaction,
     stream_pi_git_repo_answer,
     wait_for_git_repo_compaction,
@@ -47,6 +49,7 @@ class HandlerLearnGitRepoMixin:
                 refresh=refresh,
                 on_log=lambda text: self._sse_text("log", text),
             )
+            record_recent_git_repo(meta)
             # Create the modal's pi session as soon as the modal is ready.
             get_git_repo_chat_state(normalized)
             self._sse("ready", meta)
@@ -157,6 +160,9 @@ class HandlerLearnGitRepoMixin:
                         pass
         finally:
             self.state = previous_state
+
+    def _handle_learn_git_repo_recent(self) -> None:
+        self._send_json({"items": list_recent_git_repos()})
 
     def _handle_learn_git_repo_close(self, url: str) -> None:
         forget_git_repo_chat_state(url)

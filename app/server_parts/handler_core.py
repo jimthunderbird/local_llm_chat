@@ -198,6 +198,9 @@ class HandlerCoreMixin:
 
             self._send_json({"sessions": list_chat_sessions()})
             return
+        if path == "/api/learn_git_repo_recent":
+            self._handle_learn_git_repo_recent()
+            return
         if path == "/api/english_words":
             params = parse_qs(parsed.query)
             spec = " ".join((params.get("range") or [""])[0].split())
