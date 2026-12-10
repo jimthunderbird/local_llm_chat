@@ -21263,8 +21263,10 @@ function learnGitRepoRenderMessage(message) {
     details.appendChild(lines);
     details.addEventListener("toggle", () => {
       message.activityOpen = details.open;
+      if (details.open) lines.scrollTop = lines.scrollHeight;
     });
     message.el.appendChild(details);
+    lines.scrollTop = lines.scrollHeight;
   }
   if (message.text) {
     const body = document.createElement("div");

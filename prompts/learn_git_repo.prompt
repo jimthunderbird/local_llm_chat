@@ -22,7 +22,7 @@ spec {
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
     and the assistant message keeps an expandable "pi activity" block with the
-    streamed messages
+    streamed messages, always scrolled to the newest message
   - each modal open starts a brand-new pi session with a unique session id
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
@@ -83,6 +83,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.always_show_latest_messages_in_pi_activity (completed) {
+  in the "pi activity" collapsible section:
+  - always scroll to the very bottom because we want to capture and display the latest thinking message from pi
+}
 
 task.stream_pi_thinking_messages_to_chat_modal (completed) {
   Seems like the pi thinking messages are streamed on top section of the chat modal, please stream those messages to the main chat modal as well
