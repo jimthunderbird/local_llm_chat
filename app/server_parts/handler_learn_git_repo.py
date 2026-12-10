@@ -119,6 +119,7 @@ class HandlerLearnGitRepoMixin:
                         question,
                         on_delta=lambda text: self._sse_text("delta", text),
                         on_log=lambda text: self._sse_text("log", text),
+                        on_progress=lambda text: self._sse_text("log", text),
                         session_id=session.git_repo_pi_session_id,
                         session_dir=session.git_repo_pi_session_dir,
                         fast_overview=fast_overview,

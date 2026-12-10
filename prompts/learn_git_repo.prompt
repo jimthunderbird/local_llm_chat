@@ -18,6 +18,10 @@ spec {
     120 words instead of exploring the repository first
   - the repository answer model and the checkpoint summarizer are preloaded in
     the background while the modal opens
+  - pi activity is streamed immediately: agent start, throttled thinking
+    previews, tool start/end with short arguments and result snippets, and
+    answer start; the modal status line and interim assistant message show
+    this progress before the first answer token arrives
   - each modal open starts a brand-new pi session with a unique session id
     and session directory; every question in that modal continues the same
     session; closing the modal terminates the running pi process and deletes
@@ -78,6 +82,12 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.try_to_show_more_immediate_feedback_from_pi (completed) {
+  Sometime, when asked a question, seems like pi takes a long time to respond.
+  Do we absolutely need to wait? Or are there any feedbacks from pi that is not being streamed to the chat?
+  Please come up with a way to solve this. The goal is to get as much feedback from pi as possible without waiting.
+}
 
 task.refactor.system_prompt (completed) {
   instead of modifying incoming <question> to "research only, do not have any code modification: <question>",

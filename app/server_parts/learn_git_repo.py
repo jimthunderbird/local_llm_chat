@@ -319,6 +319,81 @@ def _pi_text_delta(event: dict) -> str:
     return delta if isinstance(delta, str) else ""
 
 
+def _short_tool_args(args) -> str:
+    if isinstance(args, dict):
+        text = ""
+        for key in ("command", "path", "pattern", "query", "url"):
+            value = args.get(key)
+            if value:
+                text = str(value)
+                break
+        if not text:
+            text = json.dumps(args, ensure_ascii=False)
+    else:
+        text = str(args or "")
+    return " ".join(text.split())[:180]
+
+
+def _pi_progress_message(event: dict, state: dict) -> str:
+    """Turn pi activity events into short, immediate status text."""
+    event_type = event.get("type")
+    if event_type == "agent_start":
+        return "pi started"
+    if event_type == "turn_start":
+        return "pi is working…"
+    if event_type == "tool_execution_start":
+        name = str(event.get("toolName") or "tool")
+        args = _short_tool_args(event.get("args"))
+        return f"pi is using {name}" + (f": {args}" if args else "")
+    if event_type == "tool_execution_end":
+        name = str(event.get("toolName") or "tool")
+        snippet = ""
+        result = event.get("result")
+        if isinstance(result, dict):
+            content = result.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        snippet = " ".join(
+                            str(part.get("text") or "").split()
+                        )
+                        break
+        return f"{name} finished" + (
+            f": {snippet[:180]}" if snippet else ""
+        )
+    if event_type != "message_update":
+        return ""
+    update = event.get("assistantMessageEvent")
+    if not isinstance(update, dict):
+        return ""
+    update_type = update.get("type")
+    if update_type == "thinking_start":
+        state["thinking"] = ""
+        state["thinking_emitted"] = 0
+        state["thinking_at"] = time.monotonic()
+        return "pi is thinking…"
+    if update_type == "thinking_delta":
+        state["thinking"] = state.get("thinking", "") + str(
+            update.get("delta") or ""
+        )
+        now = time.monotonic()
+        length = len(state["thinking"])
+        if (
+            length - state.get("thinking_emitted", 0) >= 80
+            or now - state.get("thinking_at", 0.0) >= 0.6
+        ):
+            state["thinking_emitted"] = length
+            state["thinking_at"] = now
+            preview = " ".join(state["thinking"].split())[-260:]
+            return f"pi is thinking: {preview}"
+        return ""
+    if update_type == "thinking_end":
+        return "pi finished thinking"
+    if update_type == "text_start":
+        return "pi is answering…"
+    return ""
+
+
 def _guarded_question(question: str) -> str:
     """Validate one user question without rewriting it."""
     prompt = str(question or "").strip()
@@ -565,6 +640,7 @@ def stream_pi_git_repo_answer(
     *,
     on_delta: Callable[[str], None],
     on_log: Callable[[str], None] | None = None,
+    on_progress: Callable[[str], None] | None = None,
     timeout: int = GIT_REPO_PI_TIMEOUT,
     session_id: str = "",
     session_dir: str | Path | None = None,
@@ -578,6 +654,10 @@ def stream_pi_git_repo_answer(
     ``on_delta`` as they arrive. When ``session_id`` and ``session_dir`` are
     supplied, every question continues the same pi conversation; otherwise a
     one-off ephemeral session is used. The final answer text is returned.
+
+    ``on_progress`` receives immediate pi activity messages (thinking previews,
+    tool starts/ends, and answer start) so the UI does not wait silently for
+    the first answer token.
 
     ``fast_overview`` answers a broad first question from the compact
     repository overview written at modal preparation time, without tools and
@@ -680,6 +760,7 @@ def stream_pi_git_repo_answer(
 
     stderr_lines: list[str] = []
     answer_parts: list[str] = []
+    progress_state: dict = {}
     last_assistant_text = ""
     last_usage_tokens = 0
     stop_reason = ""
@@ -721,6 +802,9 @@ def stream_pi_git_repo_answer(
                 continue
             if not isinstance(event, dict):
                 continue
+            progress = _pi_progress_message(event, progress_state)
+            if progress:
+                (on_progress or log)(progress)
             if event.get("type") == "compaction_end":
                 compaction_error = event.get("errorMessage")
                 if compaction_error:

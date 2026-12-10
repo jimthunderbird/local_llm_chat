@@ -21205,6 +21205,7 @@ function learnGitRepoAppendAssistant() {
     el: document.createElement("div"),
     text: "",
     error: "",
+    progress: "",
     thinking: true,
     streaming: true,
     renderPending: false,
@@ -21232,7 +21233,7 @@ function learnGitRepoRenderMessage(message) {
   if (message.thinking && !message.text && !message.error) {
     const thinking = document.createElement("div");
     thinking.className = "video-chat-thinking";
-    thinking.textContent = "thinking…";
+    thinking.textContent = message.progress || "thinking…";
     message.el.appendChild(thinking);
   }
   if (message.error) {
@@ -21503,7 +21504,12 @@ function sendLearnGitRepoMessage() {
     log: (data) => {
       if (!isCurrent()) return;
       const text = String(data?.text || "").trim();
-      if (text) learnGitRepoSetStatus(text);
+      if (!text) return;
+      learnGitRepoSetStatus(text);
+      if (message && !message.text && !message.error) {
+        message.progress = text;
+        scheduleLearnGitRepoRender(message);
+      }
     },
     error: (data) => {
       if (!isCurrent() || !message) return;
