@@ -90,6 +90,10 @@ spec {
   - fast prompts place the stable repository map/overview first so Ollama can
     reuse the prompt prefix; OLLAMA_GIT_REPO_KEEP_ALIVE overrides keep-alive
     and OLLAMA_GIT_REPO_NUM_BATCH sets an optional runner batch size
+  - search research: rg is fastest, ag is about 2-3x faster than grep, but
+    search execution is negligible compared with a pi tool turn; no dedicated
+    ag pi tool is added, and any large-repo prefilter should use rg first,
+    then ag, inside the backend retrieval path
   repository_index:
   - path: .chat/git_repos/<repo_id>/index/repo_index.json
   - built in the background when the modal opens; an existing index is used
@@ -130,6 +134,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.research.ag_vs_grep (completed) {
+  reference task.research.speed_up_local_answer_speed:
+  - will ag faster than grep? can we use ag as tool?
+}
 
 task.action.speed_up_local_answer_speed (completed) {
   reference the research document in task.research.speed_up_local_answer_speed:

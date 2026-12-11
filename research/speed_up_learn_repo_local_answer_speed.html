@@ -438,5 +438,108 @@ else:
   </li>
 </ul>
 
+
+<h2>8. ag vs grep, and whether ag should be a tool</h2>
+<p>
+  Follow-up research for <code>task.research.ag_vs_grep</code>. Environment:
+  ag 2.2.0, ripgrep 15.1.0, and BSD grep 2.6.0-FreeBSD on macOS. The test
+  repository has 256 tracked files. Each command was run five times and the
+  table reports the median wall time.
+</p>
+
+<h3>8.1 Search speed on tracked source files only</h3>
+<p class="small muted">
+  Literal pattern <code>_write_rolling_chat_context</code>. The grep row passes
+  the tracked file list explicitly so it does not scan caches.
+</p>
+<table>
+  <thead>
+    <tr><th>Command</th><th>Median</th><th>Notes</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>rg -l PATTERN .</code></td><td class="good">11.8 ms</td><td>Fastest; multithreaded, ignore-aware</td></tr>
+    <tr><td><code>git grep -l PATTERN</code></td><td>14.2 ms</td><td>Searches the git index</td></tr>
+    <tr><td><code>ag -l PATTERN .</code></td><td>22.4 ms</td><td>About 2&times; faster than grep here</td></tr>
+    <tr><td><code>grep -Il PATTERN &lt;tracked-files&gt;</code></td><td>62.1 ms</td><td>Single-threaded, no ignore rules</td></tr>
+  </tbody>
+</table>
+
+<h3>8.2 Search speed in a realistic repository with caches</h3>
+<p class="small muted">
+  The working tree contains <code>.chat</code> (about 5 GB),
+  <code>.venv</code>, <code>.logs</code>, <code>__pycache__</code>, and
+  <code>app/.article_cache</code>. These directories dominate a naive
+  recursive grep but are skipped by ag/rg through ignore rules.
+</p>
+<table>
+  <thead>
+    <tr><th>Scope</th><th>rg</th><th>ag</th><th>grep</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Full repo, same ignore rules</td>
+      <td class="good">9&ndash;10 ms</td>
+      <td>19&ndash;27 ms</td>
+      <td>65 ms (with all cache excludes)</td>
+    </tr>
+    <tr>
+      <td>Full repo, default recursive grep</td>
+      <td class="good">9&ndash;10 ms</td>
+      <td>19&ndash;27 ms</td>
+      <td class="bad">about 1.3 s</td>
+    </tr>
+    <tr>
+      <td><code>app/</code> only (29k files including caches)</td>
+      <td class="good">7.8 ms</td>
+      <td>24.2 ms</td>
+      <td class="bad">about 1.25 s</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>
+  <strong>Answer to &ldquo;will ag be faster than grep?&rdquo;</strong>
+  Yes. ag was about 2&ndash;3&times; faster than grep on tracked source files and
+  dramatically faster in a real working tree because grep scanned caches that ag
+  and rg ignored. rg was consistently faster than ag in every test.
+</p>
+
+<h3>8.3 Can ag be used as a tool?</h3>
+<p>
+  pi does not expose an <code>ag</code> built-in tool. Its built-in tool names
+  are <code>read</code>, <code>bash</code>, <code>edit</code>,
+  <code>write</code>, <code>grep</code>, <code>find</code>, and
+  <code>ls</code>; <code>grep</code>, <code>find</code>, and <code>ls</code>
+  are off by default. ag can still be used in two ways:
+</p>
+<ul>
+  <li>
+    Through the <code>bash</code> tool: the model can run an
+    <code>ag ...</code> command. The model decides the command, so it may use
+    grep, rg, or ag.
+  </li>
+  <li>
+    Through a custom pi extension that registers an <code>ag_search</code> or
+    <code>repo_search</code> tool. This is possible, but each tool call still
+    requires a model turn.
+  </li>
+</ul>
+<p>
+  <strong>Should ag become a dedicated tool?</strong> No, not for the current
+  TTFT goal. In the measured pipeline, each pi tool turn costs seconds; search
+  execution is only 10&ndash;30 ms. Replacing grep with ag inside a tool call
+  saves milliseconds while the model still pays the prefill/generation cost of
+  another turn. Our fast path already avoids those turns by retrieving context
+  before the model starts.
+</p>
+<p>
+  If the backend ever needs a search prefilter for a very large repository,
+  prefer <code>rg</code>, fall back to <code>ag</code>, then grep. Keep that
+  search in the backend index/retrieval path, not as an additional model tool.
+  If a tool is unavoidable, expose one <code>repo_search</code> tool backed by
+  rg/ag and instruct the model to use it once, rather than exposing several
+  search commands.
+</p>
+
 </body>
 </html>
