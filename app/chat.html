@@ -6839,6 +6839,11 @@
     text-transform: uppercase;
     letter-spacing: .05em;
   }
+  .learn-git-repo-history-preview {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
   @media (max-width: 760px) {
     .chat-history { flex-basis: 200px; width: 200px; }
   }
@@ -21283,6 +21288,14 @@ let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
 let learnGitRepoIsLocal = false;
 let learnGitRepoActiveTurn = null;
+let learnGitRepoHistoryItems = [];
+let learnGitRepoHistoryActiveEl = null;
+let learnGitRepoHistoryActiveIndex = -1;
+let learnGitRepoHistoryPreviewEl = null;
+let learnGitRepoHistoryLiveNodes = [];
+let learnGitRepoHistoryPreviewActive = false;
+let learnGitRepoCachedEntry = null;
+let learnGitRepoHistoryLoadToken = 0;
 const LEARN_GIT_REPO_DEFAULT_MODEL = "ornith-1.5:35b";
 
 function learnGitRepoSelectedModel() {
@@ -21553,10 +21566,250 @@ function cancelLearnGitRepoChat() {
   }
   if (controller) controller.abort();
   learnGitRepoBusy = false;
+  loadLearnGitRepoHistory();
   if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
   learnGitRepoSetStatus("Stopped.");
   learnGitRepoInputEl?.focus({ preventScroll: true });
   return true;
+}
+
+function learnGitRepoClearHistoryPreviewOnly() {
+  if (learnGitRepoHistoryPreviewEl) {
+    learnGitRepoHistoryPreviewEl.remove();
+    learnGitRepoHistoryPreviewEl = null;
+  }
+}
+
+function restoreLearnGitRepoLiveView() {
+  if (!learnGitRepoHistoryPreviewActive) {
+    if (learnGitRepoHistoryActiveEl) {
+      learnGitRepoHistoryActiveEl.classList.remove("is-active");
+      learnGitRepoHistoryActiveEl = null;
+    }
+    learnGitRepoHistoryActiveIndex = -1;
+    learnGitRepoCachedEntry = null;
+    return;
+  }
+  learnGitRepoClearHistoryPreviewOnly();
+  if (learnGitRepoMessagesEl) {
+    learnGitRepoMessagesEl.textContent = "";
+    for (const node of learnGitRepoHistoryLiveNodes) {
+      learnGitRepoMessagesEl.appendChild(node);
+    }
+  }
+  learnGitRepoHistoryLiveNodes = [];
+  learnGitRepoHistoryPreviewActive = false;
+  if (learnGitRepoHistoryActiveEl) {
+    learnGitRepoHistoryActiveEl.classList.remove("is-active");
+  }
+  learnGitRepoHistoryActiveEl = null;
+  learnGitRepoHistoryActiveIndex = -1;
+  learnGitRepoCachedEntry = null;
+}
+
+function resetLearnGitRepoHistoryState() {
+  restoreLearnGitRepoLiveView();
+  learnGitRepoHistoryItems = [];
+  learnGitRepoHistoryActiveEl = null;
+  learnGitRepoHistoryActiveIndex = -1;
+  learnGitRepoCachedEntry = null;
+  learnGitRepoHistoryLoadToken += 1;
+  if (chatHistoryListEl) chatHistoryListEl.textContent = "";
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
+}
+
+function renderLearnGitRepoHistory(errorMessage = "") {
+  if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) {
+    chatHistoryHeadLabelEl.textContent = "Questions";
+  }
+  chatHistoryListEl.textContent = "";
+  learnGitRepoHistoryActiveEl = null;
+  learnGitRepoHistoryActiveIndex = -1;
+  if (errorMessage) {
+    const error = document.createElement("div");
+    error.className = "chat-history-empty";
+    error.textContent =
+      `Could not load saved questions: ${errorMessage}`;
+    chatHistoryListEl.appendChild(error);
+    return;
+  }
+  if (!learnGitRepoHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent =
+      "No saved questions yet. Ask a question to start this repository's history.";
+    chatHistoryListEl.appendChild(empty);
+    return;
+  }
+  learnGitRepoHistoryItems.forEach((entry, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chat-history-item";
+    const question = document.createElement("span");
+    question.className = "chat-history-question";
+    question.textContent = entry.question || "(untitled question)";
+    button.appendChild(question);
+    const timeText = formatPdfHistoryTime(entry.created_at);
+    if (timeText) {
+      const time = document.createElement("span");
+      time.className = "chat-history-time";
+      time.textContent = entry.pending ? "Answering…" : timeText;
+      button.appendChild(time);
+    }
+    if (entry.pending) {
+      button.disabled = true;
+    } else {
+      button.addEventListener("click", () => {
+        openLearnGitRepoHistoryEntry(entry, button, index);
+      });
+    }
+    if (learnGitRepoCachedEntry?.id === entry.id) {
+      button.classList.add("is-active");
+      learnGitRepoHistoryActiveEl = button;
+      learnGitRepoHistoryActiveIndex = index;
+    }
+    chatHistoryListEl.appendChild(button);
+  });
+}
+
+async function loadLearnGitRepoHistory() {
+  const url = String(learnGitRepoUrl || "").trim();
+  if (!url || !chatHistoryListEl) return;
+  const token = ++learnGitRepoHistoryLoadToken;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) {
+    chatHistoryHeadLabelEl.textContent = "Questions";
+  }
+  chatHistoryListEl.textContent = "Loading saved questions…";
+  try {
+    const response = await fetch(
+      `/api/learn_git_repo_history?url=${encodeURIComponent(url)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (
+      token !== learnGitRepoHistoryLoadToken
+      || chatModalPanel !== learnGitRepoEl
+    ) {
+      return;
+    }
+    learnGitRepoHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : [];
+    renderLearnGitRepoHistory();
+  } catch (error) {
+    if (
+      token !== learnGitRepoHistoryLoadToken
+      || chatModalPanel !== learnGitRepoEl
+    ) {
+      return;
+    }
+    learnGitRepoHistoryItems = [];
+    renderLearnGitRepoHistory(error?.message || String(error));
+  }
+}
+
+function showLearnGitRepoHistoryEntry(entry, button, index = -1) {
+  if (!entry || !learnGitRepoMessagesEl) return;
+  if (!learnGitRepoHistoryPreviewActive) {
+    learnGitRepoHistoryLiveNodes = Array.from(
+      learnGitRepoMessagesEl.childNodes
+    );
+    learnGitRepoHistoryPreviewActive = true;
+  }
+  learnGitRepoClearHistoryPreviewOnly();
+  if (learnGitRepoHistoryActiveEl) {
+    learnGitRepoHistoryActiveEl.classList.remove("is-active");
+  }
+  learnGitRepoMessagesEl.textContent = "";
+  const wrapper = document.createElement("div");
+  wrapper.className =
+    "pdf-history-preview learn-git-repo-history-preview";
+  const label = document.createElement("div");
+  label.className = "pdf-history-preview-label";
+  const meta = [
+    "Saved answer",
+    entry.model ? entry.model : "",
+    formatPdfHistoryTime(entry.created_at) || "saved earlier",
+  ].filter(Boolean).join(" · ");
+  label.textContent = meta;
+  wrapper.appendChild(label);
+
+  const asked = document.createElement("div");
+  asked.className = "video-chat-msg user";
+  asked.textContent = String(entry.question || "");
+  wrapper.appendChild(asked);
+
+  const answerEl = document.createElement("div");
+  answerEl.className = "video-chat-msg assistant";
+  const body = document.createElement("div");
+  body.className = "markdown";
+  body.dataset.clickable = "true";
+  body.appendChild(
+    renderMarkdown(String(entry.answer || ""), true, null, {
+      highlight: true,
+    })
+  );
+  answerEl.appendChild(body);
+  wrapper.appendChild(answerEl);
+
+  learnGitRepoMessagesEl.appendChild(wrapper);
+  learnGitRepoHistoryPreviewEl = wrapper;
+  learnGitRepoCachedEntry = entry;
+  learnGitRepoHistoryActiveEl = button || null;
+  learnGitRepoHistoryActiveIndex = index;
+  button?.classList.add("is-active");
+  learnGitRepoMessagesEl.scrollTop = 0;
+}
+
+async function openLearnGitRepoHistoryEntry(entry, button, index = -1) {
+  if (!entry || entry.pending) return;
+  if (learnGitRepoBusy) {
+    toast("Wait for the current answer to finish before opening a saved question.");
+    return;
+  }
+  const url = String(learnGitRepoUrl || "").trim();
+  if (!url) return;
+  try {
+    const response = await fetch(
+      `/api/learn_git_repo_history_entry?url=${encodeURIComponent(url)}`
+        + `&id=${encodeURIComponent(entry.id)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!data?.item) throw new Error("Missing saved answer");
+    showLearnGitRepoHistoryEntry(data.item, button, index);
+  } catch (error) {
+    toast(
+      `Could not load saved question: ${
+        error?.message || String(error)
+      }`
+    );
+  }
+}
+
+function learnGitRepoAddPendingHistory(question) {
+  const text = String(question || "").trim();
+  if (!text) return;
+  learnGitRepoHistoryItems = [
+    {
+      id: `pending-${Date.now()}`,
+      question: text,
+      created_at: new Date().toISOString(),
+      pending: true,
+    },
+    ...learnGitRepoHistoryItems,
+  ];
+  learnGitRepoCachedEntry = null;
+  learnGitRepoHistoryActiveEl = null;
+  learnGitRepoHistoryActiveIndex = -1;
+  if (chatModalPanel === learnGitRepoEl) {
+    renderLearnGitRepoHistory();
+  }
 }
 
 function learnGitRepoSetPath(path) {
@@ -21588,6 +21841,7 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoFresh = true;
   learnGitRepoIsLocal = false;
   learnGitRepoActiveTurn = null;
+  resetLearnGitRepoHistoryState();
   if (learnGitRepoModelEl) {
     learnGitRepoModelEl.value = LEARN_GIT_REPO_DEFAULT_MODEL;
   }
@@ -21792,7 +22046,9 @@ function sendLearnGitRepoMessage() {
   learnGitRepoBusy = true;
   if (learnGitRepoInputEl) learnGitRepoInputEl.value = "";
   if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
+  restoreLearnGitRepoLiveView();
   learnGitRepoAppendUser(question);
+  learnGitRepoAddPendingHistory(question);
   const message = learnGitRepoAppendAssistant();
   learnGitRepoScrollToBottom();
   const controller = new AbortController();
@@ -21941,6 +22197,7 @@ function sendLearnGitRepoMessage() {
       const text = String(data?.message || "Stopped.");
       message.blocks.push({ kind: "status", text });
       learnGitRepoRenderMessage(message);
+      loadLearnGitRepoHistory();
     },
     error: (data) => {
       if (!isCurrent() || !message || message.cancelled) return;
@@ -21949,6 +22206,7 @@ function sendLearnGitRepoMessage() {
       message.streaming = false;
       message.error = data?.message || "Unknown server error.";
       scheduleLearnGitRepoRender(message);
+      loadLearnGitRepoHistory();
     },
     done: () => {
       if (!isCurrent() || !message || message.cancelled) return;
@@ -21960,6 +22218,7 @@ function sendLearnGitRepoMessage() {
       // running. Release the composer; the server waits for the checkpoint
       // before it starts pi for the next question.
       learnGitRepoBusy = false;
+      loadLearnGitRepoHistory();
       if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
       learnGitRepoInputEl?.focus({ preventScroll: true });
     },
@@ -30511,6 +30770,7 @@ function openChatModal(panel, title, meta = "", options = {}) {
   } else {
     resetPdfChatHistoryState();
   }
+  if (panel === learnGitRepoEl) loadLearnGitRepoHistory();
   const input = panel.querySelector("textarea");
   input?.focus({ preventScroll: true });
 }
@@ -30761,6 +31021,11 @@ chatHistoryCurrentEl?.addEventListener("click", (event) => {
     rustUniversityShowLiveChat();
     return;
   }
+  if (chatModalPanel === learnGitRepoEl) {
+    restoreLearnGitRepoLiveView();
+    learnGitRepoScrollToBottom();
+    return;
+  }
   restorePdfChatLiveView();
   newsChatScrollToBottom();
 });
@@ -30769,6 +31034,30 @@ chatHistoryEl?.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing) return;
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (chatModalPanel === learnGitRepoEl) {
+    if (learnGitRepoBusy || !learnGitRepoHistoryItems.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const repoDirection = event.key === "ArrowUp" ? -1 : 1;
+    let repoIndex = learnGitRepoHistoryActiveIndex;
+    if (repoIndex < 0) repoIndex = 0;
+    else {
+      repoIndex = Math.max(
+        0,
+        Math.min(
+          learnGitRepoHistoryItems.length - 1,
+          repoIndex + repoDirection
+        )
+      );
+    }
+    const repoEntry = learnGitRepoHistoryItems[repoIndex];
+    const repoButton = chatHistoryListEl?.children?.[repoIndex];
+    if (!repoEntry || repoEntry.pending || !repoButton) return;
+    openLearnGitRepoHistoryEntry(repoEntry, repoButton, repoIndex);
+    repoButton.focus({ preventScroll: true });
+    repoButton.scrollIntoView({ block: "nearest" });
+    return;
+  }
   if (newsChatBusy || !pdfChatHistoryItems.length) return;
   event.preventDefault();
   event.stopPropagation();

@@ -11,9 +11,11 @@ from .learn_git_repo import (
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     get_git_repo_context_text,
+    get_git_repo_history_entry,
     git_repo_title,
     is_local_git_repo,
     is_repo_overview_question,
+    list_git_repo_history,
     list_recent_git_repos,
     normalize_git_repo_url,
     normalize_git_repo_model,
@@ -210,6 +212,27 @@ class HandlerLearnGitRepoMixin:
 
     def _handle_learn_git_repo_recent(self) -> None:
         self._send_json({"items": list_recent_git_repos()})
+
+    def _handle_learn_git_repo_history(self, url: str) -> None:
+        try:
+            items = list_git_repo_history(url)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._send_json({"items": items})
+
+    def _handle_learn_git_repo_history_entry(
+        self, url: str, entry_id: str
+    ) -> None:
+        try:
+            item = get_git_repo_history_entry(url, entry_id)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        if item is None:
+            self._send_error_json("Saved question not found", 404)
+            return
+        self._send_json({"item": item})
 
     def _handle_learn_git_repo_context(self, url: str) -> None:
         try:

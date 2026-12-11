@@ -66,6 +66,14 @@ spec {
     pi config maps the off thinking level to reasoning_effort "none", so the
     cloud model does not emit reasoning content; the local model continues to
     use --thinking off without a reasoning parameter
+  - the repository modal uses the shared left-column question history: every
+    completed question-answer pair is appended to
+    .chat/git_repos/<repo_id>/chat_history.json (newest first, up to 200);
+    opening the modal lists saved questions, clicking one shows the saved
+    question and answer with a "Current" button to return to the live chat,
+    and ArrowUp/ArrowDown browse the saved questions; a newly asked question
+    appears as an "Answering…" entry immediately and is replaced by the
+    stored pair when the answer completes
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
@@ -129,6 +137,8 @@ spec {
   endpoints:
   - GET /api/learn_git_repo_recent
   - GET /api/learn_git_repo_context?url=<url-or-path>
+  - GET /api/learn_git_repo_history?url=<url-or-path>
+  - GET /api/learn_git_repo_history_entry?url=<url-or-path>&id=<entry-id>
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset, model}
   - POST /api/learn_git_repo_stop {url}
@@ -136,6 +146,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.ui_recent_chat_history (completed) {
+  learn from the UI of /pdf_books, for each question that's asked on the repo, store the question-answer history, show the recently asked questions in the left column of the chat modal, when clicking on the question, show the content of the question
+  when a new question is asked, create a new question-answer pair and display the question on the left column
+}
 
 task.default_local_model (completed) {
   make ollama local model ornith-1.5:35b the default answer model for the repo  

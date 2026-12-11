@@ -209,6 +209,25 @@ class HandlerCoreMixin:
                 return
             self._handle_learn_git_repo_context(url)
             return
+        if path == "/api/learn_git_repo_history":
+            params = parse_qs(parsed.query)
+            url = (params.get("url") or [""])[0].strip()
+            if not url:
+                self._send_error_json("Missing repository URL", 400)
+                return
+            self._handle_learn_git_repo_history(url)
+            return
+        if path == "/api/learn_git_repo_history_entry":
+            params = parse_qs(parsed.query)
+            url = (params.get("url") or [""])[0].strip()
+            entry_id = (params.get("id") or [""])[0].strip()
+            if not url or not entry_id:
+                self._send_error_json(
+                    "Missing repository URL or saved-question id", 400
+                )
+                return
+            self._handle_learn_git_repo_history_entry(url, entry_id)
+            return
         if path == "/api/english_words":
             params = parse_qs(parsed.query)
             spec = " ".join((params.get("range") or [""])[0].split())

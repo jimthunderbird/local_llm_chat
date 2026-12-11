@@ -28,6 +28,9 @@ GIT_REPO_RECENT_BACKUP_PATH = GIT_REPO_RECENT_PATH.with_name(
 GIT_REPO_RECENT_META_FILENAME = "repo_meta.json"
 GIT_REPO_RECENT_LIST_LIMIT = 10
 GIT_REPO_RECENT_LOCK = threading.RLock()
+GIT_REPO_HISTORY_FILENAME = "chat_history.json"
+GIT_REPO_HISTORY_LIMIT = 200
+GIT_REPO_HISTORY_LOCK = threading.RLock()
 
 
 def _read_json_file(path: Path):
@@ -751,6 +754,78 @@ def record_git_repo_turn(
         for turn in turns[-GIT_REPO_ROLLING_CONTEXT_N:]
     ]
     _write_rolling_chat_context(repo_id, round_number, pairs)
+    record_git_repo_history(session, question, answer)
+
+
+def _git_repo_history_path(repo_id: str) -> Path:
+    return GIT_REPO_CACHE_DIR / repo_id / GIT_REPO_HISTORY_FILENAME
+
+
+def _read_git_repo_history(repo_id: str) -> list[dict]:
+    data = _read_json_file(_git_repo_history_path(repo_id))
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def record_git_repo_history(
+    session: ChatState,
+    question: str,
+    answer: str,
+) -> dict:
+    """Append one completed question-answer pair to the repository history."""
+    target = normalize_git_repo_url(getattr(session, "git_repo_url", ""))
+    repo_id = git_repo_id(target)
+    entry = {
+        "id": f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}",
+        "question": str(question or "").strip(),
+        "answer": str(answer or "").strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "model": str(getattr(session, "git_repo_model", "") or ""),
+    }
+    if not entry["question"]:
+        return entry
+    with GIT_REPO_HISTORY_LOCK:
+        items = _read_git_repo_history(repo_id)
+        items.append(entry)
+        if len(items) > GIT_REPO_HISTORY_LIMIT:
+            items = items[-GIT_REPO_HISTORY_LIMIT:]
+        _write_json_atomic(_git_repo_history_path(repo_id), items)
+    return entry
+
+
+def list_git_repo_history(value: str) -> list[dict]:
+    """Return saved questions for one repository, newest first."""
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
+    items = _read_git_repo_history(repo_id)
+    items = sorted(
+        items,
+        key=lambda entry: str(entry.get("created_at") or ""),
+        reverse=True,
+    )
+    return [
+        {
+            "id": str(entry.get("id") or ""),
+            "question": str(entry.get("question") or ""),
+            "created_at": str(entry.get("created_at") or ""),
+            "model": str(entry.get("model") or ""),
+        }
+        for entry in items
+    ]
+
+
+def get_git_repo_history_entry(value: str, entry_id: str) -> dict | None:
+    """Return one saved question-answer pair."""
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
+    wanted = str(entry_id or "").strip()
+    if not wanted:
+        return None
+    for entry in _read_git_repo_history(repo_id):
+        if str(entry.get("id") or "") == wanted:
+            return entry
+    return None
 
 
 def is_repo_overview_question(question: str) -> bool:
