@@ -4,28 +4,21 @@ spec {
   - remote URL: clone a shallow copy under .chat/git_repos/<repo_id>/repo
   - local git directory: use it in place; do not copy or store the repository
     under .chat
-  - do NOT create trunks, BM25 rows, sqlite rows, or a transcript RAG index;
-    a lightweight JSON repository index is built for the local fast path
+  - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
+    repository is read directly by pi
   - open a dedicated chat modal; every pi turn is started with the system
     prompt "for the following conversation, please do a research only, do not
     invoke any code modification process"; questions are streamed from
     `pi --model <selected-model> <prompt>` with the repository as its working
     directory; thinking is disabled and the prompt is passed to pi through a
     file, avoiding command-line length limits
-  - local-model fast path: while the modal opens, build a repository index at
-    .chat/git_repos/<repo_id>/index/repo_index.json with file paths, symbols,
-    content keywords, and manifest/README excerpts; for overview questions and
-    questions whose retrieval confidence is high, answer directly from the
-    retrieved context with local Ollama and no tools or pi session; otherwise
-    fall back to the pi tool flow
-  - local pi runs add --no-context-files, --no-extensions, --no-skills,
-    --no-prompt-templates, --no-themes, and --offline to reduce startup work;
-    the cloud model keeps the normal pi startup path
+  - local-model fast path: broad overview questions are answered directly
+    from the prepared repository overview by local Ollama with no tools or pi
+    session; all other questions use the pi tool flow
   - a compact repository overview (README/manifests, first files, top-level
-    directories) is prepared when the modal opens; broad questions such as
-    "what is this about", "how do I run this" or "what is the tech stack"
-    answer from that overview without tools instead of exploring the
-    repository first
+    directories) is prepared when the modal opens; broad first questions such
+    as "what is this about" answer from that overview without tools instead of
+    exploring the repository first
   - the repository answer model is preloaded in the background while the
     modal opens
   - pi activity is streamed immediately as progress events: agent start,
@@ -81,34 +74,21 @@ spec {
     token; measured baselines and the retrieval-first/no-tools optimization
     plan are documented in
     research/speed_up_learn_repo_local_answer_speed.html
-  - implemented fast path: direct local Ollama answer with no tools for
-    overview/high-confidence questions; measured end-to-end TTFT was about
-    0.6 s for an overview question and 5.2 s for a context-button question,
-    versus a 17.7 s pi-tool baseline; pi fallback uses the reduced local
-    startup flags; rolling-context answers are capped at 1,500 characters and
-    the serialized rolling context is capped at 8,000 characters
-  - fast prompts place the stable repository map/overview first so Ollama can
+  - implemented fast path: direct local Ollama answer with no tools for broad
+    overview questions; measured TTFT was about 5.2 s for a fresh overview
+    answer (lower when the prompt prefix is cached) versus a 17.7 s pi-tool
+    baseline; all other questions still use pi tools
+  - fast prompts place the stable repository overview first so Ollama can
     reuse the prompt prefix; OLLAMA_GIT_REPO_KEEP_ALIVE overrides keep-alive
     and OLLAMA_GIT_REPO_NUM_BATCH sets an optional runner batch size
   - search research: rg is fastest, ag is about 2-3x faster than grep, but
     search execution is negligible compared with a pi tool turn; no dedicated
     ag pi tool is added, and any large-repo prefilter should use rg first,
-    then ag, inside the backend retrieval path
-  repository_index:
-  - path: .chat/git_repos/<repo_id>/index/repo_index.json
-  - built in the background when the modal opens; an existing index is used
-    immediately while the background refresh runs
-  - stores file paths, symbols, content keywords, manifest excerpts, and a
-    README excerpt; retrieval scores path/symbol/keyword overlap with query
-    expansion and extracts high-signal line windows around matches
-  - local fast path uses the index when confidence is at least 0.35 and no
-    execution action is requested; otherwise the question uses pi tools
+    then ag, inside a backend prefilter rather than as a pi tool
   rolling_context:
   - N is 3 question-answer pairs; after each answer the pairs from
     max(1, C - N + 1) to C are written to
     .chat/git_repos/rolling_chat_context.json, where C is the current round
-  - each stored answer is trimmed to 1,500 characters (head and tail kept)
-    and the serialized rolling context is capped at 8,000 characters
   - opening any repository always deletes
     .chat/git_repos/rolling_chat_context.json, even when the file still
     belongs to the previously opened repository, so every modal starts with a
@@ -134,6 +114,12 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task (completed) {
+  reference section "5. Suggested implementation order" in {directory_of_this_prompt}/../research/speed_up_learn_repo_local_answer_speed.html:
+  - only use "3. Direct Ollama fast path for context-answerable questions, and/or a persistent pi RPC process; runner tuning and prefix-cache work."
+  - remove changes related to phrase 1 and phrase 2
+}
 
 task.research.ag_vs_grep (completed) {
   reference task.research.speed_up_local_answer_speed:

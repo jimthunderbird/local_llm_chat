@@ -140,12 +140,9 @@ class HandlerLearnGitRepoMixin:
                     # Clear the previous pi session before starting this turn.
                     session_id, session_dir = begin_git_repo_pi_turn(session)
                     if fast_answer is not None:
-                        mode = str(fast_answer.get("mode") or "index")
                         self._sse_text(
                             "progress",
-                            "answering from the repository "
-                            + ("overview" if mode == "overview" else "index")
-                            + "…",
+                            "answering from the repository overview…",
                         )
                         fast_emitted = False
 
@@ -163,8 +160,7 @@ class HandlerLearnGitRepoMixin:
                                 session_dir=session_dir,
                                 model=answer_model,
                             )
-                            if mode == "overview":
-                                session.git_repo_overview_used = True
+                            session.git_repo_overview_used = True
                         except Exception as exc:
                             if fast_emitted:
                                 raise
