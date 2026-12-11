@@ -18,11 +18,9 @@ from .learn_git_repo import (
     normalize_git_repo_url,
     normalize_git_repo_model,
     prepare_git_repo,
-    prepare_git_repo_fast_answer,
     record_git_repo_turn,
     record_recent_git_repo,
     reset_git_repo_rolling_context,
-    stream_git_repo_fast_answer,
     stream_pi_git_repo_answer,
 )
 
@@ -119,16 +117,12 @@ class HandlerLearnGitRepoMixin:
                     # of relying on pi's session history.
                     answer_model = normalize_git_repo_model(model)
                     session.git_repo_model = answer_model
-                    fast_answer = prepare_git_repo_fast_answer(
-                        session, question, model=answer_model
-                    )
-                    prompt_question = (
-                        build_git_repo_question_prompt(
-                            question,
-                            session=session,
-                        )
-                        if fast_answer is None
-                        else ""
+                    # Both answer models (local ornith-1.5:35b and cloud
+                    # mimo-v2.6-flash:cloud) use the exact same pi tool flow.
+                    # Switching models only changes the pi --model argument.
+                    prompt_question = build_git_repo_question_prompt(
+                        question,
+                        session=session,
                     )
                     self._sse(
                         "rewritten",
@@ -139,97 +133,32 @@ class HandlerLearnGitRepoMixin:
                     )
                     # Clear the previous pi session before starting this turn.
                     session_id, session_dir = begin_git_repo_pi_turn(session)
-                    if fast_answer is not None:
-                        self._sse_text(
-                            "progress",
-                            "answering from the repository overview…",
+                    fast_overview = (
+                        is_repo_overview_question(question)
+                        and not getattr(
+                            session, "git_repo_overview_used", False
                         )
-                        fast_emitted = False
-
-                        def on_fast_delta(text: str) -> None:
-                            nonlocal fast_emitted
-                            if text:
-                                fast_emitted = True
-                                self._sse_text("delta", text)
-
-                        try:
-                            answer = stream_git_repo_fast_answer(
-                                session.git_repo_url,
-                                str(fast_answer.get("prompt") or ""),
-                                on_delta=on_fast_delta,
-                                session_dir=session_dir,
-                                model=answer_model,
-                            )
-                            session.git_repo_overview_used = True
-                        except Exception as exc:
-                            if fast_emitted:
-                                raise
-                            self._sse_text(
-                                "log",
-                                "[learn_git_repo: fast answer unavailable, "
-                                f"using pi tools: {exc}]",
-                            )
-                            prompt_question = build_git_repo_question_prompt(
-                                question,
-                                session=session,
-                            )
-                            fast_overview = (
-                                is_repo_overview_question(question)
-                                and not getattr(
-                                    session, "git_repo_overview_used", False
-                                )
-                            )
-                            session.git_repo_overview_used = True
-                            answer = stream_pi_git_repo_answer(
-                                session.git_repo_url,
-                                prompt_question,
-                                on_delta=lambda text: self._sse_text(
-                                    "delta", text
-                                ),
-                                on_log=lambda text: self._sse_text(
-                                    "log", text
-                                ),
-                                on_progress=lambda text: self._sse_text(
-                                    "progress", text
-                                ),
-                                on_activity=lambda kind, payload: self._sse(
-                                    "activity", {**payload, "kind": kind}
-                                ),
-                                session_id=session_id,
-                                session_dir=session_dir,
-                                fast_overview=fast_overview,
-                                on_process=lambda process: setattr(
-                                    session, "git_repo_pi_process", process
-                                ),
-                                model=answer_model,
-                            )
-                    else:
-                        fast_overview = (
-                            is_repo_overview_question(question)
-                            and not getattr(
-                                session, "git_repo_overview_used", False
-                            )
-                        )
-                        session.git_repo_overview_used = True
-                        answer = stream_pi_git_repo_answer(
-                            session.git_repo_url,
-                            prompt_question,
-                            on_delta=lambda text: self._sse_text("delta", text),
-                            on_log=lambda text: self._sse_text("log", text),
-                            on_progress=lambda text: self._sse_text(
-                                "progress", text
-                            ),
-                            on_activity=lambda kind, payload: self._sse(
-                                "activity", {**payload, "kind": kind}
-                            ),
-                            session_id=session_id,
-                            session_dir=session_dir,
-                            fast_overview=fast_overview,
-                            on_process=lambda process: setattr(
-                                session, "git_repo_pi_process", process
-                            ),
-                            model=answer_model,
-                        )
+                    )
+                    session.git_repo_overview_used = True
+                    answer = stream_pi_git_repo_answer(
+                        session.git_repo_url,
+                        prompt_question,
+                        on_delta=lambda text: self._sse_text("delta", text),
+                        on_log=lambda text: self._sse_text("log", text),
+                        on_progress=lambda text: self._sse_text(
+                            "progress", text
+                        ),
+                        on_activity=lambda kind, payload: self._sse(
+                            "activity", {**payload, "kind": kind}
+                        ),
+                        session_id=session_id,
+                        session_dir=session_dir,
+                        fast_overview=fast_overview,
+                        on_process=lambda process: setattr(
+                            session, "git_repo_pi_process", process
+                        ),
+                        model=answer_model,
+                    )
                     record_git_repo_turn(
                         session,
                         question,

@@ -2,11 +2,12 @@
 
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
-dedicated chat modal. Broad overview questions for the local model are
-answered directly from the prepared overview without tools; other questions
-are answered by running ``pi --model <selected-model>`` with the repository as
-its working directory. No trunks, BM25 index, or sqlite index are created for
-repository chats.
+dedicated chat modal. Every question is answered by running
+``pi --model <selected-model>`` with the repository as its working directory;
+the local ornith-1.5:35b and cloud mimo-v2.6-flash:cloud models use identical
+logic. Broad first questions are answered from the prepared overview without
+tools through the same pi flow. No trunks, BM25 index, or sqlite index are
+created for repository chats.
 """
 
 from __future__ import annotations
@@ -176,21 +177,14 @@ def list_recent_git_repos(
     return items[:capped]
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
 GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
-GIT_REPO_PI_LOCAL_MODELS = (
-    GIT_REPO_PI_MODEL_9B,
-    GIT_REPO_PI_MODEL_35B,
-)
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
 GIT_REPO_PI_MODEL = GIT_REPO_PI_CLOUD_MODEL
-GIT_REPO_PI_MODELS = (*GIT_REPO_PI_LOCAL_MODELS, GIT_REPO_PI_CLOUD_MODEL)
+GIT_REPO_PI_MODELS = (GIT_REPO_PI_MODEL_35B, GIT_REPO_PI_CLOUD_MODEL)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
-GIT_REPO_FAST_ROLLING_CONTEXT_CHARS = 2_500
-GIT_REPO_FAST_NUM_PREDICT = 4_096
 GIT_REPO_OVERVIEW_FILENAME = "repo_overview.txt"
 GIT_REPO_OVERVIEW_MAX_FILES = 80
 GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS = 1_200
@@ -230,12 +224,6 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
-GIT_REPO_FAST_KEEP_ALIVE = os.environ.get(
-    "OLLAMA_GIT_REPO_KEEP_ALIVE", ""
-).strip()
-GIT_REPO_FAST_NUM_BATCH = max(
-    0, _env_int("OLLAMA_GIT_REPO_NUM_BATCH", 0)
-)
 # pi's bash tool has no default timeout. A recursive search over a large
 # generated directory can otherwise run forever and make the modal look
 # stuck, so the repo-scoped extension enforces a short default and a cap.
@@ -693,146 +681,6 @@ def build_git_repo_question_prompt(
     )
 
 
-def prepare_git_repo_fast_answer(
-    session: ChatState,
-    question: str,
-    model: str = "",
-) -> dict | None:
-    """Build a direct local-Ollama overview answer prompt.
-
-    Returns ``None`` when the question should use the normal pi tool flow.
-    The fast path is only used for the local model and broad overview
-    questions with a prepared overview.
-    """
-    try:
-        answer_model = normalize_git_repo_model(model)
-    except ValueError:
-        return None
-    if answer_model not in GIT_REPO_PI_LOCAL_MODELS:
-        return None
-    prompt = _guarded_question(question)
-    if not is_repo_overview_question(prompt):
-        return None
-    overview = _repo_overview_text(session)
-    if not overview:
-        return None
-
-    repo_id = _rolling_context_repo_id(session)
-    pairs = _read_rolling_chat_context(repo_id) if repo_id else []
-    rolling_pairs = _fit_rolling_context(
-        pairs, GIT_REPO_FAST_ROLLING_CONTEXT_CHARS
-    )
-    rolling_text = (
-        _serialize_rolling_context(rolling_pairs) if rolling_pairs else ""
-    )
-
-    parts = [
-        "<repository_overview>\n"
-        f"{overview}\n"
-        "</repository_overview>"
-    ]
-    if rolling_text:
-        parts.append(
-            "<conversation_context>\n"
-            f"{rolling_text}\n"
-            "</conversation_context>"
-        )
-    parts.append(
-        "Research on this codebase only! NO code changes! Based on the "
-        "repository overview above, respond to the following user input: "
-        f'"{prompt}"\n\n'
-        "Use only the overview above. Do not claim to have read files that "
-        "are not included. If the overview is insufficient, say which file "
-        "or symbol is missing and do not guess."
-    )
-    return {
-        "prompt": "\n\n".join(parts),
-        "mode": "overview",
-        "confidence": 1.0,
-        "files": [],
-    }
-
-
-def stream_git_repo_fast_answer(
-    value: str,
-    prompt: str,
-    *,
-    on_delta: Callable[[str], None],
-    session_dir: str | Path | None = None,
-    model: str = "",
-) -> str:
-    """Stream a no-tools repository answer directly from local Ollama."""
-    answer_model = normalize_git_repo_model(model)
-    if answer_model not in GIT_REPO_PI_LOCAL_MODELS:
-        raise ValueError("The fast path only supports local models")
-    target = normalize_git_repo_url(value)
-    repo_dir = _repo_dir_for_target(target)
-    if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
-        raise RuntimeError(
-            "This repository is not available. Run /learn_git_repo again."
-        )
-    if session_dir:
-        try:
-            session_path = Path(session_dir)
-            session_path.mkdir(parents=True, exist_ok=True)
-            (session_path / "current_question.txt").write_text(
-                prompt, encoding="utf-8"
-            )
-        except OSError:
-            pass
-    host = str(getattr(chat, "OLLAMA_HOST", "http://localhost:11434"))
-    keep_alive = GIT_REPO_FAST_KEEP_ALIVE or str(
-        getattr(chat, "OLLAMA_KEEP_ALIVE", "30m")
-    )
-    options = {
-        "temperature": 0.2,
-        "num_ctx": GIT_REPO_PI_CONTEXT_WINDOW,
-        "num_predict": GIT_REPO_FAST_NUM_PREDICT,
-    }
-    if GIT_REPO_FAST_NUM_BATCH:
-        options["num_batch"] = GIT_REPO_FAST_NUM_BATCH
-    payload = {
-        "model": answer_model,
-        "prompt": prompt,
-        "stream": True,
-        "think": False,
-        "keep_alive": keep_alive,
-        "options": options,
-    }
-    chunks: list[str] = []
-    try:
-        with requests.post(
-            f"{host}/api/generate",
-            json=payload,
-            stream=True,
-            timeout=(10, 600),
-        ) as response:
-            response.raise_for_status()
-            for line in response.iter_lines(decode_unicode=True):
-                if not line:
-                    continue
-                try:
-                    event = json.loads(line)
-                except (TypeError, ValueError):
-                    continue
-                if event.get("error"):
-                    raise RuntimeError(f"Ollama error: {event['error']}")
-                token = str(event.get("response") or "")
-                if token:
-                    chunks.append(token)
-                    on_delta(token)
-                if event.get("done"):
-                    break
-    except requests.RequestException as exc:
-        raise RuntimeError(
-            f"Could not reach Ollama at {host}: {exc}"
-        ) from exc
-    answer = "".join(chunks).strip()
-    if not answer:
-        raise RuntimeError("Ollama returned an empty answer")
-    return answer
-
-
 def record_git_repo_turn(
     session: ChatState,
     question: str,
@@ -1060,18 +908,6 @@ def _ensure_pi_agent_config() -> Path:
                 "apiKey": "ollama",
                 "baseUrl": "http://127.0.0.1:11434/v1",
                 "models": [
-                    {
-                        "id": GIT_REPO_PI_MODEL_9B,
-                        "name": "Ornith 1.5 9B (Local, repository chat)",
-                        "reasoning": True,
-                        "input": ["text", "image"],
-                        "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
-                        "maxTokens": GIT_REPO_PI_MAX_OUTPUT_TOKENS,
-                        "compat": {
-                            "supportsDeveloperRole": False,
-                            "supportsReasoningEffort": False,
-                        },
-                    },
                     {
                         "id": GIT_REPO_PI_MODEL_35B,
                         "name": "Ornith 1.5 35B (Local, repository chat)",
