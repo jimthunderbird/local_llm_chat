@@ -7722,8 +7722,8 @@
       </div>
       <select id="chat-modal-model" class="chat-modal-action" hidden
               title="Repository answering model">
-        <option value="ornith-1.5:35b">ornith-1.5:35b (local)</option>
-        <option value="mimo-v2.6-flash:cloud">mimo-v2.6-flash:cloud (default)</option>
+        <option value="ornith-1.5:35b">ornith-1.5:35b (local, default)</option>
+        <option value="mimo-v2.6-flash:cloud">mimo-v2.6-flash:cloud</option>
       </select>
       <button id="chat-modal-context" type="button" class="chat-modal-action" hidden
               title="Show the raw repository context sent to pi">Context</button>
@@ -21283,7 +21283,7 @@ let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
 let learnGitRepoIsLocal = false;
 let learnGitRepoActiveTurn = null;
-const LEARN_GIT_REPO_DEFAULT_MODEL = "mimo-v2.6-flash:cloud";
+const LEARN_GIT_REPO_DEFAULT_MODEL = "ornith-1.5:35b";
 
 function learnGitRepoSelectedModel() {
   return String(learnGitRepoModelEl?.value || "").trim()

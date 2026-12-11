@@ -58,10 +58,10 @@ spec {
     it opens a scrollable modal with the rolling context, the current pi
     session, the prepared repository overview, and the last pi prompt
   - to the left of the Context button, a model dropdown selects the
-    repository answering model: ollama cloud mimo-v2.6-flash:cloud (default)
-    or ollama local ornith-1.5:35b; the selection is sent with every question
-    and passed to pi as --model, and the Context view shows the currently
-    selected model
+    repository answering model: ollama local ornith-1.5:35b (default) or
+    ollama cloud mimo-v2.6-flash:cloud; the selection is sent with every
+    question and passed to pi as --model, and the Context view shows the
+    currently selected model
   - thinking is explicitly disabled for mimo-v2.6-flash:cloud: the repo-scoped
     pi config maps the off thinking level to reasoning_effort "none", so the
     cloud model does not emit reasoning content; the local model continues to
@@ -136,6 +136,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.default_local_model (completed) {
+  make ollama local model ornith-1.5:35b the default answer model for the repo  
+}
 
 task.bug.no_stream_output (completed) {
   I do not see any pi response streamed to the answer section in the repo modal! please check and fix it!

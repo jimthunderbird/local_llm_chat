@@ -180,7 +180,7 @@ def list_recent_git_repos(
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
-GIT_REPO_PI_MODEL = GIT_REPO_PI_CLOUD_MODEL
+GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_35B
 GIT_REPO_PI_MODELS = (GIT_REPO_PI_MODEL_35B, GIT_REPO_PI_CLOUD_MODEL)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
@@ -1125,7 +1125,7 @@ def stream_pi_git_repo_answer(
     """Stream a repository answer from the selected model via pi.
 
     ``model`` must be one of ``GIT_REPO_PI_MODELS``; the default
-    mimo-v2.6-flash:cloud model is used when it is empty.
+    ornith-1.5:35b local model is used when it is empty.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
