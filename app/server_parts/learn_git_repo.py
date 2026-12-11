@@ -650,16 +650,16 @@ def build_git_repo_question_prompt(
     )
     if not pairs:
         return (
-            "Research only! NO code changes! Respond to the following user "
-            f'input: "{prompt}"'
+            "Research on this codebase only! NO code changes! Respond to the "
+            f'following user input: "{prompt}"'
         )
     context = _serialize_rolling_context(pairs)
     return (
         "<context>\n"
         f"{context}\n"
         "</context>\n\n"
-        "Research only! NO code changes! Based on the context above, respond "
-        f'to the following user input: "{prompt}"'
+        "Research on this codebase only! NO code changes! Based on the context "
+        f'above, respond to the following user input: "{prompt}"'
     )
 
 

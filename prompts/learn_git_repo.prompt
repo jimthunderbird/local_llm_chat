@@ -75,12 +75,12 @@ spec {
     belongs to the previously opened repository, so every modal starts with a
     brand-new rolling chat context
   - the first question is sent exactly as
-    "Research only! NO code changes! Respond to the following user input:
-    <question>"
+    "Research on this codebase only! NO code changes! Respond to the
+    following user input: <question>"
   - every later question wraps the file's JSON content in <context>...</context>
-    followed by "Research only! NO code changes! Based on the context above,
-    respond to the following user input: <question>" and is sent to pi in a
-    brand-new session
+    followed by "Research on this codebase only! NO code changes! Based on the
+    context above, respond to the following user input: <question>" and is sent
+    to pi in a brand-new session
   - the context is trimmed if needed so the final prompt stays within the
     20,000-character pi question cap; no separate rewrite model is used
   - the original question is shown above the answer as "Sent to pi: ..."
@@ -95,6 +95,22 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.question_prompt (completed) {
+  when a new question <question> is asked, we should construct the following prompt:
+  if this is the very first question, the prompt will be:
+  ```
+  Research on this codebase only! NO code changes! Respond to the following user input: "<question>"
+  ```
+  else, the prompt will be:
+  ```
+  <context>
+  <the content of {directory_of_this_prompt}/git_repos/rolling_chat_context.json>
+  </context>
+
+  Research on this codebase only! NO code changes! Based on the context above, respond to the following user input: "<question>"
+  ```
+}
 
 task.add_model_chooser (completed) {
   on the left side of the "Context" button, present a single selection dropdown to allow me to choose the model that I can use as the answering model:
@@ -120,19 +136,19 @@ task.refactor.rolling_chat_context_n (completed) {
   - we will store question-answer pairs from max(1,C - N + 1) to C in {directory_of_this_prompt}/git_repos/rolling_chat_context.json
   - when a new question <question> is asked, we should construct the following prompt:
 
-    if this is the very first question, the prompt will be:
-    ```
-    Research only! NO code changes! Respond to the following user input: "<question>"
-    ```
-    else, the prompt will be:
-    ```
-    <context>
-      <the content of {directory_of_this_prompt}/git_repos/rolling_chat_context.json>
-    </context>
+  if this is the very first question, the prompt will be:
+  ```
+  Research only! NO code changes! Respond to the following user input: "<question>"
+  ```
+  else, the prompt will be:
+  ```
+  <context>
+  <the content of {directory_of_this_prompt}/git_repos/rolling_chat_context.json>
+  </context>
 
-    Research only! NO code changes! Based on the context above, respond to the following user input: "<question>"
-    ```
-    send the prompt to pi in a brand new session
+  Research only! NO code changes! Based on the context above, respond to the following user input: "<question>"
+  ```
+  send the prompt to pi in a brand new session
 }
 
 task.bug.yes_on_follow_up_questions (completed) {
@@ -175,7 +191,7 @@ task.refactor.new_pi_session_every_time (completed) {
 
 task.do_not_delete_recently_open_git_repo_entries (completed) {
   - seems like my recently open git repo entries will be deleted for some reason
-    please DO NOT do that! we should maintain the full recently opened repo history
+  please DO NOT do that! we should maintain the full recently opened repo history
 }
 
 task.always_show_latest_messages_in_pi_activity (completed) {
@@ -201,7 +217,7 @@ task.refactor.system_prompt (completed) {
 task.context_button (completed) {
   on the top right of the chat modal, add a "Context" button:
   - when clicked:
-    - show another modal showing the raw text of the current context
+  - show another modal showing the raw text of the current context
 }
 
 task.increase_chat_modal_width (completed) {
@@ -211,8 +227,8 @@ task.increase_chat_modal_width (completed) {
 task.list_recent_repos (completed) {
   when typeing /learn_git_repo with no argument and send:
   - recent_repo_list: list 10 recently opened repos in the main chatbox
-    for each repo in {recent_repo_list}:
-      - when clicking on the {repo}, open up the chat modal for that specific repo
+  for each repo in {recent_repo_list}:
+  - when clicking on the {repo}, open up the chat modal for that specific repo
   - we should store the recent opened repos in {directory_of_this_prompt}/../.chat/git_repos/recently_open_gits.json every time we open a repo
 }
 
