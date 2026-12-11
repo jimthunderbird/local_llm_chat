@@ -178,12 +178,12 @@ def list_recent_git_repos(
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
 GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
-GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_9B
 GIT_REPO_PI_LOCAL_MODELS = (
     GIT_REPO_PI_MODEL_9B,
     GIT_REPO_PI_MODEL_35B,
 )
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
+GIT_REPO_PI_MODEL = GIT_REPO_PI_CLOUD_MODEL
 GIT_REPO_PI_MODELS = (*GIT_REPO_PI_LOCAL_MODELS, GIT_REPO_PI_CLOUD_MODEL)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
@@ -1176,8 +1176,8 @@ def stream_pi_git_repo_answer(
 ) -> str:
     """Stream a repository answer from the selected model via pi.
 
-    ``model`` must be one of ``GIT_REPO_PI_MODELS``; the default local
-    ornith-1.5:9b model is used when it is empty.
+    ``model`` must be one of ``GIT_REPO_PI_MODELS``; the default
+    mimo-v2.6-flash:cloud model is used when it is empty.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
@@ -1495,7 +1495,7 @@ def get_git_repo_context_text(value: str) -> str:
 def preload_git_repo_answer_model(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
-    """Warm the large repository answer model while the modal opens."""
+    """Warm the default repository answer model while the modal opens."""
     log = on_log or (lambda _line: None)
     model = GIT_REPO_PI_MODEL
     with GIT_REPO_ANSWER_PRELOAD_LOCK:

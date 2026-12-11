@@ -12,15 +12,16 @@ spec {
     `pi --model <selected-model> <prompt>` with the repository as its working
     directory; thinking is disabled and the prompt is passed to pi through a
     file, avoiding command-line length limits
-  - local-model fast path: broad overview questions are answered directly
-    from the prepared repository overview by local Ollama with no tools or pi
-    session; all other questions use the pi tool flow
+  - local-model fast path (active when a local model is selected): broad
+    overview questions are answered directly from the prepared repository
+    overview by local Ollama with no tools or pi session; all other questions
+    use the pi tool flow
   - a compact repository overview (README/manifests, first files, top-level
     directories) is prepared when the modal opens; broad first questions such
     as "what is this about" answer from that overview without tools instead of
     exploring the repository first
-  - the repository answer model is preloaded in the background while the
-    modal opens
+  - the default repository answer model is preloaded in the background while
+    the modal opens
   - pi activity is streamed immediately as progress events: agent start,
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
@@ -45,8 +46,8 @@ spec {
     it opens a scrollable modal with the rolling context, the current pi
     session, the prepared repository overview, and the last pi prompt
   - to the left of the Context button, a model dropdown selects the
-    repository answering model: ollama local ornith-1.5:9b (default),
-    ollama local ornith-1.5:35b, or ollama cloud mimo-v2.6-flash:cloud; the
+    repository answering model: ollama cloud mimo-v2.6-flash:cloud (default),
+    ollama local ornith-1.5:9b, or ollama local ornith-1.5:35b; the
     selection is sent with every question and passed to pi as --model, and the
     Context view shows the currently selected model
   - `/learn_git_repo` with no argument lists the 10 most recently opened
@@ -115,6 +116,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task (completed) {
+  make ollama cloud model mimo-v2.6-flash:cloud the default model for answering git repo quetions
+}
 
 task (completed) {
   add ollama local ornith-1.5:9b to the list of model choice and make it default
