@@ -29,6 +29,10 @@ spec {
     latest one-line activity summary
   - the pi activity section marks running tools and shows their elapsed time
     so a long command is visibly still running instead of appearing frozen
+  - pressing Cmd+C (macOS) or Ctrl+C while a repository question is running
+    immediately stops the pi process and clears its pi session, keeps the
+    modal open, and marks the turn as cancelled; the next question starts a
+    brand-new pi session
   - repository pi sessions load a scoped extension that injects a default
     120-second timeout into every bash call and caps requested timeouts at
     300 seconds, so an unbounded recursive search cannot hang the turn; the
@@ -123,10 +127,17 @@ spec {
   - GET /api/learn_git_repo_context?url=<url-or-path>
   - POST /api/learn_git_repo_prepare {url, refresh}
   - POST /api/learn_git_repo_chat {url, question, reset, model}
+  - POST /api/learn_git_repo_stop {url}
   - POST /api/learn_git_repo_close {url}
 }
 
 restriction: update spec after completing each task
+
+task.shortcut.cancel_chat (completed) {
+  add shortcut Cmd + C and Ctrl + C, once enter {
+    stop the pi instance and session right away!
+  }
+}
 
 task (completed) {
   for ollama local model ornith-1.5:35b, make it so that it works the same way as mimo-v2.6-flash:cloud, just a simple model switch, logic maintain the same as mimo-v2.6-flash:cloud

@@ -12,6 +12,7 @@ created for repository chats.
 
 from __future__ import annotations
 
+import signal
 import tempfile
 
 from .core import *
@@ -849,12 +850,20 @@ def _repo_overview_text(session: ChatState) -> str:
 
 
 def _terminate_process(process: subprocess.Popen | None) -> None:
-    """Stop a pi subprocess if it is still running."""
+    """Stop a pi subprocess, preferring a graceful Ctrl+C interrupt."""
     if process is None or process.poll() is not None:
         return
+    # SIGINT matches the terminal Ctrl+C behaviour: pi aborts the active turn
+    # and kills its tool process tree before exiting.
+    try:
+        process.send_signal(signal.SIGINT)
+        process.wait(timeout=3)
+        return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     try:
         process.terminate()
-        process.wait(timeout=5)
+        process.wait(timeout=3)
     except (OSError, subprocess.TimeoutExpired):
         try:
             process.kill()
@@ -1680,6 +1689,38 @@ def prepare_git_repo(
         f"({commit or 'unknown commit'})]"
     )
     return _public_git_repo_meta(meta)
+
+
+def stop_git_repo_turn(value: str) -> bool:
+    """Stop the running pi process and clear its session immediately.
+
+    The modal session itself stays open so the user can ask another question;
+    the next question starts a brand-new pi session.
+    """
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
+    with GIT_REPO_LOCK:
+        session = GIT_REPO_STATES.get(repo_id)
+    if session is None:
+        return False
+    try:
+        session.git_repo_cancel_requested = True
+    except Exception:
+        pass
+    _terminate_process(getattr(session, "git_repo_pi_process", None))
+    try:
+        session.git_repo_pi_process = None
+    except Exception:
+        pass
+    session_dir = str(getattr(session, "git_repo_pi_session_dir", "") or "")
+    if session_dir:
+        for pattern in ("*.jsonl", "current_question.txt"):
+            for path in Path(session_dir).glob(pattern):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    return True
 
 
 def get_git_repo_chat_state(value: str) -> ChatState:

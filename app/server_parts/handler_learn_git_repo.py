@@ -21,6 +21,7 @@ from .learn_git_repo import (
     record_git_repo_turn,
     record_recent_git_repo,
     reset_git_repo_rolling_context,
+    stop_git_repo_turn,
     stream_pi_git_repo_answer,
 )
 
@@ -117,6 +118,7 @@ class HandlerLearnGitRepoMixin:
                     # of relying on pi's session history.
                     answer_model = normalize_git_repo_model(model)
                     session.git_repo_model = answer_model
+                    session.git_repo_cancel_requested = False
                     # Both answer models (local ornith-1.5:35b and cloud
                     # mimo-v2.6-flash:cloud) use the exact same pi tool flow.
                     # Switching models only changes the pi --model argument.
@@ -159,6 +161,12 @@ class HandlerLearnGitRepoMixin:
                         ),
                         model=answer_model,
                     )
+                    if getattr(session, "git_repo_cancel_requested", False):
+                        self._sse(
+                            "cancelled", {"message": "Stopped by user."}
+                        )
+                        self._sse("done", {"state": session.snapshot()})
+                        return
                     record_git_repo_turn(
                         session,
                         question,
@@ -178,11 +186,24 @@ class HandlerLearnGitRepoMixin:
                 except ClientDisconnected:
                     pass
                 except Exception as exc:
-                    try:
-                        self._sse("error", {"message": str(exc)})
-                        self._sse("done", {"state": session.snapshot()})
-                    except ClientDisconnected:
-                        pass
+                    if getattr(session, "git_repo_cancel_requested", False):
+                        try:
+                            self._sse(
+                                "cancelled", {"message": "Stopped by user."}
+                            )
+                            self._sse(
+                                "done", {"state": session.snapshot()}
+                            )
+                        except ClientDisconnected:
+                            pass
+                    else:
+                        try:
+                            self._sse("error", {"message": str(exc)})
+                            self._sse(
+                                "done", {"state": session.snapshot()}
+                            )
+                        except ClientDisconnected:
+                            pass
         finally:
             self.state = previous_state
 
@@ -196,6 +217,14 @@ class HandlerLearnGitRepoMixin:
             self._send_error_json(str(exc), 400)
             return
         self._send_json({"url": url, "text": text})
+
+    def _handle_learn_git_repo_stop(self, url: str) -> None:
+        try:
+            stopped = stop_git_repo_turn(url)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._send_json({"stopped": bool(stopped), "url": url})
 
     def _handle_learn_git_repo_close(self, url: str) -> None:
         forget_git_repo_chat_state(url)

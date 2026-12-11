@@ -2231,6 +2231,13 @@ class HandlerCoreMixin:
                 model=str(payload.get("model") or ""),
             )
             return
+        if parsed.path == "/api/learn_git_repo_stop":
+            payload = self._read_json()
+            if payload is None:
+                return
+            url = str(payload.get("url") or "").strip()
+            self._handle_learn_git_repo_stop(url)
+            return
         if parsed.path == "/api/learn_git_repo_close":
             payload = self._read_json()
             if payload is None:

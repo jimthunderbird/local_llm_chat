@@ -21299,6 +21299,7 @@ let learnGitRepoReady = false;
 let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
 let learnGitRepoIsLocal = false;
+let learnGitRepoActiveTurn = null;
 const LEARN_GIT_REPO_DEFAULT_MODEL = "mimo-v2.6-flash:cloud";
 
 function learnGitRepoSelectedModel() {
@@ -21346,6 +21347,7 @@ function learnGitRepoAppendAssistant() {
     thinking: true,
     streaming: true,
     renderPending: false,
+    cancelled: false,
   };
   message.el.className = "video-chat-msg assistant";
   message.el._learnGitRepoMessage = message;
@@ -21546,6 +21548,40 @@ function refreshLearnGitRepoActivityTicker(message) {
   }, 1000);
 }
 
+function cancelLearnGitRepoChat() {
+  const turn = learnGitRepoActiveTurn;
+  if (!turn) return false;
+  learnGitRepoActiveTurn = null;
+  const { controller, message, url } = turn;
+  if (message) {
+    message.cancelled = true;
+    message.thinking = false;
+    message.streaming = false;
+    message.error = "";
+    stopLearnGitRepoActivityTicker(message);
+    const last = message.activity[message.activity.length - 1];
+    if (!last || last.text !== "cancelled by user") {
+      message.activity.push({ kind: "status", text: "cancelled by user" });
+    }
+    message.activityOpen = true;
+    learnGitRepoRenderMessage(message);
+  }
+  if (url) {
+    fetch("/api/learn_git_repo_stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+  if (controller) controller.abort();
+  learnGitRepoBusy = false;
+  if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = false;
+  learnGitRepoSetStatus("Stopped.");
+  learnGitRepoInputEl?.focus({ preventScroll: true });
+  return true;
+}
+
 function learnGitRepoSetPath(path) {
   if (!learnGitRepoPathEl) return;
   const value = String(path || "").trim();
@@ -21574,6 +21610,7 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoReady = false;
   learnGitRepoFresh = true;
   learnGitRepoIsLocal = false;
+  learnGitRepoActiveTurn = null;
   if (learnGitRepoModelEl) {
     learnGitRepoModelEl.value = LEARN_GIT_REPO_DEFAULT_MODEL;
   }
@@ -21783,23 +21820,28 @@ function sendLearnGitRepoMessage() {
   learnGitRepoScrollToBottom();
   const controller = new AbortController();
   learnGitRepoController = controller;
+  learnGitRepoActiveTurn = {
+    controller,
+    message,
+    url: learnGitRepoUrl,
+  };
 
   const handlers = {
     rewritten: (data) => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       const text = String(data?.question || "").trim();
       if (!text) return;
       message.prompt = text;
       scheduleLearnGitRepoRender(message);
     },
     delta: (data) => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       message.thinking = false;
       message.text += String(data?.text || "");
       scheduleLearnGitRepoRender(message);
     },
     reset: () => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       stopLearnGitRepoActivityTicker(message);
       message.text = "";
       message.error = "";
@@ -21808,7 +21850,7 @@ function sendLearnGitRepoMessage() {
       scheduleLearnGitRepoRender(message);
     },
     log: (data) => {
-      if (!isCurrent()) return;
+      if (!isCurrent() || message?.cancelled) return;
       const text = String(data?.text || "").trim();
       if (!text) return;
       learnGitRepoSetStatus(text);
@@ -21818,7 +21860,7 @@ function sendLearnGitRepoMessage() {
       }
     },
     progress: (data) => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       const text = String(data?.text || "").trim();
       if (!text) return;
       learnGitRepoSetStatus(text);
@@ -21826,7 +21868,7 @@ function sendLearnGitRepoMessage() {
       scheduleLearnGitRepoRender(message);
     },
     activity: (data) => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       const kind = String(data?.kind || "");
       const id = String(data?.id || "");
       if (kind === "status") {
@@ -21900,8 +21942,20 @@ function sendLearnGitRepoMessage() {
       refreshLearnGitRepoActivityTicker(message);
       scheduleLearnGitRepoRender(message);
     },
+    cancelled: (data) => {
+      if (!isCurrent() || !message || message.cancelled) return;
+      message.cancelled = true;
+      stopLearnGitRepoActivityTicker(message);
+      message.thinking = false;
+      message.streaming = false;
+      message.error = "";
+      const text = String(data?.message || "Stopped.");
+      message.activity.push({ kind: "status", text });
+      message.activityOpen = true;
+      learnGitRepoRenderMessage(message);
+    },
     error: (data) => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       stopLearnGitRepoActivityTicker(message);
       message.thinking = false;
       message.streaming = false;
@@ -21909,7 +21963,7 @@ function sendLearnGitRepoMessage() {
       scheduleLearnGitRepoRender(message);
     },
     done: () => {
-      if (!isCurrent() || !message) return;
+      if (!isCurrent() || !message || message.cancelled) return;
       stopLearnGitRepoActivityTicker(message);
       message.thinking = false;
       message.streaming = false;
@@ -21939,6 +21993,9 @@ function sendLearnGitRepoMessage() {
     })
     .finally(() => {
       if (!isCurrent()) return;
+      if (learnGitRepoActiveTurn?.controller === controller) {
+        learnGitRepoActiveTurn = null;
+      }
       stopLearnGitRepoActivityTicker(message);
       if (learnGitRepoController === controller) {
         learnGitRepoController = null;
@@ -21948,6 +22005,22 @@ function sendLearnGitRepoMessage() {
       learnGitRepoInputEl?.focus({ preventScroll: true });
     });
 }
+
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key?.toLowerCase() !== "c") return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+      return;
+    }
+    if (!learnGitRepoEl || learnGitRepoEl.hidden) return;
+    if (!learnGitRepoBusy || !learnGitRepoActiveTurn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelLearnGitRepoChat();
+  },
+  true
+);
 
 learnGitRepoSendEl?.addEventListener("click", (event) => {
   event.preventDefault();
