@@ -67,6 +67,13 @@ spec {
   - the rewrite model uses the previous six turns (question, rewritten
     question, answer) and only resolves pronouns, implied references, and
     missing nouns; it never answers the question
+  - when the latest message is a short agreement such as "yes", "sure",
+    "ok", "please do", or "go ahead", the newest follow-up question asked by
+    the assistant is located in the previous turns and the agreement is
+    rewritten into the standalone request it implies (for example, "yes"
+    against "Would you like me to inspect the tests?" becomes "Inspect the
+    tests."); if the rewrite model returns the bare agreement, a deterministic
+    request is used instead
   - if there is no previous context, the model fails, or the question is
     already standalone, the original question is sent unchanged
   - the rewritten question is streamed to the modal as a "rewritten" event and
@@ -88,6 +95,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.rewrite_yes (completed) {
+  when the context contains a following up question and then my <question> is "yes", it should pick up the follow up question from the context, rewritten into <new_question> and send to pi in a new session  
+}
 
 task.refactor.new_pi_session_every_time (completed) {
   - refactor: each question should trigger a new pi session, the old pi session should be cleared right away

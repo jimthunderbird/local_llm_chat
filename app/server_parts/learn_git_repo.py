@@ -489,6 +489,73 @@ def _truncate_text(text: str, limit: int) -> str:
     return value[: max(0, limit - 3)].rstrip() + "..."
 
 
+def _answer_excerpt_for_rewrite(text: str, limit: int) -> str:
+    """Keep both ends of an answer so a trailing offer is not truncated."""
+    value = str(text or "").strip()
+    if len(value) <= limit:
+        return value
+    head = max(1, int(limit * 0.6))
+    tail = max(1, limit - head)
+    return value[:head].rstrip() + "\n...\n" + value[-tail:].lstrip()
+
+
+_AFFIRMATIVE_REPLY_RE = re.compile(
+    r"^(?:yes|yeah|yep|yup|sure|ok|okay|k|please|please do|do it|go ahead|go for it|"
+    r"sounds good|absolutely|definitely|certainly|of course|correct|right|agreed|"
+    r"let's do it|yes please|yes, please|yes do it|yes, do it|yes go ahead|"
+    r"yes, go ahead)[.!]*$",
+    re.I,
+)
+
+
+def _is_affirmative_reply(question: str) -> bool:
+    """Return True for a short agreement such as "yes" or "go ahead"."""
+    text = " ".join(str(question or "").split()).strip()
+    return bool(text) and bool(_AFFIRMATIVE_REPLY_RE.match(text))
+
+
+def _latest_pending_followup(turns: list[dict]) -> str:
+    """Return the most recent question the assistant asked the user."""
+    for turn in reversed([turn for turn in turns if isinstance(turn, dict)]):
+        answer = str(turn.get("answer") or "").strip()
+        if not answer:
+            continue
+        candidates: list[str] = []
+        for line in answer.splitlines():
+            line = re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s*", "", line).strip()
+            line = re.sub(r"[*_`]+", "", line).strip()
+            if not line:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", line):
+                candidate = " ".join(sentence.split())
+                if candidate.endswith("?") and len(candidate) > 3:
+                    candidates.append(candidate)
+        if candidates:
+            return candidates[-1]
+    return ""
+
+
+def _followup_to_request(pending: str) -> str:
+    """Turn an assistant's offer/question into a standalone request."""
+    text = str(pending or "").strip().rstrip("?").strip()
+    lowered = text.casefold()
+    for prefix in (
+        "would you like me to ",
+        "would you like to ",
+        "do you want me to ",
+        "do you want to ",
+        "should i ",
+        "shall i ",
+        "can i ",
+        "may i ",
+    ):
+        if lowered.startswith(prefix):
+            rest = text[len(prefix):].strip()
+            if rest:
+                return "Please " + rest
+    return "Please proceed with this follow-up: " + text
+
+
 def _repo_history_for_rewrite(turns: list[dict]) -> str:
     """Format the recent repository turns for the rewrite model."""
     recent = [turn for turn in turns if isinstance(turn, dict)]
@@ -497,7 +564,7 @@ def _repo_history_for_rewrite(turns: list[dict]) -> str:
     for turn in recent:
         question = str(turn.get("question") or "").strip()
         rewritten = str(turn.get("rewritten_question") or "").strip()
-        answer = _truncate_text(
+        answer = _answer_excerpt_for_rewrite(
             turn.get("answer") or "", GIT_REPO_REWRITE_MAX_ANSWER_CHARS
         )
         if not question and not answer:
@@ -546,6 +613,25 @@ def rewrite_repo_question(
     if not history:
         return prompt
 
+    # "yes"/"sure" only makes sense against the follow-up question the
+    # assistant asked at the end of its previous answer. Resolve that pending
+    # question before asking the rewrite model to phrase a standalone request.
+    pending_followup = ""
+    if _is_affirmative_reply(prompt):
+        pending_followup = _latest_pending_followup(turns)
+    affirmative_context = ""
+    if pending_followup:
+        affirmative_context = f"""
+<affirmative_context>
+The latest user message is a short affirmative reply. It refers to this pending
+follow-up question from the previous assistant turn:
+{pending_followup}
+Rewrite the user's agreement into the standalone request it implies. For
+example, "yes" against "Would you like me to inspect the tests?" becomes
+"Inspect the tests."
+</affirmative_context>
+"""
+
     rewrite_prompt = f"""You rewrite the latest question in an ongoing repository chat into a
 standalone question. Use the previous turns only to resolve pronouns, implied
 references, and missing nouns. Do not answer the question. Keep the user's
@@ -561,7 +647,7 @@ Return only the rewritten question, with no preamble, quotes, or commentary.
 <conversation>
 {history}
 </conversation>
-
+{affirmative_context}
 <latest_question>
 {prompt}
 </latest_question>"""
@@ -578,8 +664,21 @@ Return only the rewritten question, with no preamble, quotes, or commentary.
             )
         except Exception as exc:
             log(f"[learn_git_repo: question rewrite failed: {exc}]")
+            if pending_followup:
+                return _clean_rewritten_question(
+                    _followup_to_request(pending_followup), prompt
+                )
             return prompt
     rewritten = _clean_rewritten_question(rewritten, prompt)
+    # If the tiny model kept the bare agreement, fall back to the pending
+    # assistant question instead of sending "yes" to a fresh pi session.
+    if pending_followup and (
+        _is_affirmative_reply(rewritten)
+        or rewritten.strip().casefold() == prompt.strip().casefold()
+    ):
+        rewritten = _clean_rewritten_question(
+            _followup_to_request(pending_followup), prompt
+        )
     if rewritten != prompt:
         log(f"[learn_git_repo: rewritten question: {rewritten}]")
     return rewritten
