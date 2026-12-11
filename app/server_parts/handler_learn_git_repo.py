@@ -6,6 +6,7 @@ from .core import *
 from .retrieval import ClientDisconnected
 from .learn_git_repo import (
     begin_git_repo_pi_turn,
+    clear_rolling_chat_context_file,
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     get_git_repo_context_text,
@@ -15,9 +16,10 @@ from .learn_git_repo import (
     list_recent_git_repos,
     normalize_git_repo_url,
     prepare_git_repo,
+    build_git_repo_question_prompt,
     record_git_repo_turn,
     record_recent_git_repo,
-    rewrite_repo_question,
+    reset_git_repo_rolling_context,
     stream_pi_git_repo_answer,
 )
 
@@ -53,7 +55,11 @@ class HandlerLearnGitRepoMixin:
             )
             record_recent_git_repo(meta)
             # Create the modal's pi session as soon as the modal is ready.
-            get_git_repo_chat_state(normalized)
+            # Opening a repository always starts a brand-new conversation, so
+            # the rolling context file is deleted even when it belongs to a
+            # different repository from the one being opened.
+            session = get_git_repo_chat_state(normalized)
+            clear_rolling_chat_context_file()
             self._sse("ready", meta)
             self._sse("done", meta)
         except ClientDisconnected:
@@ -95,6 +101,8 @@ class HandlerLearnGitRepoMixin:
                 if reset:
                     session.reset_conversation()
                     session.git_repo_turns = []
+                    session.git_repo_round = 0
+                    reset_git_repo_rolling_context(session)
                     session.git_repo_overview_used = False
                     session.cache.clear()
                     session.latest_answer = None
@@ -103,22 +111,17 @@ class HandlerLearnGitRepoMixin:
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
-                    # Every question gets a brand-new pi session, so resolve
-                    # follow-up references first and send pi a standalone
-                    # question. The rewrite is shown in the chat modal.
-                    turns = list(
-                        getattr(session, "git_repo_turns", []) or []
-                    )
-                    rewritten_question = rewrite_repo_question(
+                    # Every question gets a brand-new pi session. Follow-up
+                    # questions carry the rolling N-pair context file instead
+                    # of relying on pi's session history.
+                    prompt_question = build_git_repo_question_prompt(
                         question,
-                        turns,
-                        repo_title=session.git_repo_title,
-                        on_log=lambda text: self._sse_text("log", text),
+                        session=session,
                     )
                     self._sse(
                         "rewritten",
                         {
-                            "question": rewritten_question,
+                            "question": question,
                             "original": question,
                         },
                     )
@@ -133,7 +136,7 @@ class HandlerLearnGitRepoMixin:
                     session.git_repo_overview_used = True
                     answer = stream_pi_git_repo_answer(
                         session.git_repo_url,
-                        rewritten_question,
+                        prompt_question,
                         on_delta=lambda text: self._sse_text("delta", text),
                         on_log=lambda text: self._sse_text("log", text),
                         on_progress=lambda text: self._sse_text("progress", text),
@@ -147,7 +150,6 @@ class HandlerLearnGitRepoMixin:
                     record_git_repo_turn(
                         session,
                         question,
-                        rewritten_question,
                         answer,
                     )
                     done_payload = {

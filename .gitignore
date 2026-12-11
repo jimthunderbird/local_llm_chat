@@ -5,3 +5,4 @@ __pycache__/
 .logs/
 /*.pdf
 app/public/images/search/
+prompts/git_repos/

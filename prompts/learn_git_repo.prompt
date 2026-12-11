@@ -8,18 +8,16 @@ spec {
     repository is read directly by pi
   - open a dedicated chat modal; every pi turn is started with the system
     prompt "for the following conversation, please do a research only, do not
-    invoke any code modification process"; the first question is sent as
-    typed, while follow-up questions are first rewritten into standalone
-    questions using the previous turns and then streamed from
-    `pi --model ornith-1.5:35b <new_question>` with the repository as its
-    working directory; thinking is disabled and the prompt is passed to pi
-    through a file, avoiding command-line length limits
+    invoke any code modification process"; questions are streamed from
+    `pi --model ornith-1.5:35b <prompt>` with the repository as its working
+    directory; thinking is disabled and the prompt is passed to pi through a
+    file, avoiding command-line length limits
   - a compact repository overview (README/manifests, first files, top-level
     directories) is prepared when the modal opens; broad first questions such
     as "what is this about" answer from that overview without tools in at most
     120 words instead of exploring the repository first
-  - the repository answer model and the question-rewrite model are preloaded
-    in the background while the modal opens
+  - the repository answer model is preloaded in the background while the
+    modal opens
   - pi activity is streamed immediately as progress events: agent start,
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
@@ -28,9 +26,9 @@ spec {
     another, and the line is truncated with an ellipsis instead of wrapping)
   - each question starts a brand-new pi session with a unique session id;
     the previous pi session files are cleared immediately before the new turn;
-    the modal keeps the previous questions, rewritten questions, and answers
-    in memory so each follow-up can be rewritten; closing the modal terminates
-    the running pi process and deletes the session files
+    the modal keeps the previous questions and answers in memory, and the last
+    three pairs are persisted to the rolling context file; closing the modal
+    terminates the running pi process and deletes the session files
   - pi uses a repository-scoped agent config whose model context window
     matches the local Ollama runner (32k tokens); no external checkpoint or
     compaction step runs between questions; harmless startup warnings are
@@ -39,8 +37,8 @@ spec {
     close it
   - the chat modal is 20% wider than before (1320px maximum)
   - the chat modal header has a Context button for repository chats; clicking
-    it opens a scrollable modal with the in-memory turn history, the current
-    pi session, the prepared repository overview, and the last pi prompt
+    it opens a scrollable modal with the rolling context, the current pi
+    session, the prepared repository overview, and the last pi prompt
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
@@ -62,34 +60,26 @@ spec {
   - the chooser supports arrow-key navigation, Tab to enter a folder, Enter to
     choose the highlighted path, and Esc to cancel; choosing a path writes it
     back to "/learn_git_repo <path>"
-  question_rewrite:
-  - every question starts a brand-new pi session, so a follow-up such as "what
-    does it do?" is rewritten into a standalone question before pi sees it
-  - the rewrite model uses the previous six turns (question, rewritten
-    question, answer) and only resolves pronouns, implied references, and
-    missing nouns; it never answers the question
-  - when the latest message is a short agreement such as "yes", "sure",
-    "ok", "please do", or "go ahead", the follow-up question is taken only
-    from the immediately previous answer's pure assistant text (older turns
-    are not searched); the question sent to pi becomes exactly
-    "please give me a new question based on this conversation:
-    <conversation>{previous answer} {agreement}</conversation>" so pi sees the
-    real exchange and produces the next question from it
-  - this yes-reply rewrite is deterministic and does not call the rewrite
-    model; if the previous answer contains no follow-up question, the normal
-    rewrite path is used
-  - if there is no previous context, the model fails, or the question is
-    already standalone, the original question is sent unchanged
-  - the rewritten question is streamed to the modal as a "rewritten" event and
-    displayed above the answer as "Sent to pi: ..."
-  - the small local model qwen3:1.7b is used with an 8,192-token context, a
-    256-token output cap, and a 12,000-character input cap; the model is
-    preloaded when the modal is prepared; the model, context, output, and
-    input caps can be overridden with OLLAMA_GIT_REPO_REWRITE_MODEL,
-    OLLAMA_GIT_REPO_REWRITE_NUM_CTX, OLLAMA_GIT_REPO_REWRITE_NUM_PREDICT and
-    OLLAMA_GIT_REPO_REWRITE_MAX_INPUT_CHARS
+  rolling_context:
+  - N is 3 question-answer pairs; after each answer the pairs from
+    max(1, C - N + 1) to C are written to
+    prompts/git_repos/rolling_chat_context.json, where C is the current round
+  - opening any repository always deletes
+    prompts/git_repos/rolling_chat_context.json, even when the file still
+    belongs to the previously opened repository, so every modal starts with a
+    brand-new rolling chat context
+  - the first question is sent exactly as
+    "Research only! NO code changes! Respond to the following user input:
+    <question>"
+  - every later question wraps the file's JSON content in <context>...</context>
+    followed by "Research only! NO code changes! Based on the context above,
+    respond to the following user input: <question>" and is sent to pi in a
+    brand-new session
+  - the context is trimmed if needed so the final prompt stays within the
+    20,000-character pi question cap; no separate rewrite model is used
+  - the original question is shown above the answer as "Sent to pi: ..."
   - there is no checkpoint summarization, background compaction, or
-    "compacting context..." progress message anymore
+    "compacting context..." progress message
   endpoints:
   - GET /api/learn_git_repo_recent
   - GET /api/learn_git_repo_context?url=<url-or-path>
@@ -99,6 +89,32 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.rolling_chat_context_n.per_repo (completed) {
+  when a new repo is opened, always clean up {directory_of_this_prompt}/git_repos/rolling_chat_context.json so that we have a brand new rolling chat context
+}
+
+task.refactor.rolling_chat_context_n (completed) {
+  refactor, please implement the following algorithm:
+  - let N be the number of question-answer pairs need to be stored, we set it to 3
+  - let C be the current round of question, C starts from 1
+  - we will store question-answer pairs from max(1,C - N + 1) to C in {directory_of_this_prompt}/git_repos/rolling_chat_context.json
+  - when a new question <question> is asked, we should construct the following prompt:
+
+    if this is the very first question, the prompt will be:
+    ```
+    Research only! NO code changes! Respond to the following user input: "<question>"
+    ```
+    else, the prompt will be:
+    ```
+    <context>
+      <the content of {directory_of_this_prompt}/git_repos/rolling_chat_context.json>
+    </context>
+
+    Research only! NO code changes! Based on the context above, respond to the following user input: "<question>"
+    ```
+    send the prompt to pi in a brand new session
+}
 
 task.bug.yes_on_follow_up_questions (completed) {
   the following up question reform algorithm:

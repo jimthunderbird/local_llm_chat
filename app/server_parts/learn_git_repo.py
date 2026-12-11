@@ -196,10 +196,10 @@ GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
 GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
 # /learn_git_repo starts a brand-new pi session for every question and clears
-# the previous one immediately, so pi never carries a long conversation. A
-# small local model instead rewrites each follow-up into a standalone question
-# using the in-memory turn history, and that rewritten question is what pi
-# receives. No context compaction is performed.
+# the previous one immediately, so pi never carries a long conversation.
+# Instead, the last N question-answer pairs are written to
+# prompts/git_repos/rolling_chat_context.json and prepended to each follow-up
+# question. No separate rewrite model or context compaction is used.
 def _env_int(name: str, default: int) -> int:
     try:
         return int(os.environ.get(name, default))
@@ -207,23 +207,16 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
-GIT_REPO_REWRITE_MODEL = os.environ.get(
-    "OLLAMA_GIT_REPO_REWRITE_MODEL",
-    os.environ.get("OLLAMA_GIT_REPO_COMPACT_MODEL", "qwen3:1.7b"),
+GIT_REPO_ROLLING_CONTEXT_N = max(
+    1, _env_int("OLLAMA_GIT_REPO_ROLLING_CONTEXT_N", 3)
 )
-GIT_REPO_REWRITE_MAX_INPUT_CHARS = _env_int(
-    "OLLAMA_GIT_REPO_REWRITE_MAX_INPUT_CHARS", 12_000
+GIT_REPO_ROLLING_CONTEXT_DIR = SCRIPT_DIR / "prompts" / "git_repos"
+GIT_REPO_ROLLING_CONTEXT_PATH = (
+    GIT_REPO_ROLLING_CONTEXT_DIR / "rolling_chat_context.json"
 )
-GIT_REPO_REWRITE_NUM_CTX = _env_int(
-    "OLLAMA_GIT_REPO_REWRITE_NUM_CTX", 8_192
-)
-GIT_REPO_REWRITE_NUM_PREDICT = _env_int(
-    "OLLAMA_GIT_REPO_REWRITE_NUM_PREDICT", 256
-)
-GIT_REPO_REWRITE_HISTORY_TURNS = 6
-GIT_REPO_REWRITE_MAX_ANSWER_CHARS = 1_500
-GIT_REPO_REWRITE_LOCK = threading.RLock()
-GIT_REPO_REWRITE_PRELOAD_LOCK = threading.Lock()
+# Keep the serialized context small enough for the 20k-character question cap.
+GIT_REPO_ROLLING_CONTEXT_MAX_CHARS = 18_000
+GIT_REPO_ROLLING_CONTEXT_LOCK = threading.RLock()
 GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
 # Repository chat is research-only. The restriction is supplied as a pi
@@ -489,211 +482,219 @@ def _truncate_text(text: str, limit: int) -> str:
     return value[: max(0, limit - 3)].rstrip() + "..."
 
 
-def _answer_excerpt_for_rewrite(text: str, limit: int) -> str:
-    """Keep both ends of an answer so a trailing offer is not truncated."""
-    value = str(text or "").strip()
-    if len(value) <= limit:
-        return value
-    head = max(1, int(limit * 0.6))
-    tail = max(1, limit - head)
-    return value[:head].rstrip() + "\n...\n" + value[-tail:].lstrip()
+def _rolling_context_repo_id(session: ChatState | None) -> str:
+    """Return the repository id that owns the current rolling context."""
+    url = str(getattr(session, "git_repo_url", "") or "").strip()
+    if not url:
+        return ""
+    try:
+        return git_repo_id(normalize_git_repo_url(url))
+    except ValueError:
+        return ""
 
 
-_AFFIRMATIVE_REPLY_RE = re.compile(
-    r"^(?:yes|yeah|yep|yup|sure|ok|okay|k|please|please do|do it|go ahead|go for it|"
-    r"sounds good|absolutely|definitely|certainly|of course|correct|right|agreed|"
-    r"let's do it|yes please|yes, please|yes do it|yes, do it|yes go ahead|"
-    r"yes, go ahead)[.!]*$",
-    re.I,
-)
+def _normalize_rolling_pair(pair: dict, index: int) -> dict:
+    try:
+        round_number = int(pair.get("round") or index)
+    except (TypeError, ValueError):
+        round_number = index
+    return {
+        "round": round_number,
+        "question": str(pair.get("question") or "").strip(),
+        "answer": str(pair.get("answer") or "").strip(),
+    }
 
 
-def _is_affirmative_reply(question: str) -> bool:
-    """Return True for a short agreement such as "yes" or "go ahead"."""
-    text = " ".join(str(question or "").split()).strip()
-    return bool(text) and bool(_AFFIRMATIVE_REPLY_RE.match(text))
+def _read_rolling_chat_context(repo_id: str = "") -> list[dict]:
+    """Read the persisted rolling question-answer pairs.
 
-
-def _latest_pending_followup(turns: list[dict]) -> str:
-    """Return a follow-up question from the immediately previous answer only.
-
-    A short "yes" refers to what the user just read, so older turns are not
-    searched. The question must come from that answer's pure assistant text,
-    not from other conversation context.
+    The file lives at prompts/git_repos/rolling_chat_context.json. It records
+    the active repository id so opening a different repository starts a fresh
+    conversation instead of mixing two repositories' context.
     """
-    recent = [turn for turn in turns if isinstance(turn, dict)]
-    if not recent:
-        return ""
-    answer = str(recent[-1].get("answer") or "").strip()
-    if not answer:
-        return ""
-    candidates: list[str] = []
-    for line in answer.splitlines():
-        line = re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s*", "", line).strip()
-        line = re.sub(r"[*_`]+", "", line).strip()
-        if not line:
-            continue
-        for sentence in re.split(r"(?<=[.!?])\s+", line):
-            candidate = " ".join(sentence.split())
-            if candidate.endswith("?") and len(candidate) > 3:
-                candidates.append(candidate)
-    return candidates[-1] if candidates else ""
+    with GIT_REPO_ROLLING_CONTEXT_LOCK:
+        data = _read_json_file(GIT_REPO_ROLLING_CONTEXT_PATH)
+    if isinstance(data, dict):
+        stored_repo = str(data.get("repo_id") or "").strip()
+        if repo_id and stored_repo and stored_repo != repo_id:
+            return []
+        raw_pairs = data.get("pairs")
+    else:
+        raw_pairs = data
+    if not isinstance(raw_pairs, list):
+        return []
+    pairs = [
+        _normalize_rolling_pair(pair, index)
+        for index, pair in enumerate(raw_pairs, 1)
+        if isinstance(pair, dict)
+    ]
+    pairs = [pair for pair in pairs if pair["question"] or pair["answer"]]
+    pairs.sort(key=lambda pair: pair["round"])
+    return pairs[-GIT_REPO_ROLLING_CONTEXT_N:]
 
 
-def _conversation_rewrite_for_yes(
-    turns: list[dict], question: str
-) -> str:
-    """Build the pi prompt used when the user answers a follow-up with "yes".
-
-    The follow-up question must come from the immediately previous answer's
-    pure assistant text. The rewritten question hands that exchange back to pi
-    and explicitly asks for a new question based on it.
-    """
-    recent = [turn for turn in turns if isinstance(turn, dict)]
-    if not recent:
-        return ""
-    answer = str(recent[-1].get("answer") or "").strip()
-    if not answer or not _latest_pending_followup([recent[-1]]):
-        return ""
-    conversation = " ".join(
-        part for part in (answer, str(question or "").strip()) if part
-    )
-    return (
-        "please give me a new question based on this conversation: "
-        f"<conversation>{conversation}</conversation>"
-    )
-
-
-def _repo_history_for_rewrite(turns: list[dict]) -> str:
-    """Format the recent repository turns for the rewrite model."""
-    recent = [turn for turn in turns if isinstance(turn, dict)]
-    recent = recent[-max(1, GIT_REPO_REWRITE_HISTORY_TURNS):]
-    blocks: list[str] = []
-    for turn in recent:
-        question = str(turn.get("question") or "").strip()
-        rewritten = str(turn.get("rewritten_question") or "").strip()
-        answer = _answer_excerpt_for_rewrite(
-            turn.get("answer") or "", GIT_REPO_REWRITE_MAX_ANSWER_CHARS
-        )
-        if not question and not answer:
-            continue
-        lines = [f"User: {question or '(none)'}"]
-        if rewritten and rewritten != question:
-            lines.append(f"Standalone question sent to pi: {rewritten}")
-        if answer:
-            lines.append(f"Assistant: {answer}")
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
-
-
-def _clean_rewritten_question(text: str, fallback: str) -> str:
-    """Normalize the rewrite model's output into one question."""
-    value = str(text or "").strip()
-    # qwen sometimes wraps the result in quotes or adds a short preamble.
-    value = re.sub(r"^(?:rewritten question|standalone question)\s*:\s*", "", value, flags=re.I)
-    value = value.strip().strip("`").strip()
-    if len(value) >= 2 and value[0] in {"'", '"'} and value[-1] == value[0]:
-        value = value[1:-1].strip()
-    value = " ".join(value.split())
-    if not value or len(value) > GIT_REPO_PI_MAX_QUESTION_CHARS:
-        return fallback
-    return value
-
-
-def rewrite_repo_question(
-    question: str,
-    turns: list[dict],
-    *,
-    repo_title: str = "",
-    on_log: Callable[[str], None] | None = None,
-) -> str:
-    """Rewrite a follow-up into a standalone question for a new pi session.
-
-    Every repository question runs in a fresh pi session, so references such
-    as "it", "that file", or "the previous answer" have to be resolved before
-    pi sees the question. The small rewrite model only rewrites; it never
-    answers. If there is no prior context or the model fails, the original
-    question is used unchanged.
-    """
-    log = on_log or (lambda _line: None)
-    prompt = _guarded_question(question)
-    history = _repo_history_for_rewrite(turns)
-    if not history:
-        return prompt
-
-    # A short "yes" answers the follow-up question at the end of the previous
-    # answer. Hand pi that exact exchange and ask it for a new question based
-    # on the conversation instead of rephrasing the agreement ourselves.
-    if _is_affirmative_reply(prompt):
-        conversation_rewrite = _conversation_rewrite_for_yes(turns, prompt)
-        if conversation_rewrite:
-            log(
-                "[learn_git_repo: yes reply -> new question "
-                "from the previous answer]"
-            )
-            return conversation_rewrite
-
-    rewrite_prompt = f"""You rewrite the latest question in an ongoing repository chat into a
-standalone question. Use the previous turns only to resolve pronouns, implied
-references, and missing nouns. Do not answer the question. Keep the user's
-intent and language unchanged. If the latest question is already standalone,
-return it unchanged.
-
-Return only the rewritten question, with no preamble, quotes, or commentary.
-
-<repository>
-{repo_title or "(unnamed repository)"}
-</repository>
-
-<conversation>
-{history}
-</conversation>
-
-<latest_question>
-{prompt}
-</latest_question>"""
-    if len(rewrite_prompt) > GIT_REPO_REWRITE_MAX_INPUT_CHARS:
-        rewrite_prompt = rewrite_prompt[-GIT_REPO_REWRITE_MAX_INPUT_CHARS:]
-    with GIT_REPO_REWRITE_LOCK:
+def _write_rolling_chat_context(repo_id: str, round_number: int, pairs: list[dict]) -> None:
+    """Atomically persist the most recent N question-answer pairs."""
+    payload = {
+        "repo_id": repo_id,
+        "round": int(round_number),
+        "pairs": pairs[-GIT_REPO_ROLLING_CONTEXT_N:],
+    }
+    path = GIT_REPO_ROLLING_CONTEXT_PATH
+    with GIT_REPO_ROLLING_CONTEXT_LOCK:
         try:
-            rewritten = chat.generate_text(
-                rewrite_prompt,
-                model=GIT_REPO_REWRITE_MODEL,
-                temperature=0.1,
-                num_predict=GIT_REPO_REWRITE_NUM_PREDICT,
-                num_ctx=GIT_REPO_REWRITE_NUM_CTX,
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = path.with_name(path.name + ".tmp")
+            temp_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
             )
-        except Exception as exc:
-            log(f"[learn_git_repo: question rewrite failed: {exc}]")
-            return prompt
-    rewritten = _clean_rewritten_question(rewritten, prompt)
-    if rewritten != prompt:
-        log(f"[learn_git_repo: rewritten question: {rewritten}]")
-    return rewritten
+            os.replace(temp_path, path)
+        except OSError:
+            # A read-only checkout must not break repository chat.
+            pass
+
+
+def reset_rolling_chat_context(repo_id: str = "") -> None:
+    """Forget the persisted context when the conversation is cleared."""
+    with GIT_REPO_ROLLING_CONTEXT_LOCK:
+        if repo_id:
+            data = _read_json_file(GIT_REPO_ROLLING_CONTEXT_PATH)
+            stored_repo = ""
+            if isinstance(data, dict):
+                stored_repo = str(data.get("repo_id") or "").strip()
+            if stored_repo and stored_repo != repo_id:
+                return
+        try:
+            GIT_REPO_ROLLING_CONTEXT_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def reset_git_repo_rolling_context(session: ChatState) -> None:
+    """Clear the persisted rolling context for one repository chat."""
+    reset_rolling_chat_context(_rolling_context_repo_id(session))
+
+
+def clear_rolling_chat_context_file() -> None:
+    """Always delete the rolling context file when a repo is opened.
+
+    The file holds a single active conversation, so opening any repository
+    must start from a clean slate even if the file still belongs to the
+    repository that was open before.
+    """
+    with GIT_REPO_ROLLING_CONTEXT_LOCK:
+        try:
+            GIT_REPO_ROLLING_CONTEXT_PATH.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _serialize_rolling_context(pairs: list[dict]) -> str:
+    return json.dumps(pairs, ensure_ascii=False, indent=2)
+
+
+def _fit_rolling_context(pairs: list[dict], budget: int) -> list[dict]:
+    """Shrink stored pairs until the serialized context fits the budget."""
+    fitted = [dict(pair) for pair in pairs[-GIT_REPO_ROLLING_CONTEXT_N:]]
+    while len(fitted) > 1 and len(_serialize_rolling_context(fitted)) > budget:
+        fitted.pop(0)
+    if len(_serialize_rolling_context(fitted)) > budget:
+        per_answer = max(120, (budget - 400) // max(1, len(fitted)))
+        for pair in fitted:
+            pair["answer"] = _truncate_text(pair.get("answer") or "", per_answer)
+    while len(fitted) > 1 and len(_serialize_rolling_context(fitted)) > budget:
+        fitted.pop(0)
+    return fitted
+
+
+def build_git_repo_question_prompt(
+    question: str,
+    *,
+    session: ChatState | None = None,
+    repo_id: str = "",
+    pairs: list[dict] | None = None,
+) -> str:
+    """Build the exact prompt sent to pi for one repository question.
+
+    The first question has no context wrapper. Every later question is sent to
+    pi in a brand-new session together with the last N question-answer pairs.
+    """
+    prompt = _guarded_question(question)
+    owner_id = repo_id or _rolling_context_repo_id(session)
+    if pairs is None:
+        pairs = _read_rolling_chat_context(owner_id)
+    pairs = _fit_rolling_context(
+        pairs,
+        min(
+            GIT_REPO_ROLLING_CONTEXT_MAX_CHARS,
+            max(
+                1_000,
+                GIT_REPO_PI_MAX_QUESTION_CHARS - len(prompt) - 400,
+            ),
+        ),
+    )
+    if not pairs:
+        return (
+            "Research only! NO code changes! Respond to the following user "
+            f'input: "{prompt}"'
+        )
+    context = _serialize_rolling_context(pairs)
+    return (
+        "<context>\n"
+        f"{context}\n"
+        "</context>\n\n"
+        "Research only! NO code changes! Based on the context above, respond "
+        f'to the following user input: "{prompt}"'
+    )
 
 
 def record_git_repo_turn(
     session: ChatState,
     question: str,
-    rewritten_question: str,
     answer: str,
 ) -> None:
-    """Remember one completed turn for the next standalone rewrite."""
+    """Persist one completed turn as part of the rolling N-pair context."""
     turns = getattr(session, "git_repo_turns", None)
     if not isinstance(turns, list):
         turns = []
         session.git_repo_turns = turns
+    repo_id = _rolling_context_repo_id(session)
+    round_number = int(getattr(session, "git_repo_round", 0) or 0)
+    if round_number <= 0:
+        # Continue the round counter when the modal is reopened and the
+        # rolling context file still belongs to the same repository.
+        round_number = max(
+            (
+                int(pair.get("round") or 0)
+                for pair in _read_rolling_chat_context(repo_id)
+            ),
+            default=0,
+        )
+    round_number += 1
+    session.git_repo_round = round_number
     turns.append(
         {
+            "round": round_number,
             "question": str(question or "").strip(),
-            "rewritten_question": str(rewritten_question or "").strip(),
             "answer": str(answer or "").strip(),
         }
     )
-    # Keep the in-memory history bounded; pi sessions are fresh anyway and the
-    # rewrite model only needs the most recent turns.
-    if len(turns) > max(1, GIT_REPO_REWRITE_HISTORY_TURNS * 2):
-        del turns[: len(turns) - GIT_REPO_REWRITE_HISTORY_TURNS * 2]
+    # Keep the in-memory history bounded as well; the file only stores the
+    # last N pairs but the modal's context view can show a little more.
+    keep = max(1, GIT_REPO_ROLLING_CONTEXT_N * 2)
+    if len(turns) > keep:
+        del turns[: len(turns) - keep]
+
+    pairs = [
+        {
+            "round": int(turn.get("round") or 0),
+            "question": str(turn.get("question") or "").strip(),
+            "answer": str(turn.get("answer") or "").strip(),
+        }
+        for turn in turns[-GIT_REPO_ROLLING_CONTEXT_N:]
+    ]
+    _write_rolling_chat_context(repo_id, round_number, pairs)
 
 
 def is_repo_overview_question(question: str) -> bool:
@@ -847,7 +848,7 @@ def _ensure_pi_agent_config() -> Path:
     A dedicated ``PI_CODING_AGENT_DIR`` keeps this correction scoped to
     ``/learn_git_repo`` and avoids changing the user's global pi setup. pi
     reloads ``models.json`` at startup. Each question uses a fresh pi session,
-    so pi's own compaction is disabled; the external rewrite step is the only
+    so pi's own compaction is disabled; the rolling context file is the only
     thing that carries context between questions.
     """
     models = {
@@ -1189,7 +1190,7 @@ def stream_pi_git_repo_answer(
 
 
 def get_git_repo_context_text(value: str) -> str:
-    """Return the context used to rewrite and answer repository questions."""
+    """Return the context used to answer repository questions."""
     target = normalize_git_repo_url(value)
     repo_id = git_repo_id(target)
     with GIT_REPO_LOCK:
@@ -1199,7 +1200,9 @@ def get_git_repo_context_text(value: str) -> str:
         f"Repository: {git_repo_title(target)}",
         f"URL/path: {target}",
         f"Answer model: {GIT_REPO_PI_MODEL}",
-        f"Rewrite model: {GIT_REPO_REWRITE_MODEL}",
+        f"Rolling context: {GIT_REPO_ROLLING_CONTEXT_PATH}",
+        f"Rolling context pairs: {GIT_REPO_ROLLING_CONTEXT_N}",
+        f"Round: {int(getattr(session, 'git_repo_round', 0) or 0) if session else 0}",
         f"Thinking: {GIT_REPO_PI_THINKING}",
         f"System prompt: {GIT_REPO_SYSTEM_PROMPT}",
         "",
@@ -1217,24 +1220,12 @@ def get_git_repo_context_text(value: str) -> str:
     turns = getattr(session, "git_repo_turns", [])
     turns = [turn for turn in turns if isinstance(turn, dict)]
 
-    lines.append("=== CONVERSATION HISTORY (used to rewrite questions) ===")
-    if not turns:
+    rolling_pairs = _read_rolling_chat_context(repo_id)
+    lines.append("=== ROLLING CHAT CONTEXT (sent with each follow-up) ===")
+    if not rolling_pairs:
         lines.append("(none)")
     else:
-        for index, turn in enumerate(turns, 1):
-            lines.extend(
-                [
-                    f"--- Turn {index} ---",
-                    f"User: {str(turn.get('question') or '').strip()}",
-                    "Rewritten question sent to pi: "
-                    + str(turn.get("rewritten_question") or "").strip(),
-                    "Assistant: "
-                    + _truncate_text(
-                        turn.get("answer") or "",
-                        GIT_REPO_REWRITE_MAX_ANSWER_CHARS,
-                    ),
-                ]
-            )
+        lines.append(_serialize_rolling_context(rolling_pairs))
 
     if session_dir:
         lines.extend(
@@ -1301,32 +1292,8 @@ def preload_git_repo_answer_model(
 
 
 def preload_git_repo_models() -> None:
-    """Warm the rewrite and answer models without blocking the modal."""
-    preload_git_repo_rewrite_model()
+    """Warm the answer model without blocking the modal."""
     preload_git_repo_answer_model()
-
-
-def preload_git_repo_rewrite_model(
-    on_log: Callable[[str], None] | None = None,
-) -> bool:
-    """Warm the small rewrite model so the first follow-up is not delayed."""
-    log = on_log or (lambda _line: None)
-    model = GIT_REPO_REWRITE_MODEL
-    with GIT_REPO_REWRITE_PRELOAD_LOCK:
-        log(f"[learn_git_repo: warming rewrite model {model}]")
-        try:
-            chat.generate_text(
-                "Reply with OK",
-                model=model,
-                temperature=0.0,
-                num_predict=4,
-                num_ctx=GIT_REPO_REWRITE_NUM_CTX,
-            )
-        except Exception as exc:
-            log(f"[learn_git_repo: rewrite model warmup failed: {exc}]")
-            return False
-        log(f"[learn_git_repo: rewrite model {model} is warm]")
-        return True
 
 
 def _run_git(
