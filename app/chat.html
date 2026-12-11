@@ -21324,7 +21324,7 @@ function learnGitRepoAppendAssistant() {
     error: "",
     progress: "",
     prompt: "",
-    activity: [],
+    blocks: [],
     blocksById: {},
     thinking: true,
     streaming: true,
@@ -21467,7 +21467,7 @@ function learnGitRepoRenderMessage(message) {
   if (response) message.el.appendChild(response);
   if (
     message.thinking
-    && !message.blocks.length
+    && !(message.blocks || []).length
     && !message.error
   ) {
     const thinking = document.createElement("div");
@@ -21536,6 +21536,7 @@ function cancelLearnGitRepoChat() {
     message.streaming = false;
     message.error = "";
     stopLearnGitRepoActivityTicker(message);
+    if (!Array.isArray(message.blocks)) message.blocks = [];
     const last = message.blocks[message.blocks.length - 1];
     if (!last || last.text !== "cancelled by user") {
       message.blocks.push({ kind: "status", text: "cancelled by user" });
@@ -21813,6 +21814,7 @@ function sendLearnGitRepoMessage() {
     delta: (data) => {
       if (!isCurrent() || !message || message.cancelled) return;
       message.thinking = false;
+      if (!Array.isArray(message.blocks)) message.blocks = [];
       const chunk = String(data?.text || "");
       if (!chunk) return;
       let block = message.blocks[message.blocks.length - 1];
@@ -21853,6 +21855,8 @@ function sendLearnGitRepoMessage() {
     },
     activity: (data) => {
       if (!isCurrent() || !message || message.cancelled) return;
+      if (!Array.isArray(message.blocks)) message.blocks = [];
+      if (!message.blocksById) message.blocksById = {};
       const kind = String(data?.kind || "");
       const id = String(data?.id || "");
       if (kind === "status") {
@@ -21933,6 +21937,7 @@ function sendLearnGitRepoMessage() {
       message.thinking = false;
       message.streaming = false;
       message.error = "";
+      if (!Array.isArray(message.blocks)) message.blocks = [];
       const text = String(data?.message || "Stopped.");
       message.blocks.push({ kind: "status", text });
       learnGitRepoRenderMessage(message);

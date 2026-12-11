@@ -137,6 +137,10 @@ spec {
 
 restriction: update spec after completing each task
 
+task.bug.no_stream_output (completed) {
+  I do not see any pi response streamed to the answer section in the repo modal! please check and fix it!
+}
+
 task.merge_pi_activity_with_the_answer (completed) {
   please merge the "pi activity" section and the actual answer section, we should stream very single bit of response from pi in the same answer section in the UI!
 }
