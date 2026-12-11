@@ -21,14 +21,15 @@ spec {
     with tools disabled instead of exploring the repository first
   - the default repository answer model is preloaded in the background while
     the modal opens
-  - pi activity is streamed in full into the assistant message, reproducing
-    the terminal experience: every reasoning/thinking block, every tool call
-    with its complete arguments, and each tool's live output are appended to
-    a collapsible "pi activity" section; the section stays pinned to the
-    newest entry while streaming, and the modal status line still shows the
-    latest one-line activity summary
-  - the pi activity section marks running tools and shows their elapsed time
-    so a long command is visibly still running instead of appearing frozen
+  - every bit of pi's response is streamed into one continuous answer section
+    in chronological order: reasoning/thinking blocks, each tool call with its
+    complete arguments, live tool output, and the final answer text all appear
+    as ordered blocks in the same assistant message; there is no separate
+    collapsible "pi activity" panel, while the modal status line still shows
+    the latest one-line activity summary; the message list follows the stream
+    while it is already scrolled to the bottom
+  - running tools are marked with elapsed time so a long command is visibly
+    still running instead of appearing frozen
   - pressing Cmd+C (macOS) or Ctrl+C while a repository question is running
     immediately stops the pi process and clears its pi session, keeps the
     modal open, and marks the turn as cancelled; the next question starts a
@@ -135,6 +136,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.merge_pi_activity_with_the_answer (completed) {
+  please merge the "pi activity" section and the actual answer section, we should stream very single bit of response from pi in the same answer section in the UI!
+}
 
 task.optimize_local_model_prompt (completed) {
   if the answer model that is selected is ollama local model ornith-1.5:35b:
