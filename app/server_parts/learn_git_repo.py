@@ -176,9 +176,15 @@ def list_recent_git_repos(
     return items[:capped]
 
 GIT_REPO_CLONE_TIMEOUT = 300
-GIT_REPO_PI_MODEL = "ornith-1.5:35b"
+GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
+GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
+GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_9B
+GIT_REPO_PI_LOCAL_MODELS = (
+    GIT_REPO_PI_MODEL_9B,
+    GIT_REPO_PI_MODEL_35B,
+)
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
-GIT_REPO_PI_MODELS = (GIT_REPO_PI_MODEL, GIT_REPO_PI_CLOUD_MODEL)
+GIT_REPO_PI_MODELS = (*GIT_REPO_PI_LOCAL_MODELS, GIT_REPO_PI_CLOUD_MODEL)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
@@ -191,10 +197,10 @@ GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS = 1_200
 GIT_REPO_OVERVIEW_MAX_CHARS = 3_000
 GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # Repository chat uses its own pi agent configuration so the model's real
-# context window is respected. The local Ollama runner serves
-# ornith-1.5:35b with a 32,768-token context, while the user's global
-# models.json advertises 262,144 tokens. Without the override, a single long
-# repository question can exhaust the runner's context window.
+# context window is respected. The local Ollama runner serves the Ornith
+# models with a 32,768-token context, while the user's global models.json
+# advertises 262,144 tokens. Without the override, a single long repository
+# question can exhaust the runner's context window.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
 GIT_REPO_PI_CONTEXT_WINDOW = 32_768
 GIT_REPO_PI_CLOUD_CONTEXT_WINDOW = 1_048_576
@@ -689,7 +695,7 @@ def prepare_git_repo_fast_answer(
         answer_model = normalize_git_repo_model(model)
     except ValueError:
         return None
-    if answer_model != GIT_REPO_PI_MODEL:
+    if answer_model not in GIT_REPO_PI_LOCAL_MODELS:
         return None
     prompt = _guarded_question(question)
     if not is_repo_overview_question(prompt):
@@ -744,8 +750,8 @@ def stream_git_repo_fast_answer(
 ) -> str:
     """Stream a no-tools repository answer directly from local Ollama."""
     answer_model = normalize_git_repo_model(model)
-    if answer_model != GIT_REPO_PI_MODEL:
-        raise ValueError("The fast path only supports the local model")
+    if answer_model not in GIT_REPO_PI_LOCAL_MODELS:
+        raise ValueError("The fast path only supports local models")
     target = normalize_git_repo_url(value)
     repo_dir = _repo_dir_for_target(target)
     if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
@@ -1042,7 +1048,19 @@ def _ensure_pi_agent_config() -> Path:
                 "baseUrl": "http://127.0.0.1:11434/v1",
                 "models": [
                     {
-                        "id": GIT_REPO_PI_MODEL,
+                        "id": GIT_REPO_PI_MODEL_9B,
+                        "name": "Ornith 1.5 9B (Local, repository chat)",
+                        "reasoning": True,
+                        "input": ["text", "image"],
+                        "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
+                        "maxTokens": GIT_REPO_PI_MAX_OUTPUT_TOKENS,
+                        "compat": {
+                            "supportsDeveloperRole": False,
+                            "supportsReasoningEffort": False,
+                        },
+                    },
+                    {
+                        "id": GIT_REPO_PI_MODEL_35B,
                         "name": "Ornith 1.5 35B (Local, repository chat)",
                         "reasoning": True,
                         "input": ["text", "image"],
@@ -1158,8 +1176,8 @@ def stream_pi_git_repo_answer(
 ) -> str:
     """Stream a repository answer from the selected model via pi.
 
-    ``model`` must be one of ``GIT_REPO_PI_MODELS``; the local
-    ornith-1.5:35b model is used when it is empty.
+    ``model`` must be one of ``GIT_REPO_PI_MODELS``; the default local
+    ornith-1.5:9b model is used when it is empty.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
