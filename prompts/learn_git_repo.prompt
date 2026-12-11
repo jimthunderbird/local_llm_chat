@@ -71,10 +71,13 @@ spec {
   - when the latest message is a short agreement such as "yes", "sure",
     "ok", "please do", or "go ahead", the follow-up question is taken only
     from the immediately previous answer's pure assistant text (older turns
-    are not searched), and the agreement is rewritten into the standalone
-    request it implies (for example, "yes" against "Would you like me to
-    inspect the tests?" becomes "Inspect the tests."); if the rewrite model
-    returns the bare agreement, a deterministic request is used instead
+    are not searched); the question sent to pi becomes exactly
+    "please give me a new question based on this conversation:
+    <conversation>{previous answer} {agreement}</conversation>" so pi sees the
+    real exchange and produces the next question from it
+  - this yes-reply rewrite is deterministic and does not call the rewrite
+    model; if the previous answer contains no follow-up question, the normal
+    rewrite path is used
   - if there is no previous context, the model fails, or the question is
     already standalone, the original question is sent unchanged
   - the rewritten question is streamed to the modal as a "rewritten" event and
@@ -96,6 +99,18 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.bug.yes_on_follow_up_questions (completed) {
+  the following up question reform algorithm:
+  example:
+  question 1 (no previous answer yet): what is this repo about?
+  answer: this is a repo about abc, want to explore more on about this repo?
+  question 2 (previous answer: this is a repo about abc, want to explore more on about this repo?): yes
+  question 2 will become: please give me a new question based on this conversation: <conversation>this is a repo about abc, want to explore more on about this repo? yes </conversation>
+  answer: ...
+
+  learn from the example
+}
 
 task.bug.one_line_in_pi_activity_only (completed) {
   reference task.one_line_in_pi_activity:

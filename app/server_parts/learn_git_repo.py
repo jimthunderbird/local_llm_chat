@@ -540,25 +540,28 @@ def _latest_pending_followup(turns: list[dict]) -> str:
     return candidates[-1] if candidates else ""
 
 
-def _followup_to_request(pending: str) -> str:
-    """Turn an assistant's offer/question into a standalone request."""
-    text = str(pending or "").strip().rstrip("?").strip()
-    lowered = text.casefold()
-    for prefix in (
-        "would you like me to ",
-        "would you like to ",
-        "do you want me to ",
-        "do you want to ",
-        "should i ",
-        "shall i ",
-        "can i ",
-        "may i ",
-    ):
-        if lowered.startswith(prefix):
-            rest = text[len(prefix):].strip()
-            if rest:
-                return "Please " + rest
-    return "Please proceed with this follow-up: " + text
+def _conversation_rewrite_for_yes(
+    turns: list[dict], question: str
+) -> str:
+    """Build the pi prompt used when the user answers a follow-up with "yes".
+
+    The follow-up question must come from the immediately previous answer's
+    pure assistant text. The rewritten question hands that exchange back to pi
+    and explicitly asks for a new question based on it.
+    """
+    recent = [turn for turn in turns if isinstance(turn, dict)]
+    if not recent:
+        return ""
+    answer = str(recent[-1].get("answer") or "").strip()
+    if not answer or not _latest_pending_followup([recent[-1]]):
+        return ""
+    conversation = " ".join(
+        part for part in (answer, str(question or "").strip()) if part
+    )
+    return (
+        "please give me a new question based on this conversation: "
+        f"<conversation>{conversation}</conversation>"
+    )
 
 
 def _repo_history_for_rewrite(turns: list[dict]) -> str:
@@ -618,24 +621,17 @@ def rewrite_repo_question(
     if not history:
         return prompt
 
-    # "yes"/"sure" only makes sense against the follow-up question the
-    # assistant asked at the end of its previous answer. Resolve that pending
-    # question before asking the rewrite model to phrase a standalone request.
-    pending_followup = ""
+    # A short "yes" answers the follow-up question at the end of the previous
+    # answer. Hand pi that exact exchange and ask it for a new question based
+    # on the conversation instead of rephrasing the agreement ourselves.
     if _is_affirmative_reply(prompt):
-        pending_followup = _latest_pending_followup(turns)
-    affirmative_context = ""
-    if pending_followup:
-        affirmative_context = f"""
-<affirmative_context>
-The latest user message is a short affirmative reply. It refers to this pending
-follow-up question from the previous assistant turn:
-{pending_followup}
-Rewrite the user's agreement into the standalone request it implies. For
-example, "yes" against "Would you like me to inspect the tests?" becomes
-"Inspect the tests."
-</affirmative_context>
-"""
+        conversation_rewrite = _conversation_rewrite_for_yes(turns, prompt)
+        if conversation_rewrite:
+            log(
+                "[learn_git_repo: yes reply -> new question "
+                "from the previous answer]"
+            )
+            return conversation_rewrite
 
     rewrite_prompt = f"""You rewrite the latest question in an ongoing repository chat into a
 standalone question. Use the previous turns only to resolve pronouns, implied
@@ -652,7 +648,7 @@ Return only the rewritten question, with no preamble, quotes, or commentary.
 <conversation>
 {history}
 </conversation>
-{affirmative_context}
+
 <latest_question>
 {prompt}
 </latest_question>"""
@@ -669,21 +665,8 @@ Return only the rewritten question, with no preamble, quotes, or commentary.
             )
         except Exception as exc:
             log(f"[learn_git_repo: question rewrite failed: {exc}]")
-            if pending_followup:
-                return _clean_rewritten_question(
-                    _followup_to_request(pending_followup), prompt
-                )
             return prompt
     rewritten = _clean_rewritten_question(rewritten, prompt)
-    # If the tiny model kept the bare agreement, fall back to the pending
-    # assistant question instead of sending "yes" to a fresh pi session.
-    if pending_followup and (
-        _is_affirmative_reply(rewritten)
-        or rewritten.strip().casefold() == prompt.strip().casefold()
-    ):
-        rewritten = _clean_rewritten_question(
-            _followup_to_request(pending_followup), prompt
-        )
     if rewritten != prompt:
         log(f"[learn_git_repo: rewritten question: {rewritten}]")
     return rewritten
