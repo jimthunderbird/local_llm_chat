@@ -15,6 +15,7 @@ from .learn_git_repo import (
     is_repo_overview_question,
     list_recent_git_repos,
     normalize_git_repo_url,
+    normalize_git_repo_model,
     prepare_git_repo,
     build_git_repo_question_prompt,
     record_git_repo_turn,
@@ -80,7 +81,7 @@ class HandlerLearnGitRepoMixin:
                 pass
 
     def _handle_learn_git_repo_chat(
-        self, url: str, question: str, reset: bool = False
+        self, url: str, question: str, reset: bool = False, model: str = ""
     ) -> None:
         """Stream one answer scoped to a learned repository."""
         try:
@@ -114,6 +115,8 @@ class HandlerLearnGitRepoMixin:
                     # Every question gets a brand-new pi session. Follow-up
                     # questions carry the rolling N-pair context file instead
                     # of relying on pi's session history.
+                    answer_model = normalize_git_repo_model(model)
+                    session.git_repo_model = answer_model
                     prompt_question = build_git_repo_question_prompt(
                         question,
                         session=session,
@@ -146,6 +149,7 @@ class HandlerLearnGitRepoMixin:
                         on_process=lambda process: setattr(
                             session, "git_repo_pi_process", process
                         ),
+                        model=answer_model,
                     )
                     record_git_repo_turn(
                         session,

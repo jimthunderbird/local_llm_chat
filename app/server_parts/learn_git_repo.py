@@ -176,6 +176,8 @@ def list_recent_git_repos(
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL = "ornith-1.5:35b"
+GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
+GIT_REPO_PI_MODELS = (GIT_REPO_PI_MODEL, GIT_REPO_PI_CLOUD_MODEL)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
@@ -192,8 +194,20 @@ GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # repository question can exhaust the runner's context window.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
 GIT_REPO_PI_CONTEXT_WINDOW = 32_768
+GIT_REPO_PI_CLOUD_CONTEXT_WINDOW = 1_048_576
 GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
+GIT_REPO_PI_CLOUD_MAX_OUTPUT_TOKENS = 16_384
 GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
+
+
+def normalize_git_repo_model(value: str = "") -> str:
+    """Return one of the repository answer models allowed by the modal."""
+    model = str(value or "").strip()
+    if not model:
+        return GIT_REPO_PI_MODEL
+    if model not in GIT_REPO_PI_MODELS:
+        raise ValueError(f"Unsupported repository answer model: {model}")
+    return model
 
 # /learn_git_repo starts a brand-new pi session for every question and clears
 # the previous one immediately, so pi never carries a long conversation.
@@ -869,7 +883,19 @@ def _ensure_pi_agent_config() -> Path:
                             "supportsDeveloperRole": False,
                             "supportsReasoningEffort": False,
                         },
-                    }
+                    },
+                    {
+                        "id": GIT_REPO_PI_CLOUD_MODEL,
+                        "name": "MiMo v2.6 Flash (Ollama Cloud, repository chat)",
+                        "reasoning": True,
+                        "input": ["text", "image"],
+                        "contextWindow": GIT_REPO_PI_CLOUD_CONTEXT_WINDOW,
+                        "maxTokens": GIT_REPO_PI_CLOUD_MAX_OUTPUT_TOKENS,
+                        "compat": {
+                            "supportsDeveloperRole": False,
+                            "supportsReasoningEffort": False,
+                        },
+                    },
                 ],
             }
         }
@@ -959,8 +985,12 @@ def stream_pi_git_repo_answer(
     session_dir: str | Path | None = None,
     on_process: Callable[[subprocess.Popen | None], None] | None = None,
     fast_overview: bool = False,
+    model: str = "",
 ) -> str:
-    """Stream a repository answer from ``pi --model ornith-1.5:35b``.
+    """Stream a repository answer from the selected model via pi.
+
+    ``model`` must be one of ``GIT_REPO_PI_MODELS``; the local
+    ornith-1.5:35b model is used when it is empty.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
@@ -979,6 +1009,7 @@ def stream_pi_git_repo_answer(
     "what is this about" slow.
     """
     log = on_log or (lambda _line: None)
+    answer_model = normalize_git_repo_model(model)
     target = normalize_git_repo_url(value)
     repo_dir = _repo_dir_for_target(target)
     if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
@@ -1052,13 +1083,13 @@ def stream_pi_git_repo_answer(
     command.extend(
         [
             "--model",
-            GIT_REPO_PI_MODEL,
+            answer_model,
             f"@{prompt_path}",
         ]
     )
     env = dict(os.environ)
     env["PI_CODING_AGENT_DIR"] = str(_ensure_pi_agent_config())
-    log(f"[learn_git_repo: answering with pi --model {GIT_REPO_PI_MODEL}]")
+    log(f"[learn_git_repo: answering with pi --model {answer_model}]")
     process = subprocess.Popen(
         command,
         cwd=str(repo_dir),
@@ -1196,10 +1227,16 @@ def get_git_repo_context_text(value: str) -> str:
     with GIT_REPO_LOCK:
         session = GIT_REPO_STATES.get(repo_id)
 
+    selected_model = (
+        str(getattr(session, "git_repo_model", "") or "").strip()
+        if session is not None
+        else ""
+    ) or GIT_REPO_PI_MODEL
     lines = [
         f"Repository: {git_repo_title(target)}",
         f"URL/path: {target}",
-        f"Answer model: {GIT_REPO_PI_MODEL}",
+        f"Answer model: {selected_model}",
+        f"Available models: {', '.join(GIT_REPO_PI_MODELS)}",
         f"Rolling context: {GIT_REPO_ROLLING_CONTEXT_PATH}",
         f"Rolling context pairs: {GIT_REPO_ROLLING_CONTEXT_N}",
         f"Round: {int(getattr(session, 'git_repo_round', 0) or 0) if session else 0}",

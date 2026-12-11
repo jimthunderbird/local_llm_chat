@@ -6441,6 +6441,20 @@
   }
   .chat-modal-action:hover { color: var(--text); border-color: var(--accent-2); }
   .chat-modal-action[hidden] { display: none; }
+  #chat-modal-model {
+    flex: 0 0 auto;
+    max-width: 230px;
+    background: transparent;
+    border: 1px solid #2b4056;
+    border-radius: 5px;
+    color: var(--dim);
+    font-size: 12px;
+    line-height: 1;
+    padding: 6px 8px;
+  }
+  #chat-modal-model:hover { color: var(--text); border-color: var(--accent-2); }
+  #chat-modal-model[hidden] { display: none; }
+  #chat-modal-model option { background: #0d151e; color: var(--text); }
   #repo-context-modal {
     position: fixed;
     inset: 0;
@@ -7641,6 +7655,11 @@
         <div id="chat-modal-title" class="news-modal-title">Chat</div>
         <div id="chat-modal-meta" class="news-modal-meta"></div>
       </div>
+      <select id="chat-modal-model" class="chat-modal-action" hidden
+              title="Repository answering model">
+        <option value="ornith-1.5:35b">ornith-1.5:35b (local)</option>
+        <option value="mimo-v2.6-flash:cloud">mimo-v2.6-flash:cloud</option>
+      </select>
       <button id="chat-modal-context" type="button" class="chat-modal-action" hidden
               title="Show the raw repository context sent to pi">Context</button>
       <button id="chat-modal-close" type="button" title="Close chat (Esc)">×</button>
@@ -8174,6 +8193,7 @@ const learnGitRepoInputEl = $("#learn-git-repo-input");
 const learnGitRepoSendEl = $("#learn-git-repo-send");
 const learnGitRepoCloseEl = $("#learn-git-repo-close");
 const learnGitRepoContextBtnEl = $("#chat-modal-context");
+const learnGitRepoModelEl = $("#chat-modal-model");
 const repoContextModalEl = $("#repo-context-modal");
 const repoContextTextEl = $("#repo-context-text");
 const repoContextCloseEl = $("#repo-context-close");
@@ -21194,6 +21214,12 @@ let learnGitRepoReady = false;
 let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
 let learnGitRepoIsLocal = false;
+const LEARN_GIT_REPO_DEFAULT_MODEL = "ornith-1.5:35b";
+
+function learnGitRepoSelectedModel() {
+  return String(learnGitRepoModelEl?.value || "").trim()
+    || LEARN_GIT_REPO_DEFAULT_MODEL;
+}
 
 function learnGitRepoClearMessages() {
   if (!learnGitRepoMessagesEl) return;
@@ -21323,6 +21349,9 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoReady = false;
   learnGitRepoFresh = true;
   learnGitRepoIsLocal = false;
+  if (learnGitRepoModelEl) {
+    learnGitRepoModelEl.value = LEARN_GIT_REPO_DEFAULT_MODEL;
+  }
   if (previousUrl) {
     // Closing the modal also closes the dedicated pi conversation session.
     fetch("/api/learn_git_repo_close", {
@@ -21594,7 +21623,7 @@ function sendLearnGitRepoMessage() {
 
   streamSSE(
     "/api/learn_git_repo_chat",
-    { url: learnGitRepoUrl, question, reset },
+    { url: learnGitRepoUrl, question, reset, model: learnGitRepoSelectedModel() },
     handlers,
     controller.signal
   )
@@ -30106,6 +30135,9 @@ function openChatModal(panel, title, meta = "", options = {}) {
   if (learnGitRepoContextBtnEl) {
     learnGitRepoContextBtnEl.hidden = panel !== learnGitRepoEl;
   }
+  if (learnGitRepoModelEl) {
+    learnGitRepoModelEl.hidden = panel !== learnGitRepoEl;
+  }
   if (panel !== learnGitRepoEl) closeRepoContextModal();
   chatModalEl.hidden = false;
   const pdfName = String(options.pdfName || "").trim();
@@ -30122,6 +30154,7 @@ function closeChatModal() {
   if (!chatModalEl || chatModalEl.hidden) return;
   closeRepoContextModal();
   if (learnGitRepoContextBtnEl) learnGitRepoContextBtnEl.hidden = true;
+  if (learnGitRepoModelEl) learnGitRepoModelEl.hidden = true;
   const panel = chatModalPanel;
   if (panel) {
     panel.classList.remove("in-chat-modal");

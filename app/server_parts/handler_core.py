@@ -2225,7 +2225,10 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing question", 400)
                 return
             self._handle_learn_git_repo_chat(
-                url, question, reset=bool(payload.get("reset"))
+                url,
+                question,
+                reset=bool(payload.get("reset")),
+                model=str(payload.get("model") or ""),
             )
             return
         if parsed.path == "/api/learn_git_repo_close":

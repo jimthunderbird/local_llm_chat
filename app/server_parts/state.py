@@ -94,6 +94,7 @@ class ChatState:
         # file and prepended to follow-up questions.
         self.git_repo_turns: list[dict] = []
         self.git_repo_round: int = 0
+        self.git_repo_model: str = ""
         self.article_path: str | None = None
         self.article_title: str = ""
         self.article_structure: dict | None = None
