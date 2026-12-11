@@ -515,24 +515,29 @@ def _is_affirmative_reply(question: str) -> bool:
 
 
 def _latest_pending_followup(turns: list[dict]) -> str:
-    """Return the most recent question the assistant asked the user."""
-    for turn in reversed([turn for turn in turns if isinstance(turn, dict)]):
-        answer = str(turn.get("answer") or "").strip()
-        if not answer:
+    """Return a follow-up question from the immediately previous answer only.
+
+    A short "yes" refers to what the user just read, so older turns are not
+    searched. The question must come from that answer's pure assistant text,
+    not from other conversation context.
+    """
+    recent = [turn for turn in turns if isinstance(turn, dict)]
+    if not recent:
+        return ""
+    answer = str(recent[-1].get("answer") or "").strip()
+    if not answer:
+        return ""
+    candidates: list[str] = []
+    for line in answer.splitlines():
+        line = re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s*", "", line).strip()
+        line = re.sub(r"[*_`]+", "", line).strip()
+        if not line:
             continue
-        candidates: list[str] = []
-        for line in answer.splitlines():
-            line = re.sub(r"^\s*(?:[-*+>]|\d+[.)])\s*", "", line).strip()
-            line = re.sub(r"[*_`]+", "", line).strip()
-            if not line:
-                continue
-            for sentence in re.split(r"(?<=[.!?])\s+", line):
-                candidate = " ".join(sentence.split())
-                if candidate.endswith("?") and len(candidate) > 3:
-                    candidates.append(candidate)
-        if candidates:
-            return candidates[-1]
-    return ""
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            candidate = " ".join(sentence.split())
+            if candidate.endswith("?") and len(candidate) > 3:
+                candidates.append(candidate)
+    return candidates[-1] if candidates else ""
 
 
 def _followup_to_request(pending: str) -> str:

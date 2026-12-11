@@ -24,7 +24,8 @@ spec {
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
     and the assistant message keeps an expandable "pi activity" block with the
-    streamed messages, always scrolled to the newest message
+    streamed messages, always scrolled to the newest message; thinking previews
+    replace one another so only the latest thinking line is shown
   - each question starts a brand-new pi session with a unique session id;
     the previous pi session files are cleared immediately before the new turn;
     the modal keeps the previous questions, rewritten questions, and answers
@@ -68,12 +69,12 @@ spec {
     question, answer) and only resolves pronouns, implied references, and
     missing nouns; it never answers the question
   - when the latest message is a short agreement such as "yes", "sure",
-    "ok", "please do", or "go ahead", the newest follow-up question asked by
-    the assistant is located in the previous turns and the agreement is
-    rewritten into the standalone request it implies (for example, "yes"
-    against "Would you like me to inspect the tests?" becomes "Inspect the
-    tests."); if the rewrite model returns the bare agreement, a deterministic
-    request is used instead
+    "ok", "please do", or "go ahead", the follow-up question is taken only
+    from the immediately previous answer's pure assistant text (older turns
+    are not searched), and the agreement is rewritten into the standalone
+    request it implies (for example, "yes" against "Would you like me to
+    inspect the tests?" becomes "Inspect the tests."); if the rewrite model
+    returns the bare agreement, a deterministic request is used instead
   - if there is no previous context, the model fails, or the question is
     already standalone, the original question is sent unchanged
   - the rewritten question is streamed to the modal as a "rewritten" event and
@@ -95,6 +96,16 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.one_line_in_pi_activity (completed) {
+  in the pi activity section, display only the latest line of thinking message from pi (one by only)
+}
+
+task.rewrite_yes_continue (completed) {
+  reference task.rewrite_yes {
+    when my <question> is "yes", it should pick up the follow up question from the "previous answer's pure content", not from the context!
+  }  
+}
 
 task.rewrite_yes (completed) {
   when the context contains a following up question and then my <question> is "yes", it should pick up the follow up question from the context, rewritten into <new_question> and send to pi in a new session  

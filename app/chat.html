@@ -21593,6 +21593,15 @@ function sendLearnGitRepoMessage() {
       if (!text) return;
       learnGitRepoSetStatus(text);
       message.progress = text;
+      // Thinking previews are cumulative snapshots of the same line. Keep only
+      // the newest thinking line instead of stacking every preview.
+      if (text.startsWith("pi is thinking") || text === "pi finished thinking") {
+        message.activity = message.activity.filter(
+          (line) =>
+            line !== "pi finished thinking" &&
+            !line.startsWith("pi is thinking")
+        );
+      }
       if (message.activity[message.activity.length - 1] !== text) {
         message.activity.push(text);
         if (message.activity.length > 80) {
