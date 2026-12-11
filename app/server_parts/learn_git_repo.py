@@ -198,7 +198,7 @@ GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 # /learn_git_repo starts a brand-new pi session for every question and clears
 # the previous one immediately, so pi never carries a long conversation.
 # Instead, the last N question-answer pairs are written to
-# prompts/git_repos/rolling_chat_context.json and prepended to each follow-up
+# .chat/git_repos/rolling_chat_context.json and prepended to each follow-up
 # question. No separate rewrite model or context compaction is used.
 def _env_int(name: str, default: int) -> int:
     try:
@@ -210,7 +210,7 @@ def _env_int(name: str, default: int) -> int:
 GIT_REPO_ROLLING_CONTEXT_N = max(
     1, _env_int("OLLAMA_GIT_REPO_ROLLING_CONTEXT_N", 3)
 )
-GIT_REPO_ROLLING_CONTEXT_DIR = SCRIPT_DIR / "prompts" / "git_repos"
+GIT_REPO_ROLLING_CONTEXT_DIR = GIT_REPO_CACHE_DIR
 GIT_REPO_ROLLING_CONTEXT_PATH = (
     GIT_REPO_ROLLING_CONTEXT_DIR / "rolling_chat_context.json"
 )
@@ -508,7 +508,7 @@ def _normalize_rolling_pair(pair: dict, index: int) -> dict:
 def _read_rolling_chat_context(repo_id: str = "") -> list[dict]:
     """Read the persisted rolling question-answer pairs.
 
-    The file lives at prompts/git_repos/rolling_chat_context.json. It records
+    The file lives at .chat/git_repos/rolling_chat_context.json. It records
     the active repository id so opening a different repository starts a fresh
     conversation instead of mixing two repositories' context.
     """

@@ -63,9 +63,9 @@ spec {
   rolling_context:
   - N is 3 question-answer pairs; after each answer the pairs from
     max(1, C - N + 1) to C are written to
-    prompts/git_repos/rolling_chat_context.json, where C is the current round
+    .chat/git_repos/rolling_chat_context.json, where C is the current round
   - opening any repository always deletes
-    prompts/git_repos/rolling_chat_context.json, even when the file still
+    .chat/git_repos/rolling_chat_context.json, even when the file still
     belongs to the previously opened repository, so every modal starts with a
     brand-new rolling chat context
   - the first question is sent exactly as
@@ -89,6 +89,12 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.fix_rolling_chat_context_path (completed) {
+  reference task.refactor.rolling_chat_context_n.per_repo:
+  {directory_of_this_prompt}/git_repos/rolling_chat_context.json should be moved to:
+  {directory_of_this_prompt}/../.chat/git_repos/rolling_chat_context.json
+}
 
 task.refactor.rolling_chat_context_n.per_repo (completed) {
   when a new repo is opened, always clean up {directory_of_this_prompt}/git_repos/rolling_chat_context.json so that we have a brand new rolling chat context
