@@ -95,6 +95,12 @@ class ChatState:
         self.git_repo_turns: list[dict] = []
         self.git_repo_round: int = 0
         self.git_repo_model: str = ""
+        # Lightweight repository index used by the no-tools fast path.
+        self.git_repo_index_path: str = ""
+        self.git_repo_index_ready: bool = False
+        self.git_repo_index_status: str = ""
+        self.git_repo_index_error: str = ""
+        self.git_repo_index_built_at: float = 0.0
         self.article_path: str | None = None
         self.article_title: str = ""
         self.article_structure: dict | None = None

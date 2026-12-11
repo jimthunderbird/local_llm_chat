@@ -2,10 +2,11 @@
 
 ``/learn_git_repo <url-or-path>`` keeps a shallow clone of a remote repository
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
-dedicated chat modal. Questions are answered only by running
-``pi --model ornith-1.5:35b`` with the repository as its working
-directory, so the agent reads the repository files directly. No trunks, BM25
-index, or RAG pipeline are created for repository chats.
+dedicated chat modal. For the local model, the backend builds a lightweight
+JSON repository index and answers overview/high-confidence questions directly
+from retrieved context without tools. Other questions are answered by running
+``pi --model <selected-model>`` with the repository as its working directory.
+No trunks, BM25 rows, or sqlite index are created for repository chats.
 """
 
 from __future__ import annotations
@@ -13,6 +14,11 @@ from __future__ import annotations
 import tempfile
 
 from .core import *
+from .git_repo_index import (
+    build_repo_index,
+    load_repo_index,
+    retrieve_repo_context,
+)
 from .state import ChatState
 
 GIT_REPO_CACHE_DIR = SCRIPT_DIR / ".chat" / "git_repos"
@@ -182,6 +188,12 @@ GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
 GIT_REPO_PI_SESSION_DIRNAME = "pi_session"
+GIT_REPO_INDEX_DIRNAME = "index"
+GIT_REPO_INDEX_FILENAME = "repo_index.json"
+GIT_REPO_FAST_CONFIDENCE_MIN = 0.35
+GIT_REPO_FAST_MAX_CONTEXT_CHARS = 7_000
+GIT_REPO_FAST_ROLLING_CONTEXT_CHARS = 2_500
+GIT_REPO_FAST_NUM_PREDICT = 4_096
 GIT_REPO_OVERVIEW_FILENAME = "repo_overview.txt"
 GIT_REPO_OVERVIEW_MAX_FILES = 80
 GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS = 1_200
@@ -221,6 +233,14 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
+GIT_REPO_FAST_KEEP_ALIVE = os.environ.get(
+    "OLLAMA_GIT_REPO_KEEP_ALIVE", ""
+).strip()
+GIT_REPO_FAST_NUM_BATCH = max(
+    0, _env_int("OLLAMA_GIT_REPO_NUM_BATCH", 0)
+)
+
+
 GIT_REPO_ROLLING_CONTEXT_N = max(
     1, _env_int("OLLAMA_GIT_REPO_ROLLING_CONTEXT_N", 3)
 )
@@ -229,7 +249,8 @@ GIT_REPO_ROLLING_CONTEXT_PATH = (
     GIT_REPO_ROLLING_CONTEXT_DIR / "rolling_chat_context.json"
 )
 # Keep the serialized context small enough for the 20k-character question cap.
-GIT_REPO_ROLLING_CONTEXT_MAX_CHARS = 18_000
+GIT_REPO_ROLLING_CONTEXT_MAX_CHARS = 8_000
+GIT_REPO_ROLLING_CONTEXT_ANSWER_CHARS = 1_500
 GIT_REPO_ROLLING_CONTEXT_LOCK = threading.RLock()
 GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
@@ -496,6 +517,16 @@ def _truncate_text(text: str, limit: int) -> str:
     return value[: max(0, limit - 3)].rstrip() + "..."
 
 
+def _answer_excerpt_for_rolling(text: str, limit: int) -> str:
+    """Keep the head and tail of an answer for the rolling context."""
+    value = str(text or "").strip()
+    if limit <= 0 or len(value) <= limit:
+        return value
+    head = max(1, int(limit * 0.65))
+    tail = max(1, limit - head - 5)
+    return value[:head].rstrip() + "\n...\n" + value[-tail:].lstrip()
+
+
 def _rolling_context_repo_id(session: ChatState | None) -> str:
     """Return the repository id that owns the current rolling context."""
     url = str(getattr(session, "git_repo_url", "") or "").strip()
@@ -663,6 +694,208 @@ def build_git_repo_question_prompt(
     )
 
 
+_FAST_ACTION_RE = re.compile(
+    r"\b(?:run|execute|build|compile|install|reproduce|benchmark|profile|debug)\b",
+    re.I,
+)
+_FOLLOW_UP_RE = re.compile(
+    r"\b(?:it|its|it's|that|this|they|them|those|these|previous|above|same)\b",
+    re.I,
+)
+
+
+def prepare_git_repo_fast_answer(
+    session: ChatState,
+    question: str,
+    model: str = "",
+) -> dict | None:
+    """Build a no-tools answer prompt from the repository overview/index.
+
+    Returns ``None`` when the question should use the normal pi tool flow.
+    The fast path is only used for the local model.
+    """
+    try:
+        answer_model = normalize_git_repo_model(model)
+    except ValueError:
+        return None
+    if answer_model != GIT_REPO_PI_MODEL:
+        return None
+    prompt = _guarded_question(question)
+    overview = _repo_overview_text(session)
+    overview_question = is_repo_overview_question(prompt)
+    if not overview_question and _FAST_ACTION_RE.search(prompt):
+        return None
+
+    repo_id = _rolling_context_repo_id(session)
+    pairs = _read_rolling_chat_context(repo_id) if repo_id else []
+    rolling_pairs = _fit_rolling_context(
+        pairs, GIT_REPO_FAST_ROLLING_CONTEXT_CHARS
+    )
+    rolling_text = (
+        _serialize_rolling_context(rolling_pairs) if rolling_pairs else ""
+    )
+
+    stable_context = ""
+    if overview_question and overview:
+        stable_context = (
+            "<repository_overview>\n"
+            f"{overview}\n"
+            "</repository_overview>"
+        )
+        context = ""
+        mode = "overview"
+        confidence = 1.0
+        files: list[str] = []
+    else:
+        index = load_session_repo_index(session)
+        if index is None:
+            return None
+        target = normalize_git_repo_url(getattr(session, "git_repo_url", ""))
+        repo_dir = _repo_dir_for_target(target)
+        retrieval_question = prompt
+        last_question = ""
+        if rolling_pairs:
+            last_question = str(
+                rolling_pairs[-1].get("question") or ""
+            ).strip()
+        if last_question and (
+            len(prompt.split()) < 4 or _FOLLOW_UP_RE.search(prompt)
+        ):
+            retrieval_question = f"{last_question}\n{prompt}"
+        result = retrieve_repo_context(
+            index,
+            repo_dir,
+            retrieval_question,
+            max_chars=GIT_REPO_FAST_MAX_CONTEXT_CHARS,
+        )
+        confidence = float(result.get("confidence") or 0.0)
+        context_text = str(result.get("context") or "").strip()
+        if confidence < GIT_REPO_FAST_CONFIDENCE_MIN or not context_text:
+            return None
+        map_text = str(result.get("map") or "").strip()
+        snippets_text = str(result.get("snippets") or "").strip()
+        stable_context = (
+            "<repository_map>\n"
+            f"{map_text}\n"
+            "</repository_map>"
+            if map_text
+            else ""
+        )
+        context = (
+            "<repository_context>\n"
+            f"{snippets_text or context_text}\n"
+            "</repository_context>"
+        )
+        mode = "index"
+        files = list(result.get("files") or [])
+
+    parts: list[str] = []
+    if stable_context:
+        parts.append(stable_context)
+    if rolling_text:
+        parts.append(
+            "<conversation_context>\n"
+            f"{rolling_text}\n"
+            "</conversation_context>"
+        )
+    if context:
+        parts.append(context)
+    parts.append(
+        "Research on this codebase only! NO code changes! Based on the "
+        "repository context above, respond to the following user input: "
+        f'"{prompt}"\n\n'
+        "Use only the context above. Do not claim to have read files that "
+        "are not included. If the context is insufficient, say which file "
+        "or symbol is missing and do not guess."
+    )
+    return {
+        "prompt": "\n\n".join(parts),
+        "mode": mode,
+        "confidence": confidence,
+        "files": files,
+    }
+
+
+def stream_git_repo_fast_answer(
+    value: str,
+    prompt: str,
+    *,
+    on_delta: Callable[[str], None],
+    session_dir: str | Path | None = None,
+    model: str = "",
+) -> str:
+    """Stream a no-tools repository answer directly from local Ollama."""
+    answer_model = normalize_git_repo_model(model)
+    if answer_model != GIT_REPO_PI_MODEL:
+        raise ValueError("The fast path only supports the local model")
+    target = normalize_git_repo_url(value)
+    repo_dir = _repo_dir_for_target(target)
+    if not repo_dir.is_dir() or not (repo_dir / ".git").exists():
+        raise RuntimeError(
+            "This repository is not available. Run /learn_git_repo again."
+        )
+    if session_dir:
+        try:
+            session_path = Path(session_dir)
+            session_path.mkdir(parents=True, exist_ok=True)
+            (session_path / "current_question.txt").write_text(
+                prompt, encoding="utf-8"
+            )
+        except OSError:
+            pass
+    host = str(getattr(chat, "OLLAMA_HOST", "http://localhost:11434"))
+    keep_alive = GIT_REPO_FAST_KEEP_ALIVE or str(
+        getattr(chat, "OLLAMA_KEEP_ALIVE", "30m")
+    )
+    options = {
+        "temperature": 0.2,
+        "num_ctx": GIT_REPO_PI_CONTEXT_WINDOW,
+        "num_predict": GIT_REPO_FAST_NUM_PREDICT,
+    }
+    if GIT_REPO_FAST_NUM_BATCH:
+        options["num_batch"] = GIT_REPO_FAST_NUM_BATCH
+    payload = {
+        "model": answer_model,
+        "prompt": prompt,
+        "stream": True,
+        "think": False,
+        "keep_alive": keep_alive,
+        "options": options,
+    }
+    chunks: list[str] = []
+    try:
+        with requests.post(
+            f"{host}/api/generate",
+            json=payload,
+            stream=True,
+            timeout=(10, 600),
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except (TypeError, ValueError):
+                    continue
+                if event.get("error"):
+                    raise RuntimeError(f"Ollama error: {event['error']}")
+                token = str(event.get("response") or "")
+                if token:
+                    chunks.append(token)
+                    on_delta(token)
+                if event.get("done"):
+                    break
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"Could not reach Ollama at {host}: {exc}"
+        ) from exc
+    answer = "".join(chunks).strip()
+    if not answer:
+        raise RuntimeError("Ollama returned an empty answer")
+    return answer
+
+
 def record_git_repo_turn(
     session: ChatState,
     question: str,
@@ -704,7 +937,10 @@ def record_git_repo_turn(
         {
             "round": int(turn.get("round") or 0),
             "question": str(turn.get("question") or "").strip(),
-            "answer": str(turn.get("answer") or "").strip(),
+            "answer": _answer_excerpt_for_rolling(
+                turn.get("answer") or "",
+                GIT_REPO_ROLLING_CONTEXT_ANSWER_CHARS,
+            ),
         }
         for turn in turns[-GIT_REPO_ROLLING_CONTEXT_N:]
     ]
@@ -724,12 +960,51 @@ def is_repo_overview_question(question: str) -> bool:
         "what is this project about",
         "what is the repo about",
         "what is the repository about",
+        "what is the project about",
         "what does this repo do",
         "what does this repository do",
         "what does this project do",
         "what does the repo do",
         "what does the repository do",
         "what does the project do",
+        "what is this codebase",
+        "what's this codebase",
+        "what does this codebase do",
+        "what is this project",
+        "what is this repo",
+        "what is this repository",
+        "what is the tech stack",
+        "what is the technology stack",
+        "what is the stack",
+        "tech stack",
+        "technology stack",
+        "project structure",
+        "repo structure",
+        "repository structure",
+        "directory structure",
+        "top-level directories",
+        "top level directories",
+        "top-level modules",
+        "top level modules",
+        "how is this project organized",
+        "how is this repo organized",
+        "how is this repository organized",
+        "how is the code organized",
+        "entry point",
+        "main entry",
+        "what language is this",
+        "what languages is this",
+        "what language is the project",
+        "main file",
+        "main entry point",
+        "how do i run",
+        "how to run",
+        "how do i start",
+        "how to start",
+        "how do i build",
+        "how to build",
+        "what command",
+        "what is the command",
         "tell me about this repo",
         "tell me about this repository",
         "tell me about this project",
@@ -744,6 +1019,17 @@ def is_repo_overview_question(question: str) -> bool:
         word in text for word in ("repo", "repository", "project", "this")
     ):
         return True
+    if any(word in text for word in ("architecture", "architected")) and any(
+        word in text for word in ("repo", "repository", "project", "codebase", "this")
+    ):
+        return True
+    if any(word in text for word in ("build", "run", "start")) and any(
+        phrase in text
+        for phrase in ("how do i", "how to", "how can i", "command")
+    ):
+        return any(
+            word in text for word in ("repo", "repository", "project", "codebase", "this")
+        )
     return False
 
 
@@ -810,6 +1096,90 @@ def write_repo_overview_file(session: ChatState, repo_dir: str | Path) -> Path |
         return None
     session.git_repo_overview_path = str(path)
     return path
+
+
+def _repo_index_path(repo_id: str) -> Path:
+    return (
+        GIT_REPO_CACHE_DIR
+        / repo_id
+        / GIT_REPO_INDEX_DIRNAME
+        / GIT_REPO_INDEX_FILENAME
+    )
+
+
+def start_repo_index_build(
+    session: ChatState, repo_dir: str | Path
+) -> None:
+    """Build the lightweight repository index in the background."""
+    repo_id = _rolling_context_repo_id(session)
+    if not repo_id:
+        return
+    index_path = _repo_index_path(repo_id)
+    session.git_repo_index_path = str(index_path)
+    existing = load_repo_index(index_path)
+    if existing is not None:
+        session.git_repo_index_ready = True
+        session.git_repo_index_status = "ready"
+        session.git_repo_index_built_at = float(
+            existing.get("built_at") or 0.0
+        )
+    else:
+        session.git_repo_index_ready = False
+        session.git_repo_index_status = "building"
+
+    def worker() -> None:
+        try:
+            index = build_repo_index(repo_dir, index_path)
+            session.git_repo_index_ready = True
+            session.git_repo_index_status = "ready"
+            session.git_repo_index_error = ""
+            session.git_repo_index_built_at = float(
+                index.get("built_at") or time.time()
+            )
+        except Exception as exc:  # background best effort
+            session.git_repo_index_error = str(exc)
+            if not session.git_repo_index_ready:
+                session.git_repo_index_status = "error"
+
+    threading.Thread(
+        target=worker,
+        name="learn-git-repo-index",
+        daemon=True,
+    ).start()
+
+
+def load_session_repo_index(session: ChatState) -> dict | None:
+    """Load the index for one repository chat session, if available."""
+    path = str(getattr(session, "git_repo_index_path", "") or "")
+    if not path:
+        repo_id = _rolling_context_repo_id(session)
+        if not repo_id:
+            return None
+        path = str(_repo_index_path(repo_id))
+        session.git_repo_index_path = path
+    index = load_repo_index(path)
+    if index is not None:
+        session.git_repo_index_ready = True
+        session.git_repo_index_status = "ready"
+    return index
+
+
+def _repo_overview_text(session: ChatState) -> str:
+    path = str(getattr(session, "git_repo_overview_path", "") or "")
+    if not path:
+        session_dir = str(
+            getattr(session, "git_repo_pi_session_dir", "") or ""
+        )
+        if session_dir:
+            path = str(Path(session_dir) / GIT_REPO_OVERVIEW_FILENAME)
+    if not path:
+        return ""
+    try:
+        return Path(path).read_text(
+            encoding="utf-8", errors="replace"
+        ).strip()
+    except OSError:
+        return ""
 
 
 def _terminate_process(process: subprocess.Popen | None) -> None:
@@ -1078,6 +1448,20 @@ def stream_pi_git_repo_answer(
         "--append-system-prompt",
         GIT_REPO_SYSTEM_PROMPT,
     ]
+    if answer_model == GIT_REPO_PI_MODEL:
+        # Local answers do not need remote startup work, extensions, skills,
+        # prompt templates, themes, or context-file discovery. Removing that
+        # startup work lowers TTFT without changing the model.
+        command.extend(
+            [
+                "--no-context-files",
+                "--no-extensions",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-themes",
+                "--offline",
+            ]
+        )
     if no_tools:
         command.append("--no-tools")
     command.extend(
@@ -1232,11 +1616,23 @@ def get_git_repo_context_text(value: str) -> str:
         if session is not None
         else ""
     ) or GIT_REPO_PI_MODEL
+    index_path = (
+        str(getattr(session, "git_repo_index_path", "") or "")
+        if session is not None
+        else ""
+    )
+    index_status = (
+        str(getattr(session, "git_repo_index_status", "") or "building")
+        if session is not None
+        else "not started"
+    )
     lines = [
         f"Repository: {git_repo_title(target)}",
         f"URL/path: {target}",
         f"Answer model: {selected_model}",
         f"Available models: {', '.join(GIT_REPO_PI_MODELS)}",
+        f"Repository index: {index_path or '(not built)'}",
+        f"Index status: {index_status}",
         f"Rolling context: {GIT_REPO_ROLLING_CONTEXT_PATH}",
         f"Rolling context pairs: {GIT_REPO_ROLLING_CONTEXT_N}",
         f"Round: {int(getattr(session, 'git_repo_round', 0) or 0) if session else 0}",
@@ -1499,7 +1895,10 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session.git_repo_overview_used = False
         # Build a compact overview for the fast "what is this about" answer.
         write_repo_overview_file(session, repo_dir)
-        # Warm both local models while the user reads the repository
+        # Build the lightweight retrieval index in the background. The first
+        # question can use an older index immediately while this refreshes.
+        start_repo_index_build(session, repo_dir)
+        # Warm the local answer model while the user reads the repository
         # information and types the first question.
         threading.Thread(
             target=preload_git_repo_models,
