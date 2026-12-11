@@ -4461,6 +4461,16 @@
   .video-chat-msg .markdown p:first-child { margin-top: 0; }
   .video-chat-msg .markdown p:last-child { margin-bottom: 0; }
   .video-chat-thinking { color: var(--warn); font-size: 11.5px; }
+  .video-chat-pi-prompt {
+    margin-bottom: 6px;
+    padding: 4px 7px;
+    border-left: 2px solid var(--accent-2);
+    background: rgba(127,127,127,.10);
+    color: var(--dim);
+    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
   .video-chat-activity {
     margin: 0 0 8px;
     border: 1px solid #223344;
@@ -21229,6 +21239,7 @@ function learnGitRepoAppendAssistant() {
     text: "",
     error: "",
     progress: "",
+    prompt: "",
     activity: [],
     activityOpen: true,
     thinking: true,
@@ -21246,6 +21257,12 @@ function learnGitRepoRenderMessage(message) {
   if (!message?.el) return;
   message.el.classList.toggle("is-streaming", Boolean(message.streaming));
   message.el.textContent = "";
+  if (message.prompt) {
+    const prompt = document.createElement("div");
+    prompt.className = "video-chat-pi-prompt";
+    prompt.textContent = `Sent to pi: ${message.prompt}`;
+    message.el.appendChild(prompt);
+  }
   if (message.activity?.length) {
     const details = document.createElement("details");
     details.className = "video-chat-activity";
@@ -21541,6 +21558,13 @@ function sendLearnGitRepoMessage() {
   learnGitRepoController = controller;
 
   const handlers = {
+    rewritten: (data) => {
+      if (!isCurrent() || !message) return;
+      const text = String(data?.question || "").trim();
+      if (!text) return;
+      message.prompt = text;
+      scheduleLearnGitRepoRender(message);
+    },
     delta: (data) => {
       if (!isCurrent() || !message) return;
       message.thinking = false;

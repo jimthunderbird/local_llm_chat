@@ -5,6 +5,7 @@ from __future__ import annotations
 from .core import *
 from .retrieval import ClientDisconnected
 from .learn_git_repo import (
+    begin_git_repo_pi_turn,
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     get_git_repo_context_text,
@@ -14,10 +15,10 @@ from .learn_git_repo import (
     list_recent_git_repos,
     normalize_git_repo_url,
     prepare_git_repo,
+    record_git_repo_turn,
     record_recent_git_repo,
-    start_git_repo_context_compaction,
+    rewrite_repo_question,
     stream_pi_git_repo_answer,
-    wait_for_git_repo_compaction,
 )
 
 
@@ -90,12 +91,11 @@ class HandlerLearnGitRepoMixin:
         previous_state = self.state
         self.state = session
         try:
-            # If the previous answer is still writing its checkpoint, let it
-            # finish before pi reads the same session file.
-            wait_for_git_repo_compaction(session)
             with session.lock:
                 if reset:
                     session.reset_conversation()
+                    session.git_repo_turns = []
+                    session.git_repo_overview_used = False
                     session.cache.clear()
                     session.latest_answer = None
                     session.latest_sources = []
@@ -103,10 +103,27 @@ class HandlerLearnGitRepoMixin:
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
-                    # The repository modal answers through the pi agent instead
-                    # of the trunks/RAG pipeline. pi runs inside the local
-                    # repository or shallow clone and its streamed text deltas
-                    # become the answer.
+                    # Every question gets a brand-new pi session, so resolve
+                    # follow-up references first and send pi a standalone
+                    # question. The rewrite is shown in the chat modal.
+                    turns = list(
+                        getattr(session, "git_repo_turns", []) or []
+                    )
+                    rewritten_question = rewrite_repo_question(
+                        question,
+                        turns,
+                        repo_title=session.git_repo_title,
+                        on_log=lambda text: self._sse_text("log", text),
+                    )
+                    self._sse(
+                        "rewritten",
+                        {
+                            "question": rewritten_question,
+                            "original": question,
+                        },
+                    )
+                    # Clear the previous pi session before starting this turn.
+                    session_id, session_dir = begin_git_repo_pi_turn(session)
                     fast_overview = (
                         is_repo_overview_question(question)
                         and not getattr(
@@ -114,26 +131,24 @@ class HandlerLearnGitRepoMixin:
                         )
                     )
                     session.git_repo_overview_used = True
-                    stream_pi_git_repo_answer(
+                    answer = stream_pi_git_repo_answer(
                         session.git_repo_url,
-                        question,
+                        rewritten_question,
                         on_delta=lambda text: self._sse_text("delta", text),
                         on_log=lambda text: self._sse_text("log", text),
                         on_progress=lambda text: self._sse_text("progress", text),
-                        session_id=session.git_repo_pi_session_id,
-                        session_dir=session.git_repo_pi_session_dir,
+                        session_id=session_id,
+                        session_dir=session_dir,
                         fast_overview=fast_overview,
                         on_process=lambda process: setattr(
                             session, "git_repo_pi_process", process
                         ),
                     )
-                    # Keep the repository context bounded: every answer is
-                    # folded into a <=512-word checkpoint. The checkpoint runs
-                    # in the background; the next question waits for it before
-                    # starting pi, so the answer UI is released immediately.
-                    self._sse_text("log", "compacting context...")
-                    compaction_event = start_git_repo_context_compaction(
-                        session
+                    record_git_repo_turn(
+                        session,
+                        question,
+                        rewritten_question,
+                        answer,
                     )
                     done_payload = {
                         "state": session.snapshot(),
@@ -145,12 +160,6 @@ class HandlerLearnGitRepoMixin:
                             else ""
                         ),
                     }
-                    self._sse("done", done_payload)
-                    compaction_event.wait()
-                    try:
-                        self._sse_text("log", "done")
-                    except ClientDisconnected:
-                        pass
                     self._sse("done", done_payload)
                 except ClientDisconnected:
                     pass

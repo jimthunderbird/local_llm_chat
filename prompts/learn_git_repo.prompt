@@ -8,36 +8,38 @@ spec {
     repository is read directly by pi
   - open a dedicated chat modal; every pi turn is started with the system
     prompt "for the following conversation, please do a research only, do not
-    invoke any code modification process"; each question is sent exactly as
-    typed and is streamed from `pi --model ornith-1.5:35b <question>` with
-    the repository as its working directory; thinking is disabled and the
-    prompt is passed to pi through a file, avoiding command-line length limits
+    invoke any code modification process"; the first question is sent as
+    typed, while follow-up questions are first rewritten into standalone
+    questions using the previous turns and then streamed from
+    `pi --model ornith-1.5:35b <new_question>` with the repository as its
+    working directory; thinking is disabled and the prompt is passed to pi
+    through a file, avoiding command-line length limits
   - a compact repository overview (README/manifests, first files, top-level
     directories) is prepared when the modal opens; broad first questions such
     as "what is this about" answer from that overview without tools in at most
     120 words instead of exploring the repository first
-  - the repository answer model and the checkpoint summarizer are preloaded in
-    the background while the modal opens
+  - the repository answer model and the question-rewrite model are preloaded
+    in the background while the modal opens
   - pi activity is streamed immediately as progress events: agent start,
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
     and the assistant message keeps an expandable "pi activity" block with the
     streamed messages, always scrolled to the newest message
-  - each modal open starts a brand-new pi session with a unique session id
-    and session directory; every question in that modal continues the same
-    session; closing the modal terminates the running pi process and deletes
-    the session files
+  - each question starts a brand-new pi session with a unique session id;
+    the previous pi session files are cleared immediately before the new turn;
+    the modal keeps the previous questions, rewritten questions, and answers
+    in memory so each follow-up can be rewritten; closing the modal terminates
+    the running pi process and deletes the session files
   - pi uses a repository-scoped agent config whose model context window
-    matches the local Ollama runner (32k tokens); pi auto-compaction is enabled
-    (12,288 reserved tokens, 10,000 recent tokens kept) and the external
-    512-word checkpoint remains the primary policy after each answer; harmless
-    startup warnings are never shown as answer errors
+    matches the local Ollama runner (32k tokens); no external checkpoint or
+    compaction step runs between questions; harmless startup warnings are
+    never shown as answer errors
   - clicking outside the modal leaves it open; use the × button or Escape to
     close it
   - the chat modal is 20% wider than before (1320px maximum)
   - the chat modal header has a Context button for repository chats; clicking
-    it opens a scrollable modal with the raw checkpoint, turns since the
-    checkpoint, prepared repository overview, and last pi prompt
+    it opens a scrollable modal with the in-memory turn history, the current
+    pi session, the prepared repository overview, and the last pi prompt
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
@@ -59,26 +61,24 @@ spec {
   - the chooser supports arrow-key navigation, Tab to enter a folder, Enter to
     choose the highlighted path, and Esc to cancel; choosing a path writes it
     back to "/learn_git_repo <path>"
-  compaction:
-  - workflow: question based on the current checkpoint -> answer -> fold the
-    context and answer into an updated checkpoint of at most 512 words -> the
-    next question uses that checkpoint as its conversation history
-  - after every answer the pi session context is compacted into a checkpoint
-    summary of at most 512 words; the next question continues the same
-    session from that summary
-  - the checkpoint summarizer uses the small local model qwen3:1.7b with a
-    8,192-token context, a 512-token output cap, a 12,000-character input cap,
-    and a 200–320-word target (hard limit 512); the model is preloaded when the
-    modal is prepared; the model, context, output and input caps can be
-    overridden with OLLAMA_GIT_REPO_COMPACT_MODEL,
-    OLLAMA_GIT_REPO_COMPACT_NUM_CTX, OLLAMA_GIT_REPO_COMPACT_NUM_PREDICT and
-    OLLAMA_GIT_REPO_COMPACT_MAX_INPUT_CHARS
-  - the checkpoint runs in the background after the answer; the answer UI is
-    released immediately, and the next question waits for the checkpoint
-    before it starts pi
-  - progress: after each answer the modal streams "compacting context..."
-    while the checkpoint is being written, then streams "done" when the
-    background checkpoint finishes
+  question_rewrite:
+  - every question starts a brand-new pi session, so a follow-up such as "what
+    does it do?" is rewritten into a standalone question before pi sees it
+  - the rewrite model uses the previous six turns (question, rewritten
+    question, answer) and only resolves pronouns, implied references, and
+    missing nouns; it never answers the question
+  - if there is no previous context, the model fails, or the question is
+    already standalone, the original question is sent unchanged
+  - the rewritten question is streamed to the modal as a "rewritten" event and
+    displayed above the answer as "Sent to pi: ..."
+  - the small local model qwen3:1.7b is used with an 8,192-token context, a
+    256-token output cap, and a 12,000-character input cap; the model is
+    preloaded when the modal is prepared; the model, context, output, and
+    input caps can be overridden with OLLAMA_GIT_REPO_REWRITE_MODEL,
+    OLLAMA_GIT_REPO_REWRITE_NUM_CTX, OLLAMA_GIT_REPO_REWRITE_NUM_PREDICT and
+    OLLAMA_GIT_REPO_REWRITE_MAX_INPUT_CHARS
+  - there is no checkpoint summarization, background compaction, or
+    "compacting context..." progress message anymore
   endpoints:
   - GET /api/learn_git_repo_recent
   - GET /api/learn_git_repo_context?url=<url-or-path>
@@ -88,6 +88,13 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.refactor.new_pi_session_every_time (completed) {
+  - refactor: each question should trigger a new pi session, the old pi session should be cleared right away
+  - when we receive a <question>, rewrite the <question> based on the previous context, come up with the related <new_question>, then send to a new pi session 
+  - DO NOT do context compaction anymore! Since we are sending the question to a new pi session very single time.
+  - In the chat modal, please display the rewritten <new_question> that is going to send to pi
+}
 
 task.do_not_delete_recently_open_git_repo_entries (completed) {
   - seems like my recently open git repo entries will be deleted for some reason

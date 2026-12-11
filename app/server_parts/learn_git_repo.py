@@ -188,20 +188,18 @@ GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # Repository chat uses its own pi agent configuration so the model's real
 # context window is respected. The local Ollama runner serves
 # ornith-1.5:35b with a 32,768-token context, while the user's global
-# models.json advertises 262,144 tokens. Without the override, pi never
-# compacts and the model can fail once the runner's context is exhausted.
+# models.json advertises 262,144 tokens. Without the override, a single long
+# repository question can exhaust the runner's context window.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
 GIT_REPO_PI_CONTEXT_WINDOW = 32_768
 GIT_REPO_PI_MAX_OUTPUT_TOKENS = 8_192
-GIT_REPO_PI_COMPACTION_RESERVE_TOKENS = 12_288
-GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS = 10_000
 GIT_REPO_PI_CONFIG_LOCK = threading.Lock()
 
-# /learn_git_repo keeps its own conversation context bounded. After every
-# answer the pi session is checkpointed into a summary of at most 512 words;
-# the next question continues the same pi session from that summary.  The
-# checkpoint uses a small local model so it does not compete with the large
-# repository answer model.
+# /learn_git_repo starts a brand-new pi session for every question and clears
+# the previous one immediately, so pi never carries a long conversation. A
+# small local model instead rewrites each follow-up into a standalone question
+# using the in-memory turn history, and that rewritten question is what pi
+# receives. No context compaction is performed.
 def _env_int(name: str, default: int) -> int:
     try:
         return int(os.environ.get(name, default))
@@ -209,23 +207,23 @@ def _env_int(name: str, default: int) -> int:
         return int(default)
 
 
-GIT_REPO_COMPACT_MODEL = os.environ.get(
-    "OLLAMA_GIT_REPO_COMPACT_MODEL", "qwen3:1.7b"
+GIT_REPO_REWRITE_MODEL = os.environ.get(
+    "OLLAMA_GIT_REPO_REWRITE_MODEL",
+    os.environ.get("OLLAMA_GIT_REPO_COMPACT_MODEL", "qwen3:1.7b"),
 )
-GIT_REPO_COMPACT_MAX_WORDS = 512
-GIT_REPO_COMPACT_MIN_WORDS = 200
-GIT_REPO_COMPACT_TARGET_WORDS = 320
-GIT_REPO_COMPACT_MAX_INPUT_CHARS = _env_int(
-    "OLLAMA_GIT_REPO_COMPACT_MAX_INPUT_CHARS", 12_000
+GIT_REPO_REWRITE_MAX_INPUT_CHARS = _env_int(
+    "OLLAMA_GIT_REPO_REWRITE_MAX_INPUT_CHARS", 12_000
 )
-GIT_REPO_COMPACT_NUM_CTX = _env_int(
-    "OLLAMA_GIT_REPO_COMPACT_NUM_CTX", 8_192
+GIT_REPO_REWRITE_NUM_CTX = _env_int(
+    "OLLAMA_GIT_REPO_REWRITE_NUM_CTX", 8_192
 )
-GIT_REPO_COMPACT_NUM_PREDICT = _env_int(
-    "OLLAMA_GIT_REPO_COMPACT_NUM_PREDICT", 512
+GIT_REPO_REWRITE_NUM_PREDICT = _env_int(
+    "OLLAMA_GIT_REPO_REWRITE_NUM_PREDICT", 256
 )
-GIT_REPO_COMPACT_LOCK = threading.RLock()
-GIT_REPO_COMPACT_PRELOAD_LOCK = threading.Lock()
+GIT_REPO_REWRITE_HISTORY_TURNS = 6
+GIT_REPO_REWRITE_MAX_ANSWER_CHARS = 1_500
+GIT_REPO_REWRITE_LOCK = threading.RLock()
+GIT_REPO_REWRITE_PRELOAD_LOCK = threading.Lock()
 GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
 # Repository chat is research-only. The restriction is supplied as a pi
@@ -484,6 +482,133 @@ def _guarded_question(question: str) -> str:
     return prompt
 
 
+def _truncate_text(text: str, limit: int) -> str:
+    value = str(text or "").strip()
+    if limit <= 0 or len(value) <= limit:
+        return value
+    return value[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _repo_history_for_rewrite(turns: list[dict]) -> str:
+    """Format the recent repository turns for the rewrite model."""
+    recent = [turn for turn in turns if isinstance(turn, dict)]
+    recent = recent[-max(1, GIT_REPO_REWRITE_HISTORY_TURNS):]
+    blocks: list[str] = []
+    for turn in recent:
+        question = str(turn.get("question") or "").strip()
+        rewritten = str(turn.get("rewritten_question") or "").strip()
+        answer = _truncate_text(
+            turn.get("answer") or "", GIT_REPO_REWRITE_MAX_ANSWER_CHARS
+        )
+        if not question and not answer:
+            continue
+        lines = [f"User: {question or '(none)'}"]
+        if rewritten and rewritten != question:
+            lines.append(f"Standalone question sent to pi: {rewritten}")
+        if answer:
+            lines.append(f"Assistant: {answer}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _clean_rewritten_question(text: str, fallback: str) -> str:
+    """Normalize the rewrite model's output into one question."""
+    value = str(text or "").strip()
+    # qwen sometimes wraps the result in quotes or adds a short preamble.
+    value = re.sub(r"^(?:rewritten question|standalone question)\s*:\s*", "", value, flags=re.I)
+    value = value.strip().strip("`").strip()
+    if len(value) >= 2 and value[0] in {"'", '"'} and value[-1] == value[0]:
+        value = value[1:-1].strip()
+    value = " ".join(value.split())
+    if not value or len(value) > GIT_REPO_PI_MAX_QUESTION_CHARS:
+        return fallback
+    return value
+
+
+def rewrite_repo_question(
+    question: str,
+    turns: list[dict],
+    *,
+    repo_title: str = "",
+    on_log: Callable[[str], None] | None = None,
+) -> str:
+    """Rewrite a follow-up into a standalone question for a new pi session.
+
+    Every repository question runs in a fresh pi session, so references such
+    as "it", "that file", or "the previous answer" have to be resolved before
+    pi sees the question. The small rewrite model only rewrites; it never
+    answers. If there is no prior context or the model fails, the original
+    question is used unchanged.
+    """
+    log = on_log or (lambda _line: None)
+    prompt = _guarded_question(question)
+    history = _repo_history_for_rewrite(turns)
+    if not history:
+        return prompt
+
+    rewrite_prompt = f"""You rewrite the latest question in an ongoing repository chat into a
+standalone question. Use the previous turns only to resolve pronouns, implied
+references, and missing nouns. Do not answer the question. Keep the user's
+intent and language unchanged. If the latest question is already standalone,
+return it unchanged.
+
+Return only the rewritten question, with no preamble, quotes, or commentary.
+
+<repository>
+{repo_title or "(unnamed repository)"}
+</repository>
+
+<conversation>
+{history}
+</conversation>
+
+<latest_question>
+{prompt}
+</latest_question>"""
+    if len(rewrite_prompt) > GIT_REPO_REWRITE_MAX_INPUT_CHARS:
+        rewrite_prompt = rewrite_prompt[-GIT_REPO_REWRITE_MAX_INPUT_CHARS:]
+    with GIT_REPO_REWRITE_LOCK:
+        try:
+            rewritten = chat.generate_text(
+                rewrite_prompt,
+                model=GIT_REPO_REWRITE_MODEL,
+                temperature=0.1,
+                num_predict=GIT_REPO_REWRITE_NUM_PREDICT,
+                num_ctx=GIT_REPO_REWRITE_NUM_CTX,
+            )
+        except Exception as exc:
+            log(f"[learn_git_repo: question rewrite failed: {exc}]")
+            return prompt
+    rewritten = _clean_rewritten_question(rewritten, prompt)
+    if rewritten != prompt:
+        log(f"[learn_git_repo: rewritten question: {rewritten}]")
+    return rewritten
+
+
+def record_git_repo_turn(
+    session: ChatState,
+    question: str,
+    rewritten_question: str,
+    answer: str,
+) -> None:
+    """Remember one completed turn for the next standalone rewrite."""
+    turns = getattr(session, "git_repo_turns", None)
+    if not isinstance(turns, list):
+        turns = []
+        session.git_repo_turns = turns
+    turns.append(
+        {
+            "question": str(question or "").strip(),
+            "rewritten_question": str(rewritten_question or "").strip(),
+            "answer": str(answer or "").strip(),
+        }
+    )
+    # Keep the in-memory history bounded; pi sessions are fresh anyway and the
+    # rewrite model only needs the most recent turns.
+    if len(turns) > max(1, GIT_REPO_REWRITE_HISTORY_TURNS * 2):
+        del turns[: len(turns) - GIT_REPO_REWRITE_HISTORY_TURNS * 2]
+
+
 def is_repo_overview_question(question: str) -> bool:
     """Return True for broad first questions about the repository itself."""
     text = " ".join(str(question or "").casefold().split())
@@ -600,11 +725,33 @@ def _terminate_process(process: subprocess.Popen | None) -> None:
 
 
 def _start_pi_session(repo_id: str) -> tuple[Path, str]:
-    """Create a fresh pi session directory and id for one modal."""
+    """Create a fresh pi session, clearing the previous one immediately.
+
+    The prepared repository overview is kept in the same directory, so only
+    pi conversation artifacts are removed here.
+    """
     session_dir = GIT_REPO_CACHE_DIR / repo_id / GIT_REPO_PI_SESSION_DIRNAME
-    shutil.rmtree(session_dir, ignore_errors=True)
+    if session_dir.is_dir():
+        for pattern in ("*.jsonl", "current_question.txt"):
+            for path in session_dir.glob(pattern):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
     session_dir.mkdir(parents=True, exist_ok=True)
     return session_dir, f"repo_{uuid.uuid4().hex}"
+
+
+def begin_git_repo_pi_turn(session: ChatState) -> tuple[str, str]:
+    """Start a brand-new pi session for the next repository question."""
+    target = normalize_git_repo_url(getattr(session, "git_repo_url", ""))
+    repo_id = git_repo_id(target)
+    with GIT_REPO_LOCK:
+        session_dir, session_id = _start_pi_session(repo_id)
+        session.git_repo_pi_session_dir = str(session_dir)
+        session.git_repo_pi_session_id = session_id
+        session.git_repo_pi_process = None
+    return session_id, str(session_dir)
 
 
 def _ensure_pi_agent_config() -> Path:
@@ -612,9 +759,9 @@ def _ensure_pi_agent_config() -> Path:
 
     A dedicated ``PI_CODING_AGENT_DIR`` keeps this correction scoped to
     ``/learn_git_repo`` and avoids changing the user's global pi setup. pi
-    reloads ``models.json`` at startup, and compaction is enabled with enough
-    reserve that a long repository conversation is summarized before the
-    Ollama runner's 32k context is exhausted.
+    reloads ``models.json`` at startup. Each question uses a fresh pi session,
+    so pi's own compaction is disabled; the external rewrite step is the only
+    thing that carries context between questions.
     """
     models = {
         "providers": {
@@ -641,9 +788,7 @@ def _ensure_pi_agent_config() -> Path:
     }
     settings = {
         "compaction": {
-            "enabled": True,
-            "reserveTokens": GIT_REPO_PI_COMPACTION_RESERVE_TOKENS,
-            "keepRecentTokens": GIT_REPO_PI_COMPACTION_KEEP_RECENT_TOKENS,
+            "enabled": False,
         }
     }
     with GIT_REPO_PI_CONFIG_LOCK:
@@ -732,8 +877,9 @@ def stream_pi_git_repo_answer(
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
     ``on_delta`` as they arrive. When ``session_id`` and ``session_dir`` are
-    supplied, every question continues the same pi conversation; otherwise a
-    one-off ephemeral session is used. The final answer text is returned.
+    supplied, pi writes that one turn into the named session; callers start a
+    fresh session for every question. Without them, a one-off ephemeral
+    session is used. The final answer text is returned.
 
     ``on_progress`` receives immediate pi activity messages (thinking previews,
     tool starts/ends, and answer start) so the UI does not wait silently for
@@ -944,8 +1090,7 @@ def stream_pi_git_repo_answer(
             )
             raise RuntimeError(
                 "pi reached the model context limit before answering"
-                f"{detail}. The next question will be answered after the "
-                "repository session is compacted."
+                f"{detail}. Start a new question to use a fresh pi session."
             )
         detail = process_error or _pi_stderr_detail(stderr_lines)
         if detail:
@@ -956,147 +1101,63 @@ def stream_pi_git_repo_answer(
     return answer
 
 
-def _git_repo_session_file(session_dir: str | Path, session_id: str) -> Path | None:
-    """Return the JSONL file that stores one repository pi session."""
-    directory = Path(session_dir)
-    if not directory.is_dir():
-        return None
-    pattern = f"*_{session_id}.jsonl" if session_id else "*.jsonl"
-    matches = sorted(directory.glob(pattern))
-    return matches[-1] if matches else None
-
-
-def _read_session_entries(path: Path) -> list[dict]:
-    entries: list[dict] = []
-    try:
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                text = line.strip()
-                if not text:
-                    continue
-                try:
-                    entry = json.loads(text)
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(entry, dict):
-                    entries.append(entry)
-    except OSError:
-        return []
-    return entries
-
-
-def _session_message_text(message: dict) -> str:
-    """Extract readable text from one pi session message."""
-    content = message.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    if not isinstance(content, list):
-        return ""
-    parts: list[str] = []
-    for part in content:
-        if not isinstance(part, dict):
-            continue
-        if part.get("type") == "text":
-            text = part.get("text")
-            if isinstance(text, str) and text.strip():
-                parts.append(text.strip())
-        elif part.get("type") == "toolCall":
-            name = str(part.get("name") or "")
-            if name:
-                parts.append(f"[used tool {name}]")
-    return "\n".join(parts).strip()
-
-
-def _repo_session_conversation(entries: list[dict]) -> tuple[str, str]:
-    """Return the previous checkpoint plus messages added since it."""
-    compaction_index = -1
-    for index in range(len(entries) - 1, -1, -1):
-        if entries[index].get("type") == "compaction":
-            compaction_index = index
-            break
-    previous_summary = ""
-    if compaction_index >= 0:
-        previous_summary = str(
-            entries[compaction_index].get("summary") or ""
-        ).strip()
-
-    turns: list[str] = []
-    for entry in entries[compaction_index + 1:]:
-        if entry.get("type") != "message":
-            continue
-        message = entry.get("message")
-        if not isinstance(message, dict):
-            continue
-        role = str(message.get("role") or "")
-        if role not in {"user", "assistant"}:
-            continue
-        text = _session_message_text(message)
-        if not text:
-            continue
-        turns.append(f"{role.title()}: {text}")
-    return previous_summary, "\n\n".join(turns)
-
-
 def get_git_repo_context_text(value: str) -> str:
-    """Return the raw conversation context currently used for one repository."""
+    """Return the context used to rewrite and answer repository questions."""
     target = normalize_git_repo_url(value)
     repo_id = git_repo_id(target)
-    session = None
     with GIT_REPO_LOCK:
         session = GIT_REPO_STATES.get(repo_id)
-    session_dir = ""
-    session_id = ""
-    if session is not None:
-        session_dir = str(
-            getattr(session, "git_repo_pi_session_dir", "") or ""
-        )
-        session_id = str(
-            getattr(session, "git_repo_pi_session_id", "") or ""
-        )
-        wait_for_git_repo_compaction(session, timeout=30)
-
-    path: Path | None = None
-    if session_dir:
-        path = _git_repo_session_file(session_dir, session_id)
-    if path is None:
-        session_root = (
-            GIT_REPO_CACHE_DIR / repo_id / GIT_REPO_PI_SESSION_DIRNAME
-        )
-        try:
-            matches = sorted(
-                session_root.glob("*.jsonl"),
-                key=lambda item: item.stat().st_mtime,
-                reverse=True,
-            )
-        except OSError:
-            matches = []
-        path = matches[0] if matches else None
 
     lines = [
         f"Repository: {git_repo_title(target)}",
         f"URL/path: {target}",
         f"Answer model: {GIT_REPO_PI_MODEL}",
+        f"Rewrite model: {GIT_REPO_REWRITE_MODEL}",
         f"Thinking: {GIT_REPO_PI_THINKING}",
         f"System prompt: {GIT_REPO_SYSTEM_PROMPT}",
         "",
     ]
-    if path is None:
-        lines.append("No pi session context yet. Ask a question first.")
+    if session is None:
+        lines.append("No repository chat session is open. Ask a question first.")
         return "\n".join(lines)
 
-    entries = _read_session_entries(path)
-    previous_summary, turns = _repo_session_conversation(entries)
-    lines.extend(
-        [
-            "=== CHECKPOINT (previous summary) ===",
-            previous_summary or "(none)",
-            "",
-            "=== TURNS SINCE CHECKPOINT ===",
-            turns or "(none)",
-        ]
+    session_dir = str(
+        getattr(session, "git_repo_pi_session_dir", "") or ""
     )
+    session_id = str(
+        getattr(session, "git_repo_pi_session_id", "") or ""
+    )
+    turns = getattr(session, "git_repo_turns", [])
+    turns = [turn for turn in turns if isinstance(turn, dict)]
+
+    lines.append("=== CONVERSATION HISTORY (used to rewrite questions) ===")
+    if not turns:
+        lines.append("(none)")
+    else:
+        for index, turn in enumerate(turns, 1):
+            lines.extend(
+                [
+                    f"--- Turn {index} ---",
+                    f"User: {str(turn.get('question') or '').strip()}",
+                    "Rewritten question sent to pi: "
+                    + str(turn.get("rewritten_question") or "").strip(),
+                    "Assistant: "
+                    + _truncate_text(
+                        turn.get("answer") or "",
+                        GIT_REPO_REWRITE_MAX_ANSWER_CHARS,
+                    ),
+                ]
+            )
 
     if session_dir:
+        lines.extend(
+            [
+                "",
+                "=== CURRENT PI SESSION ===",
+                f"Session id: {session_id or '(none)'}",
+                f"Session directory: {session_dir}",
+            ]
+        )
         overview_path = Path(session_dir) / GIT_REPO_OVERVIEW_FILENAME
         if overview_path.is_file():
             try:
@@ -1129,152 +1190,6 @@ def get_git_repo_context_text(value: str) -> str:
     return "\n".join(lines)
 
 
-def _limit_summary_words(text: str, max_words: int = GIT_REPO_COMPACT_MAX_WORDS) -> str:
-    """Enforce the compact checkpoint's hard word limit."""
-    words = str(text or "").split()
-    if len(words) <= max_words:
-        return " ".join(words)
-    if max_words <= 1:
-        return "..."
-    # Reserve one word so the ellipsis does not push the checkpoint over the
-    # configured maximum.
-    return " ".join(words[: max_words - 1]).rstrip() + " ..."
-
-
-def _fallback_repo_summary(previous_summary: str, turns: str) -> str:
-    """Deterministic checkpoint used when the summary model fails."""
-    parts = []
-    if previous_summary:
-        parts.append(previous_summary)
-    if turns:
-        parts.append(turns)
-    return _limit_summary_words("\n\n".join(parts))
-
-
-def _summarize_repo_conversation(previous_summary: str, turns: str) -> str:
-    """Update the repository chat checkpoint with the local helper model."""
-    if not previous_summary and not turns:
-        return ""
-    if len(turns) > GIT_REPO_COMPACT_MAX_INPUT_CHARS:
-        turns = turns[-GIT_REPO_COMPACT_MAX_INPUT_CHARS:]
-    prompt = f"""You are a conversation checkpoint summarizer. Summarize the
-repository chat below. Do not answer the user's questions and do not say that
-information is missing.
-
-Return only bullet points, with no preamble, headings, or commentary.
-Write a detailed checkpoint of {GIT_REPO_COMPACT_MIN_WORDS} to
-{GIT_REPO_COMPACT_TARGET_WORDS} words; do not write fewer than
-{GIT_REPO_COMPACT_MIN_WORDS} words. Preserve:
-- the user's goals and questions
-- the repository files, functions, architecture, and facts that were discussed
-- the answers and any follow-up context needed for the next question
-- important details from the previous checkpoint
-
-<previous_checkpoint>
-{previous_summary or "(none)"}
-</previous_checkpoint>
-
-<new_turns>
-{turns or "(none)"}
-</new_turns>"""
-    try:
-        summary = chat.generate_text(
-            prompt,
-            model=GIT_REPO_COMPACT_MODEL,
-            temperature=0.1,
-            num_predict=GIT_REPO_COMPACT_NUM_PREDICT,
-            num_ctx=GIT_REPO_COMPACT_NUM_CTX,
-            stop=["</checkpoint>"],
-        )
-    except Exception:
-        summary = ""
-    summary = str(summary or "").strip()
-    if not summary:
-        return _fallback_repo_summary(previous_summary, turns)
-    return _limit_summary_words(summary)
-
-
-def _append_repo_compaction(
-    path: Path, summary: str, tokens_before: int
-) -> bool:
-    """Append a checkpoint-only compaction entry to the pi session file."""
-    entries = _read_session_entries(path)
-    if not entries:
-        return False
-    if entries[-1].get("type") == "compaction":
-        return False
-    last_id = str(entries[-1].get("id") or "")
-    if not last_id:
-        return False
-
-    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    marker_id = uuid.uuid4().hex[:8]
-    compaction_id = uuid.uuid4().hex[:8]
-    marker = {
-        "type": "custom",
-        "id": marker_id,
-        "parentId": last_id,
-        "timestamp": timestamp,
-        "customType": "learn_git_repo_compact_marker",
-        "data": {},
-    }
-    compaction = {
-        "type": "compaction",
-        "id": compaction_id,
-        "parentId": marker_id,
-        "timestamp": timestamp,
-        "summary": summary,
-        "firstKeptEntryId": marker_id,
-        "tokensBefore": max(1, int(tokens_before)),
-        "fromHook": True,
-        "details": {"readFiles": [], "modifiedFiles": []},
-    }
-    try:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(marker, separators=(",", ":")) + "\n")
-            handle.write(json.dumps(compaction, separators=(",", ":")) + "\n")
-    except OSError:
-        return False
-    return True
-
-
-def compact_git_repo_context(
-    session_dir: str | Path,
-    session_id: str,
-    *,
-    on_log: Callable[[str], None] | None = None,
-) -> bool:
-    """Checkpoint a repository conversation to at most 512 words.
-
-    pi's session file is updated with a compaction entry whose summary becomes
-    the context for the next question. A non-message marker is used as the
-    ``firstKeptEntryId`` so the next turn starts from the summary alone instead
-    of replaying the previous answer verbatim.
-    """
-    log = on_log or (lambda _line: None)
-    with GIT_REPO_COMPACT_LOCK:
-        path = _git_repo_session_file(session_dir, session_id)
-        if path is None:
-            log("[learn_git_repo: no pi session file to compact]")
-            return False
-        entries = _read_session_entries(path)
-        previous_summary, turns = _repo_session_conversation(entries)
-        if not previous_summary and not turns:
-            return False
-        log("[learn_git_repo: compacting the conversation context]")
-        summary = _summarize_repo_conversation(previous_summary, turns)
-        if not summary:
-            log("[learn_git_repo: context compaction produced no summary]")
-            return False
-        tokens_before = max(1, len(previous_summary) + len(turns)) // 4
-        if not _append_repo_compaction(path, summary, tokens_before):
-            log("[learn_git_repo: could not write the compacted context]")
-            return False
-        words = len(summary.split())
-        log(f"[learn_git_repo: context compacted to {words} word(s)]")
-        return True
-
-
 def preload_git_repo_answer_model(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
@@ -1299,88 +1214,32 @@ def preload_git_repo_answer_model(
 
 
 def preload_git_repo_models() -> None:
-    """Warm the checkpoint and answer models without blocking the modal."""
-    preload_git_repo_compaction_model()
+    """Warm the rewrite and answer models without blocking the modal."""
+    preload_git_repo_rewrite_model()
     preload_git_repo_answer_model()
 
 
-def preload_git_repo_compaction_model(
+def preload_git_repo_rewrite_model(
     on_log: Callable[[str], None] | None = None,
 ) -> bool:
-    """Warm the small checkpoint model so the first answer is not delayed."""
+    """Warm the small rewrite model so the first follow-up is not delayed."""
     log = on_log or (lambda _line: None)
-    model = GIT_REPO_COMPACT_MODEL
-    with GIT_REPO_COMPACT_PRELOAD_LOCK:
-        log(f"[learn_git_repo: warming checkpoint model {model}]")
+    model = GIT_REPO_REWRITE_MODEL
+    with GIT_REPO_REWRITE_PRELOAD_LOCK:
+        log(f"[learn_git_repo: warming rewrite model {model}]")
         try:
             chat.generate_text(
                 "Reply with OK",
                 model=model,
                 temperature=0.0,
                 num_predict=4,
-                num_ctx=GIT_REPO_COMPACT_NUM_CTX,
+                num_ctx=GIT_REPO_REWRITE_NUM_CTX,
             )
         except Exception as exc:
-            log(f"[learn_git_repo: checkpoint model warmup failed: {exc}]")
+            log(f"[learn_git_repo: rewrite model warmup failed: {exc}]")
             return False
-        log(f"[learn_git_repo: checkpoint model {model} is warm]")
+        log(f"[learn_git_repo: rewrite model {model} is warm]")
         return True
-
-
-def wait_for_git_repo_compaction(
-    session: ChatState, timeout: float | None = None
-) -> bool:
-    """Wait until the background checkpoint for ``session`` is finished."""
-    event = getattr(session, "git_repo_compaction_event", None)
-    if event is None:
-        return True
-    return bool(event.wait(timeout))
-
-
-def start_git_repo_context_compaction(
-    session: ChatState,
-    *,
-    on_log: Callable[[str], None] | None = None,
-) -> threading.Event:
-    """Run the 512-word checkpoint in the background for one answer.
-
-    The next question calls :func:`wait_for_git_repo_compaction` before it
-    starts pi, so a checkpoint is never lost and the session file is not read
-    while it is being rewritten.
-    """
-    event = threading.Event()
-    session.git_repo_compaction_event = event
-    session_dir = getattr(session, "git_repo_pi_session_dir", "")
-    session_id = getattr(session, "git_repo_pi_session_id", "")
-
-    def run() -> None:
-        try:
-            compact_git_repo_context(
-                session_dir,
-                session_id,
-                on_log=on_log,
-            )
-        except Exception as exc:
-            log = on_log or (lambda _line: None)
-            log(f"[learn_git_repo: background compaction failed: {exc}]")
-        finally:
-            if getattr(session, "git_repo_compaction_event", None) is event:
-                session.git_repo_compaction_event = None
-            event.set()
-
-    thread = threading.Thread(
-        target=run,
-        name="learn-git-repo-compaction",
-        daemon=True,
-    )
-    session.git_repo_compaction_thread = thread
-    try:
-        thread.start()
-    except Exception:
-        session.git_repo_compaction_event = None
-        event.set()
-        raise
-    return event
 
 
 def _run_git(
@@ -1544,8 +1403,7 @@ def get_git_repo_chat_state(value: str) -> ChatState:
         session.git_repo_pi_session_dir = str(session_dir)
         session.git_repo_pi_session_id = session_id
         session.git_repo_pi_process = None
-        session.git_repo_compaction_event = None
-        session.git_repo_compaction_thread = None
+        session.git_repo_turns = []
         session.git_repo_overview_path = ""
         session.git_repo_overview_used = False
         # Build a compact overview for the fast "what is this about" answer.
@@ -1574,9 +1432,6 @@ def forget_git_repo_chat_state(value: str) -> None:
         session = GIT_REPO_STATES.pop(git_repo_id(target), None)
         if session is None:
             return
-        # Do not delete the session directory while a background checkpoint is
-        # still appending to its JSONL file.
-        wait_for_git_repo_compaction(session, timeout=30)
         _terminate_process(getattr(session, "git_repo_pi_process", None))
         session_dir = getattr(session, "git_repo_pi_session_dir", "")
         if session_dir:

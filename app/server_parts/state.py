@@ -89,6 +89,10 @@ class ChatState:
         self.git_repo_pi_session_id: str = ""
         self.git_repo_pi_session_dir: str = ""
         self.git_repo_pi_process: subprocess.Popen | None = None
+        # Previous repository questions, rewritten standalone questions, and
+        # answers. Every new pi session is fresh, so this in-memory history is
+        # what the rewrite model uses to resolve follow-up references.
+        self.git_repo_turns: list[dict] = []
         self.article_path: str | None = None
         self.article_title: str = ""
         self.article_structure: dict | None = None
