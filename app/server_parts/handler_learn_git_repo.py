@@ -125,6 +125,7 @@ class HandlerLearnGitRepoMixin:
                     prompt_question = build_git_repo_question_prompt(
                         question,
                         session=session,
+                        model=answer_model,
                     )
                     self._sse(
                         "rewritten",

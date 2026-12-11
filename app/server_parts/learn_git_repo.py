@@ -641,17 +641,30 @@ def _fit_rolling_context(pairs: list[dict], budget: int) -> list[dict]:
     return fitted
 
 
+GIT_REPO_CLOUD_PROMPT_PREFIX = (
+    "Research on this codebase only! NO code changes!"
+)
+GIT_REPO_LOCAL_PROMPT_PREFIX = (
+    "You are a senior software architecture who have deep expertise on code "
+    "review. Research and explore the code in this codebase only! NO code "
+    "changes! DO not try any script execution!"
+)
+
+
 def build_git_repo_question_prompt(
     question: str,
     *,
     session: ChatState | None = None,
     repo_id: str = "",
     pairs: list[dict] | None = None,
+    model: str = "",
 ) -> str:
     """Build the exact prompt sent to pi for one repository question.
 
     The first question has no context wrapper. Every later question is sent to
     pi in a brand-new session together with the last N question-answer pairs.
+    The local ornith-1.5:35b model uses the senior-architect prompt variant;
+    the cloud model keeps the original research-only prompt.
     """
     prompt = _guarded_question(question)
     owner_id = repo_id or _rolling_context_repo_id(session)
@@ -667,19 +680,29 @@ def build_git_repo_question_prompt(
             ),
         ),
     )
+    local_model = str(model or "").strip() == GIT_REPO_PI_MODEL_35B
     if not pairs:
+        if local_model:
+            return (
+                f"{GIT_REPO_LOCAL_PROMPT_PREFIX} Respond to the following "
+                f'user input: "{prompt}"'
+            )
         return (
-            "Research on this codebase only! NO code changes! Respond to the "
-            f'following user input: "{prompt}"'
+            f"{GIT_REPO_CLOUD_PROMPT_PREFIX} Respond to the following "
+            f'user input: "{prompt}"'
         )
     context = _serialize_rolling_context(pairs)
-    return (
-        "<context>\n"
-        f"{context}\n"
-        "</context>\n\n"
-        "Research on this codebase only! NO code changes! Based on the context "
-        f'above, respond to the following user input: "{prompt}"'
-    )
+    if local_model:
+        instruction = (
+            f"{GIT_REPO_LOCAL_PROMPT_PREFIX} Based on <context>, respond to "
+            f'the following user input: "{prompt}"'
+        )
+    else:
+        instruction = (
+            f"{GIT_REPO_CLOUD_PROMPT_PREFIX} Based on the context above, "
+            f'respond to the following user input: "{prompt}"'
+        )
+    return "<context>\n" f"{context}\n" "</context>\n\n" f"{instruction}"
 
 
 def record_git_repo_turn(

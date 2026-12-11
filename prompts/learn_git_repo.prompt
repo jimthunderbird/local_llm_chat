@@ -91,13 +91,6 @@ spec {
     token; measured baselines and the retrieval-first/no-tools optimization
     plan are documented in
     research/speed_up_learn_repo_local_answer_speed.html
-  - implemented fast path: direct local Ollama answer with no tools for broad
-    overview questions; measured TTFT was about 5.2 s for a fresh overview
-    answer (lower when the prompt prefix is cached) versus a 17.7 s pi-tool
-    baseline; all other questions still use pi tools
-  - fast prompts place the stable repository overview first so Ollama can
-    reuse the prompt prefix; OLLAMA_GIT_REPO_KEEP_ALIVE overrides keep-alive
-    and OLLAMA_GIT_REPO_NUM_BATCH sets an optional runner batch size
   - search research: rg is fastest, ag is about 2-3x faster than grep, but
     search execution is negligible compared with a pi tool turn; no dedicated
     ag pi tool is added, and any large-repo prefilter should use rg first,
@@ -110,13 +103,23 @@ spec {
     .chat/git_repos/rolling_chat_context.json, even when the file still
     belongs to the previously opened repository, so every modal starts with a
     brand-new rolling chat context
-  - the first question is sent exactly as
+  - for the cloud model, the first question is sent exactly as
     "Research on this codebase only! NO code changes! Respond to the
     following user input: <question>"
+  - for local ornith-1.5:35b, the first question is sent exactly as
+    "You are a senior software architecture who have deep expertise on code
+    review. Research and explore the code in this codebase only! NO code
+    changes! DO not try any script execution! Respond to the following user
+    input: <question>"
   - every later question wraps the file's JSON content in <context>...</context>
-    followed by "Research on this codebase only! NO code changes! Based on the
-    context above, respond to the following user input: <question>" and is sent
-    to pi in a brand-new session
+    followed by the selected model's instruction and is sent to pi in a
+    brand-new session:
+    - cloud: "Research on this codebase only! NO code changes! Based on the
+      context above, respond to the following user input: <question>"
+    - local ornith-1.5:35b: "You are a senior software architecture who have
+      deep expertise on code review. Research and explore the code in this
+      codebase only! NO code changes! DO not try any script execution! Based
+      on <context>, respond to the following user input: <question>"
   - the context is trimmed if needed so the final prompt stays within the
     20,000-character pi question cap; no separate rewrite model is used
   - the original question is shown above the answer as "Sent to pi: ..."
@@ -132,6 +135,25 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.optimize_local_model_prompt (completed) {
+  if the answer model that is selected is ollama local model ornith-1.5:35b:
+  - use the following prompt logic:
+
+  if this is the very first question, the prompt will be:
+  ```
+  You are a senior software architecture who have deep expertise on code review. Research and explore the code in this codebase only! NO code changes! DO not try any script execution! Respond to the following user input: "<question>"
+  ```
+  else, the prompt will be:
+  ```
+  <context>
+  <the content of {directory_of_this_prompt}/git_repos/rolling_chat_context.json>
+  </context>
+
+  You are a senior software architecture who have deep expertise on code review. Research and explore the code in this codebase only! NO code changes! DO not try any script execution! Based on <context>, respond to the following user input: "<question>"
+  ```
+ 
+}
 
 task.shortcut.cancel_chat (completed) {
   add shortcut Cmd + C and Ctrl + C, once enter {
