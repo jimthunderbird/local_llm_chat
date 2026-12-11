@@ -23,9 +23,9 @@ spec {
   - pi activity is streamed immediately as progress events: agent start,
     throttled thinking previews, tool start/end with short arguments and result
     snippets, and answer start; the modal status line shows the latest activity
-    and the assistant message keeps an expandable "pi activity" block with the
-    streamed messages, always scrolled to the newest message; thinking previews
-    replace one another so only the latest thinking line is shown
+    and the assistant message shows a single, non-collapsible pi activity line
+    that only displays the newest message (thinking previews replace one
+    another, and the line is truncated with an ellipsis instead of wrapping)
   - each question starts a brand-new pi session with a unique session id;
     the previous pi session files are cleared immediately before the new turn;
     the modal keeps the previous questions, rewritten questions, and answers
@@ -96,6 +96,11 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.bug.one_line_in_pi_activity_only (completed) {
+  reference task.one_line_in_pi_activity:
+  - in the pi activity section, only show the latest line of thinking message from pi only, one line only, not multi-lines, no need to have collapsible UI!!!
+}
 
 task.one_line_in_pi_activity (completed) {
   in the pi activity section, display only the latest line of thinking message from pi (one by only)

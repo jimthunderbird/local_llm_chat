@@ -4471,29 +4471,18 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .video-chat-activity {
+  .video-chat-activity-line {
     margin: 0 0 8px;
+    padding: 4px 7px;
     border: 1px solid #223344;
     border-radius: 6px;
     background: #0a121a;
-    color: var(--dim);
-    font-size: 11.5px;
-  }
-  .video-chat-activity > summary {
-    cursor: pointer;
-    padding: 6px 8px;
     color: var(--warn);
-    user-select: none;
-  }
-  .video-chat-activity-lines {
-    max-height: 180px;
-    overflow: auto;
-    padding: 0 8px 8px;
-    white-space: pre-wrap;
-    word-break: break-word;
     font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .video-chat-activity-lines > div { margin: 2px 0; }
   .video-chat-error { color: var(--warn); font-size: 11.5px; margin-top: 4px; }
   .rust-university-toolbar {
     display: flex;
@@ -21240,8 +21229,7 @@ function learnGitRepoAppendAssistant() {
     error: "",
     progress: "",
     prompt: "",
-    activity: [],
-    activityOpen: true,
+    activityLine: "",
     thinking: true,
     streaming: true,
     renderPending: false,
@@ -21263,27 +21251,12 @@ function learnGitRepoRenderMessage(message) {
     prompt.textContent = `Sent to pi: ${message.prompt}`;
     message.el.appendChild(prompt);
   }
-  if (message.activity?.length) {
-    const details = document.createElement("details");
-    details.className = "video-chat-activity";
-    details.open = Boolean(message.activityOpen);
-    const summary = document.createElement("summary");
-    summary.textContent = `pi activity (${message.activity.length})`;
-    details.appendChild(summary);
-    const lines = document.createElement("div");
-    lines.className = "video-chat-activity-lines";
-    for (const line of message.activity) {
-      const row = document.createElement("div");
-      row.textContent = line;
-      lines.appendChild(row);
-    }
-    details.appendChild(lines);
-    details.addEventListener("toggle", () => {
-      message.activityOpen = details.open;
-      if (details.open) lines.scrollTop = lines.scrollHeight;
-    });
-    message.el.appendChild(details);
-    lines.scrollTop = lines.scrollHeight;
+  if (message.activityLine) {
+    const activity = document.createElement("div");
+    activity.className = "video-chat-activity-line";
+    activity.textContent = message.activityLine;
+    activity.title = message.activityLine;
+    message.el.appendChild(activity);
   }
   if (message.text) {
     const body = document.createElement("div");
@@ -21298,7 +21271,7 @@ function learnGitRepoRenderMessage(message) {
     message.thinking
     && !message.text
     && !message.error
-    && !message.activity?.length
+    && !message.activityLine
   ) {
     const thinking = document.createElement("div");
     thinking.className = "video-chat-thinking";
@@ -21575,6 +21548,7 @@ function sendLearnGitRepoMessage() {
       if (!isCurrent() || !message) return;
       message.text = "";
       message.error = "";
+      message.activityLine = "";
       scheduleLearnGitRepoRender(message);
     },
     log: (data) => {
@@ -21593,21 +21567,8 @@ function sendLearnGitRepoMessage() {
       if (!text) return;
       learnGitRepoSetStatus(text);
       message.progress = text;
-      // Thinking previews are cumulative snapshots of the same line. Keep only
-      // the newest thinking line instead of stacking every preview.
-      if (text.startsWith("pi is thinking") || text === "pi finished thinking") {
-        message.activity = message.activity.filter(
-          (line) =>
-            line !== "pi finished thinking" &&
-            !line.startsWith("pi is thinking")
-        );
-      }
-      if (message.activity[message.activity.length - 1] !== text) {
-        message.activity.push(text);
-        if (message.activity.length > 80) {
-          message.activity.splice(0, message.activity.length - 80);
-        }
-      }
+      // The activity section is a single line: keep only the newest message.
+      message.activityLine = text;
       scheduleLearnGitRepoRender(message);
     },
     error: (data) => {
