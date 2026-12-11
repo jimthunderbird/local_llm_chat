@@ -50,6 +50,10 @@ spec {
     ollama local ornith-1.5:9b, or ollama local ornith-1.5:35b; the
     selection is sent with every question and passed to pi as --model, and the
     Context view shows the currently selected model
+  - thinking is explicitly disabled for mimo-v2.6-flash:cloud: the repo-scoped
+    pi config maps the off thinking level to reasoning_effort "none", so the
+    cloud model does not emit reasoning content; local models continue to use
+    --thinking off without a reasoning parameter
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
@@ -116,6 +120,10 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task (completed) {
+  please explicitly disable thinking for mimo-v2.6-flash:cloud
+}
 
 task (completed) {
   make ollama cloud model mimo-v2.6-flash:cloud the default model for answering git repo quetions
