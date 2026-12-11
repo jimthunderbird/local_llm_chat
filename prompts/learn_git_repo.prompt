@@ -66,6 +66,11 @@ spec {
   - the chooser supports arrow-key navigation, Tab to enter a folder, Enter to
     choose the highlighted path, and Esc to cancel; choosing a path writes it
     back to "/learn_git_repo <path>"
+  performance:
+  - local Ornith TTFT is dominated by pi tool turns before the first answer
+    token; measured baselines and the retrieval-first/no-tools optimization
+    plan are documented in
+    research/speed_up_learn_repo_local_answer_speed.html
   rolling_context:
   - N is 3 question-answer pairs; after each answer the pairs from
     max(1, C - N + 1) to C are written to
@@ -95,6 +100,15 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.research.speed_up_local_answer_speed (completed) {
+  research only, save result to {directory_of_this_prompt}/../research/speed_up_learn_repo_local_answer_speed.html {
+    please try speed up the Time-To-First-Token by 30% when ollama local model ornith-1.5:35b is selected
+    - DO NOT change model
+    - Will indexing of the repo code help?
+    - Any other ways to speed it up?
+  }
+}
 
 task.refactor.question_prompt (completed) {
   when a new question <question> is asked, we should construct the following prompt:

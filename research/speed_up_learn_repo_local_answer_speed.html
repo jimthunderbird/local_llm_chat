@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speeding Up Time-To-First-Token for /learn_git_repo with Local Ornith</title>
+<style>
+  :root {
+    --fg: #1b1f23;
+    --muted: #57606a;
+    --line: #d0d7de;
+    --bg: #ffffff;
+    --soft: #f6f8fa;
+    --accent: #0969da;
+    --warn: #9a6700;
+    --good: #1a7f37;
+    --bad: #cf222e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 1080px;
+    padding: 40px 28px 90px;
+    color: var(--fg);
+    background: var(--bg);
+    font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  h1, h2, h3, h4 { line-height: 1.25; margin-top: 2em; }
+  h1 { margin-top: 0; font-size: 2rem; border-bottom: 1px solid var(--line); padding-bottom: .35em; }
+  h2 { font-size: 1.42rem; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+  h3 { font-size: 1.14rem; }
+  h4 { font-size: 1rem; }
+  p, li { max-width: 88ch; }
+  a { color: var(--accent); }
+  code {
+    font: .88em/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--soft);
+    border: 1px solid #eaeef2;
+    border-radius: 4px;
+    padding: .1em .3em;
+  }
+  pre {
+    overflow-x: auto;
+    padding: 14px 16px;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    font: .86em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+  th, td { border: 1px solid var(--line); padding: .5em .65em; text-align: left; vertical-align: top; }
+  th { background: var(--soft); }
+  .muted { color: var(--muted); }
+  .good { color: var(--good); font-weight: 600; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .bad { color: var(--bad); font-weight: 600; }
+  .box {
+    border-left: 4px solid var(--accent);
+    background: #f0f7ff;
+    padding: .75em 1em;
+    margin: 1em 0;
+  }
+  .box.warn-box {
+    border-left-color: var(--warn);
+    background: #fff8e6;
+  }
+  .small { font-size: .92em; }
+</style>
+</head>
+<body>
+
+<h1>Speeding Up Time-To-First-Token for <code>/learn_git_repo</code> with Local Ornith</h1>
+<p class="muted">
+  Research-only report. The answering model is unchanged:
+  <code>ornith-1.5:35b</code> (Q4_K_M, 100% GPU). Measured on this machine on
+  2026-12-10/11 with the repository chat pipeline in
+  <code>app/server_parts/learn_git_repo.py</code>.
+</p>
+
+<div class="box">
+  <strong>Bottom line.</strong>
+  The model itself is not the main cause of the current delay. In repeated
+  measurements, pi spent 10&ndash;16 seconds in 2&ndash;4 agent tool turns
+  (<code>bash</code>/<code>read</code>) before producing the first answer
+  token. Removing those tool turns by pre-retrieving repository context and
+  answering with <code>--no-tools</code> reduced median TTFT from
+  <strong>17.7 s to 4.5 s</strong> (&asymp;75% faster) for the tested question.
+  Repository indexing therefore helps, but only if the index is used
+  <em>before</em> pi starts and the answer can be produced without an
+  exploratory tool loop.
+</div>
+
+<h2>1. Current pipeline and where TTFT goes</h2>
+<p>
+  The relevant code path is <code>stream_pi_git_repo_answer()</code> in
+  <code>app/server_parts/learn_git_repo.py</code>:
+</p>
+<ol>
+  <li>The backend builds the prompt with <code>build_git_repo_question_prompt()</code>.</li>
+  <li>It starts a new pi process with <code>--mode json --thinking off
+      --append-system-prompt ... --model ornith-1.5:35b</code>.</li>
+  <li>pi reads the model, tool schemas, system prompt, and question, then
+      decides whether to call tools.</li>
+  <li>For non-overview questions, <code>edit</code>, <code>write</code>,
+      <code>read</code>, and <code>bash</code> are available. The model
+      typically runs several <code>bash</code>/<code>read</code> turns to
+      inspect the repository before it starts writing the answer.</li>
+  <li>Text deltas begin only after those tool turns complete.</li>
+</ol>
+<p>
+  The existing <code>fast_overview</code> path already avoids this cost for a
+  few broad first questions: it injects the prepared repository overview and
+  runs pi with <code>--no-tools</code>. That path is the proof that the rest of
+  the pipeline can be much faster.
+</p>
+
+<h2>2. Measurements</h2>
+<p class="small muted">
+  Method: <code>pi --mode json --no-session --thinking off --model
+  ornith-1.5:35b</code>, repository as cwd, the production repository-scoped
+  <code>PI_CODING_AGENT_DIR</code>, measure wall time to the first
+  <code>text_delta</code>. The model was already warm in Ollama. Each variant
+  was run 2&ndash;3 times; the table reports the median unless noted.
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Variant for question: &ldquo;In one sentence, what is this codebase about?&rdquo;</th>
+      <th>Tool turns before first text</th>
+      <th>Median TTFT</th>
+      <th>Change vs baseline</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Baseline: normal repo prompt, default pi tools</td>
+      <td>3&ndash;4 (<code>bash</code>/<code>read</code>)</td>
+      <td>17.73 s</td>
+      <td>&mdash;</td>
+    </tr>
+    <tr>
+      <td>Reduced startup: <code>--no-context-files --no-extensions
+          --no-skills --no-prompt-templates --no-themes</code></td>
+      <td>2&ndash;4</td>
+      <td>12.69 s</td>
+      <td class="good">&minus;28%</td>
+    </tr>
+    <tr>
+      <td>Reduced startup + <code>--offline</code></td>
+      <td>2&ndash;3</td>
+      <td>10.24 s</td>
+      <td class="good">&minus;42%</td>
+    </tr>
+    <tr>
+      <td>Prepared overview injected, <code>--no-tools</code></td>
+      <td>0</td>
+      <td>4.48 s</td>
+      <td class="good">&minus;75%</td>
+    </tr>
+    <tr>
+      <td>Prepared overview injected, <code>--no-tools</code>, with small prompt</td>
+      <td>0</td>
+      <td>4.3&ndash;5.8 s</td>
+      <td class="good">&minus;67% to &minus;76%</td>
+    </tr>
+    <tr>
+      <td>Read-only tools only: <code>--tools read,grep,find,ls</code></td>
+      <td>3 (<code>ls</code>, <code>read</code>, <code>read</code>)</td>
+      <td>32.09 s</td>
+      <td class="bad">slower</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>
+  Two observations matter:
+</p>
+<ul>
+  <li>
+    <strong>The model-only floor is about 4&ndash;6 seconds.</strong>
+    A tiny no-tool prompt and the 3,000-character overview prompt both land in
+    that range. This is model load/queueing (already warm), prompt prefill, and
+    the first decoding step.
+  </li>
+  <li>
+    <strong>Tool turns dominate.</strong> Each pi tool turn is an extra model
+    call plus a tool execution and another prefill. Two to four such turns
+    account for the gap between 4&ndash;6 s and 15&ndash;21 s.
+  </li>
+  <li>
+    Merely enabling more read-only tools did <em>not</em> help in these tests.
+    The model used <code>ls</code>/<code>read</code> more often, and TTFT became
+    worse. Tool restriction is not a substitute for pre-retrieval.
+  </li>
+</ul>
+
+<h2>3. Will indexing the repository help?</h2>
+<p>
+  <strong>Yes, conditionally.</strong> An index is useful when it moves work off
+  the pi agent loop:
+</p>
+<ul>
+  <li>
+    <span class="good">Helps:</span> build a repository map/index at modal-open
+    time in the background, retrieve the most relevant files/symbols for the
+    question in Python or ripgrep, inject those snippets into the prompt, and
+    run pi with <code>--no-tools</code> (or tools disabled for that turn).
+    The model then answers in one pass, avoiding 2&ndash;4 exploratory turns.
+  </li>
+  <li>
+    <span class="good">Helps:</span> extend the existing fast-overview idea to
+    more question classes. Questions about the repo&rsquo;s purpose, stack,
+    entry points, top-level modules, or a named file/function can often be
+    answered from a compact repo map plus a few retrieved snippets.
+  </li>
+  <li>
+    <span class="warn">Does not help by itself:</span> building a full
+    embedding/BM25 index but still exposing it only as a pi tool. The model
+    still needs tool round-trips, and the index build may add latency if it is
+    on the request path.
+  </li>
+  <li>
+    <span class="warn">Does not help much for tiny repos:</span> a
+    README/manifest/file-list overview plus targeted <code>ripgrep</code> is
+    already cheap. Local <code>rg</code> searches in this repository took
+    &asymp;0&ndash;60 ms, versus seconds for a model tool turn.
+  </li>
+</ul>
+
+<h3>Recommended index shape</h3>
+<ul>
+  <li>
+    <strong>Level 1 &mdash; repository map (cheap, always useful):</strong>
+    <code>git ls-files</code>, top-level directories, manifests, README,
+    file sizes, and a compact list of important source files. Build at modal
+    open; it is the current overview generalized.
+  </li>
+  <li>
+    <strong>Level 2 &mdash; symbol map:</strong> tree-sitter extraction of
+    functions, classes, methods, imports, and file-level docstrings. Store as
+    JSON under <code>.chat/git_repos/&lt;repo_id&gt;/index/</code>. This lets
+    the backend map a question such as &ldquo;where is the rolling context
+    written?&rdquo; to the right file and line range without a model tool call.
+  </li>
+  <li>
+    <strong>Level 3 &mdash; chunk retrieval:</strong> BM25 over file paths,
+    symbol names, and code chunks, or embeddings for very large repos.
+    Retrieve the top 3&ndash;8 chunks and inject 2&ndash;6k characters.
+    Reuse the project&rsquo;s existing BM25 patterns; embeddings are optional
+    and should be built only when the repo is large enough to justify it.
+  </li>
+</ul>
+<p>
+  Build levels 1&ndash;3 in a background thread while the modal opens. The
+  index is not on the TTFT critical path if it is ready before the first
+  question; for a large repo, fall back to the overview plus on-demand
+  <code>rg</code> retrieval.
+</p>
+
+<h2>4. Other speedups that do not change the model</h2>
+
+<h3>4.1 Use a retrieval-first, no-tools fast path</h3>
+<p>
+  Add a pre-flight decision in the backend:
+</p>
+<pre>if question looks answerable from repo overview / retrieved chunks:
+    prompt = &lt;retrieved_context&gt; + question + "Do not read files."
+    pi --no-tools
+else:
+    existing pi flow with tools</pre>
+<p>
+  Expected impact: approaches the measured 4&ndash;6 s floor for covered
+  questions, i.e. <span class="good">50&ndash;75% faster</span> than the current
+  baseline.
+</p>
+
+<h3>4.2 Trim the rolling chat context</h3>
+<p>
+  The rolling context can carry three full previous answers, up to 18,000
+  characters. Every follow-up pays prefill for all of it. Store a short
+  summary per turn (for example, the question plus 3&ndash;6 bullet points or a
+  200-word answer summary) and keep the full answer only in the UI. A 6&ndash;8k
+  character cap is likely sufficient for follow-ups.
+</p>
+<p>
+  Expected impact: <span class="good">5&ndash;20%</span> lower follow-up TTFT,
+  larger on long answers.
+</p>
+
+<h3>4.3 Reduce pi startup work for local answers</h3>
+<pre>pi --mode json --no-session --thinking off \
+   --no-context-files --no-extensions --no-skills \
+   --no-prompt-templates --no-themes --offline \
+   --append-system-prompt "..." \
+   --model ornith-1.5:35b @prompt</pre>
+<p>
+  In the measurements, reduced startup plus <code>--offline</code> lowered
+  median TTFT by about 42%. Part of that came from fewer/less costly tool
+  turns, so treat it as a useful additive optimization rather than the main
+  fix. <code>--offline</code> is appropriate for the local Ornith model; do not
+  use it for the cloud model.
+</p>
+
+<h3>4.4 Keep the local model warm and remove GPU competition</h3>
+<ul>
+  <li>
+    The modal already preloads the answer model. Consider also preloading at
+    server startup, and set a long Ollama keep-alive for the repository-chat
+    model so a question after a long pause does not pay model load time.
+  </li>
+  <li>
+    <code>ollama ps</code> showed a second large model loaded alongside
+    Ornith. Unloading models that are not needed reduces GPU memory pressure
+    and can improve prefill stability.
+  </li>
+  <li>
+    Test <code>OLLAMA_FLASH_ATTENTION=1</code>,
+    <code>OLLAMA_KV_CACHE_TYPE=q8_0</code>, and a larger
+    <code>num_batch</code> for the runner. These are runner-level experiments;
+    keep the same model and measure TTFT before/after.
+  </li>
+</ul>
+
+<h3>4.5 Keep stable prompt prefixes for cache reuse</h3>
+<p>
+  Put stable content first (system prompt, tool schemas, repository map) and
+  the changing question last. Keep the rolling context append-only where
+  possible, and avoid dropping the oldest pair on every turn if that breaks
+  the common prefix. This can let Ollama/llama.cpp reuse KV cache across
+  requests, reducing prefill for follow-ups.
+</p>
+
+<h3>4.6 Consider a direct Ollama fast path or persistent pi RPC</h3>
+<ul>
+  <li>
+    For questions answered from injected context, calling Ollama directly
+    removes pi startup and tool-schema prefill entirely. The measured no-tools
+    pi floor is 4&ndash;6 s; a direct API call may be lower.
+  </li>
+  <li>
+    A persistent <code>pi --mode rpc</code> process could avoid per-question pi
+    startup and keep the tool schema/model context warm, while still starting a
+    fresh logical session per question. This is a larger architecture change
+    and should be considered after the retrieval fast path.
+  </li>
+</ul>
+
+<h3>4.7 Do not rely on tool-set restriction alone</h3>
+<p>
+  Restricting pi to read-only tools (<code>--tools read,grep,find,ls</code>)
+  produced worse TTFT in these tests because the model made more inspection
+  turns. The system prompt is also research-only today, so <code>edit</code>
+  and <code>write</code> can be excluded for safety, but this is not a
+  performance win by itself.
+</p>
+
+<h2>5. Suggested implementation order</h2>
+<table>
+  <thead>
+    <tr><th>Phase</th><th>Change</th><th>Expected TTFT impact</th><th>Risk</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>
+        Add local-only pi flags (<code>--no-context-files</code>,
+        <code>--no-extensions</code>, <code>--no-skills</code>,
+        <code>--no-prompt-templates</code>, <code>--no-themes</code>,
+        <code>--offline</code>); use <code>--no-tools</code> for more
+        overview-style questions; trim rolling context.
+      </td>
+      <td class="good">30&ndash;40% on common questions</td>
+      <td>Low</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>
+        Build a background repository map/symbol index at modal open and
+        pre-retrieve top chunks per question. Inject context and answer with
+        <code>--no-tools</code> when confidence is high; fall back to pi tools
+        otherwise.
+      </td>
+      <td class="good">50&ndash;75% on covered questions</td>
+      <td>Medium</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>
+        Direct Ollama fast path for context-answerable questions, and/or a
+        persistent pi RPC process; runner tuning and prefix-cache work.
+      </td>
+      <td class="good">Approach the 4&ndash;6 s model floor</td>
+      <td>Medium&ndash;high</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>6. How to measure after implementation</h2>
+<p>
+  Reuse <code>research/benchmark_ttft.py</code> or the small harness used for
+  this report. For each change, measure:
+</p>
+<ul>
+  <li>TTFT for the first broad question and for a follow-up.</li>
+  <li>TTFT for a question that names a specific file or function.</li>
+  <li>Number of tool turns before the first text delta.</li>
+  <li>Prompt tokens/characters sent to pi, and whether the answer quality
+      stayed acceptable.</li>
+</ul>
+<p>
+  A credible target is a median TTFT of 8&ndash;10 s or less for normal
+  repository questions, with the overview/retrieval fast path at 4&ndash;6 s.
+  That is comfortably more than the requested 30% improvement without changing
+  the model.
+</p>
+
+<h2>7. Caveats</h2>
+<ul>
+  <li>
+    These are single-machine measurements with a warm model. Cold-start model
+    load can add many seconds; keeping the model warm is important.
+  </li>
+  <li>
+    Tool-turn count varies with the question and model sampling. The medians
+    show the direction clearly, but individual runs ranged from about 9 s to
+    21 s on the same baseline question.
+  </li>
+  <li>
+    The 75% no-tools result used the repository overview as the injected
+    context. Arbitrary questions need good retrieval; if retrieval misses, the
+    fallback to pi tools will bring the tool-turn cost back.
+  </li>
+  <li>
+    No model change, no quantization change, and no RAG index was built for
+    this report. The recommendations are based on measuring the existing
+    pipeline and isolating the tool-loop cost.
+  </li>
+</ul>
+
+</body>
+</html>
