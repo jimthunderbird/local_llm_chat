@@ -22,12 +22,20 @@ spec {
     exploring the repository first
   - the default repository answer model is preloaded in the background while
     the modal opens
-  - pi activity is streamed immediately as progress events: agent start,
-    throttled thinking previews, tool start/end with short arguments and result
-    snippets, and answer start; the modal status line shows the latest activity
-    and the assistant message shows a single, non-collapsible pi activity line
-    that only displays the newest message (thinking previews replace one
-    another, and the line is truncated with an ellipsis instead of wrapping)
+  - pi activity is streamed in full into the assistant message, reproducing
+    the terminal experience: every reasoning/thinking block, every tool call
+    with its complete arguments, and each tool's live output are appended to
+    a collapsible "pi activity" section; the section stays pinned to the
+    newest entry while streaming, and the modal status line still shows the
+    latest one-line activity summary
+  - the pi activity section marks running tools and shows their elapsed time
+    so a long command is visibly still running instead of appearing frozen
+  - repository pi sessions load a scoped extension that injects a default
+    120-second timeout into every bash call and caps requested timeouts at
+    300 seconds, so an unbounded recursive search cannot hang the turn; the
+    repository system prompt also asks pi to use bounded searches and skip
+    huge or generated directories (temp, vendor, node_modules, .git, dist,
+    and assets) unless the question specifically requires them
   - each question starts a brand-new pi session with a unique session id;
     the previous pi session files are cleared immediately before the new turn;
     the modal keeps the previous questions and answers in memory, and the last
@@ -120,6 +128,15 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.full_streaming_output (completed) {
+  when I run "pi --model mimo-v2.6-flash:cloud" in terminal and ask the question, it shows pi's entire tool usage and reasoning process, plus the output, please migrate the similar experience and stream all those output in the /learn_git_repo's git repo modal
+}
+
+task (completed) {
+  bug:
+  in /learn_git_repo on repo /Users/jhuang/projects/home-cms, asking "how entity import works?" left pi activity stuck
+}
 
 task (completed) {
   please explicitly disable thinking for mimo-v2.6-flash:cloud

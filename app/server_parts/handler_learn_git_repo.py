@@ -192,6 +192,9 @@ class HandlerLearnGitRepoMixin:
                                 on_progress=lambda text: self._sse_text(
                                     "progress", text
                                 ),
+                                on_activity=lambda kind, payload: self._sse(
+                                    "activity", {**payload, "kind": kind}
+                                ),
                                 session_id=session_id,
                                 session_dir=session_dir,
                                 fast_overview=fast_overview,
@@ -215,6 +218,9 @@ class HandlerLearnGitRepoMixin:
                             on_log=lambda text: self._sse_text("log", text),
                             on_progress=lambda text: self._sse_text(
                                 "progress", text
+                            ),
+                            on_activity=lambda kind, payload: self._sse(
+                                "activity", {**payload, "kind": kind}
                             ),
                             session_id=session_id,
                             session_dir=session_dir,
