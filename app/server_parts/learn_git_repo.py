@@ -252,6 +252,11 @@ GIT_REPO_ROLLING_CONTEXT_MAX_CHARS = 18_000
 GIT_REPO_ROLLING_CONTEXT_LOCK = threading.RLock()
 GIT_REPO_ANSWER_PRELOAD_LOCK = threading.Lock()
 
+# Follow-up questions carry only the ending words of the previous answer as
+# conversational context, Gemini-style, so a new question starts a fresh
+# thread instead of replaying the whole rolling question-answer history.
+GIT_REPO_FOLLOW_UP_ANSWER_WORDS = 300
+
 # Repository chat is research-only. The restriction is supplied as a pi
 # system prompt for every turn instead of being prepended to each question.
 GIT_REPO_SYSTEM_PROMPT = (
@@ -644,6 +649,15 @@ def _fit_rolling_context(pairs: list[dict], budget: int) -> list[dict]:
     return fitted
 
 
+def _answer_tail(text: str, word_limit: int = GIT_REPO_FOLLOW_UP_ANSWER_WORDS) -> str:
+    """Return the ending ``word_limit`` words of one answer."""
+    words = str(text or "").split()
+    if not words:
+        return ""
+    limit = max(1, int(word_limit))
+    return " ".join(words[-limit:])
+
+
 GIT_REPO_CLOUD_PROMPT_PREFIX = (
     "Research on this codebase only! NO code changes!"
 )
@@ -665,26 +679,24 @@ def build_git_repo_question_prompt(
     """Build the exact prompt sent to pi for one repository question.
 
     The first question has no context wrapper. Every later question is sent to
-    pi in a brand-new session together with the last N question-answer pairs.
-    The local ornith-1.5:35b model uses the senior-architect prompt variant;
-    the cloud model keeps the original research-only prompt.
+    pi in a brand-new session together with the ending 300 words of the most
+    recent answer (Gemini-style follow-up context). The local ornith-1.5:35b
+    model uses the senior-architect prompt variant; the cloud model keeps the
+    original research-only prompt.
     """
     prompt = _guarded_question(question)
     owner_id = repo_id or _rolling_context_repo_id(session)
     if pairs is None:
         pairs = _read_rolling_chat_context(owner_id)
-    pairs = _fit_rolling_context(
-        pairs,
-        min(
-            GIT_REPO_ROLLING_CONTEXT_MAX_CHARS,
-            max(
-                1_000,
-                GIT_REPO_PI_MAX_QUESTION_CHARS - len(prompt) - 400,
-            ),
-        ),
-    )
+    pairs = [
+        pair for pair in pairs if isinstance(pair, dict)
+    ][-GIT_REPO_ROLLING_CONTEXT_N:]
+    # Only the tail of the previous answer is carried into the next question.
+    context = ""
+    if pairs:
+        context = _answer_tail(pairs[-1].get("answer") or "")
     local_model = str(model or "").strip() == GIT_REPO_PI_MODEL_35B
-    if not pairs:
+    if not context:
         if local_model:
             return (
                 f"{GIT_REPO_LOCAL_PROMPT_PREFIX} Respond to the following "
@@ -694,16 +706,20 @@ def build_git_repo_question_prompt(
             f"{GIT_REPO_CLOUD_PROMPT_PREFIX} Respond to the following "
             f'user input: "{prompt}"'
         )
-    context = _serialize_rolling_context(pairs)
+    budget = max(
+        1_000,
+        GIT_REPO_PI_MAX_QUESTION_CHARS - len(prompt) - 400,
+    )
+    context = _truncate_text(context, budget)
     if local_model:
         instruction = (
-            f"{GIT_REPO_LOCAL_PROMPT_PREFIX} Based on <context>, respond to "
-            f'the following user input: "{prompt}"'
+            f"{GIT_REPO_LOCAL_PROMPT_PREFIX} Respond to the following "
+            f'user input: "{prompt}"'
         )
     else:
         instruction = (
-            f"{GIT_REPO_CLOUD_PROMPT_PREFIX} Based on the context above, "
-            f'respond to the following user input: "{prompt}"'
+            f"{GIT_REPO_CLOUD_PROMPT_PREFIX} Respond to the following "
+            f'user input: "{prompt}"'
         )
     return "<context>\n" f"{context}\n" "</context>\n\n" f"{instruction}"
 
@@ -1581,7 +1597,11 @@ def get_git_repo_context_text(value: str) -> str:
     turns = [turn for turn in turns if isinstance(turn, dict)]
 
     rolling_pairs = _read_rolling_chat_context(repo_id)
-    lines.append("=== ROLLING CHAT CONTEXT (sent with each follow-up) ===")
+    lines.append("=== FOLLOW-UP CONTEXT (ending 300 words of the last answer) ===")
+    tail = _answer_tail(rolling_pairs[-1].get("answer") or "") if rolling_pairs else ""
+    lines.append(tail or "(none)")
+    lines.append("")
+    lines.append("=== QUESTION-ANSWER CACHE ===")
     if not rolling_pairs:
         lines.append("(none)")
     else:

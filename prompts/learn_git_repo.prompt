@@ -120,15 +120,20 @@ spec {
     review. Research and explore the code in this codebase only! NO code
     changes! DO not try any script execution! Respond to the following user
     input: <question>"
-  - every later question wraps the file's JSON content in <context>...</context>
+  - every later question carries only the ending 300 words of the most
+    recent answer as conversational context, wrapped in <context>...</context>,
     followed by the selected model's instruction and is sent to pi in a
-    brand-new session:
-    - cloud: "Research on this codebase only! NO code changes! Based on the
-      context above, respond to the following user input: <question>"
+    brand-new session (Gemini-style follow-up thread):
+    - cloud: "Research on this codebase only! NO code changes! Respond to
+      the following user input: <question>"
     - local ornith-1.5:35b: "You are a senior software architecture who have
       deep expertise on code review. Research and explore the code in this
-      codebase only! NO code changes! DO not try any script execution! Based
-      on <context>, respond to the following user input: <question>"
+      codebase only! NO code changes! DO not try any script execution!
+      Respond to the following user input: <question>"
+  - after each answer the question and answer are appended to the
+    question-answer cache in .chat/git_repos/rolling_chat_context.json and to
+    the modal's saved question history; the next follow-up reads the ending
+    300 words of that latest answer, not the full prior transcript
   - the context is trimmed if needed so the final prompt stays within the
     20,000-character pi question cap; no separate rewrite model is used
   - the original question is shown above the answer as "Sent to pi: ..."
@@ -146,6 +151,19 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.gemini_style_ux.follow_up_question_and_new_question_thread (completed) {
+  - when asking a question <question> in the question box on each question {
+    if there are existing answers already exists {
+      context: get the ending 300 words of {the answer's text}
+      prompt: 
+      ```
+      You are a senior software architecture who have deep expertise on code review. Research and explore the code in this codebase only! NO code changes! DO not try any script execution! Respond to the following user input: "<question>"
+      ```
+      send the {prompt} to the answer llm and get the answer, append the <question> and {answer} at the end and update the question-answer cache
+    }
+  }
+}
 
 task.refactor.ui_recent_chat_history (completed) {
   learn from the UI of /pdf_books, for each question that's asked on the repo, store the question-answer history, show the recently asked questions in the left column of the chat modal, when clicking on the question, show the content of the question
@@ -180,7 +198,7 @@ task.optimize_local_model_prompt (completed) {
 
   You are a senior software architecture who have deep expertise on code review. Research and explore the code in this codebase only! NO code changes! DO not try any script execution! Based on <context>, respond to the following user input: "<question>"
   ```
- 
+
 }
 
 task.shortcut.cancel_chat (completed) {
