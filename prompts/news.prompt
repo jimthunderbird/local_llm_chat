@@ -65,6 +65,14 @@ task (persistent) {
 
 ////////////////////////////////////////////////////////////////////////////////////////////
 
+task.quick_summary (completed) {
+  in the news list:
+  - on the right of each channel header, add a button "Quick Summary" {
+    when clicked:
+      - Open up a modal with a streamed, one-by-one summary of all news article content, each summary should be at most 150 words. Summary Model: ollama local model ornith-1.5:35b 
+  }
+}
+
 task.increase_news_article_modal_width (completed) {
   increase news article modal width by 20% 
 }

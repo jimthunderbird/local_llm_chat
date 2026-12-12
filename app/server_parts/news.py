@@ -100,6 +100,30 @@ def _article_title_from_url(url: str) -> str:
     return slug[:1].upper() + slug[1:]
 
 
+# Quick Summary in the news list: one streamed summary per story, capped at
+# 150 words, written by the local Ornith model from the article body.
+NEWS_QUICK_SUMMARY_MODEL = "ornith-1.5:35b"
+NEWS_QUICK_SUMMARY_WORDS = 150
+NEWS_QUICK_SUMMARY_NUM_PREDICT = 500
+NEWS_QUICK_SUMMARY_SOURCE_CHARS = 16_000
+NEWS_QUICK_SUMMARY_PROMPT = """You are writing a concise summary of one
+news article for a quick reader.
+
+Headline: {title}
+Source: {source}
+
+Article content:
+{source_text}
+
+Write one summary paragraph of at most {words} words (aim for 120 to 150
+words). Use ordinary English and cover only facts that appear in the article;
+never invent anything. Do not include a title, headings, bullet points,
+markdown, URLs, or a "Summary:" label. Write only the summary text.
+
+Summary:
+"""
+
+
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .core import SCRIPT_DIR

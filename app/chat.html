@@ -2503,6 +2503,115 @@
     cursor: pointer;
   }
   .news-tab-retry:hover { border-color: var(--accent); color: var(--text); }
+  #news-quick-summary-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 96;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3vh 3vw;
+    background: rgba(0, 0, 0, .62);
+    backdrop-filter: blur(2px);
+  }
+  #news-quick-summary-modal[hidden] { display: none; }
+  .news-quick-summary-card {
+    width: min(960px, 94vw);
+    height: min(840px, 88vh);
+    display: flex;
+    flex-direction: column;
+    background: #0d151e;
+    border: 1px solid #2b4056;
+    border-radius: 10px;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .7);
+    overflow: hidden;
+  }
+  .news-quick-summary-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    background: #101b26;
+    border-bottom: 1px solid #223344;
+  }
+  #news-quick-summary-title { flex: 0 1 auto; }
+  #news-quick-summary-note {
+    color: var(--dim);
+    font-size: 11px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #news-quick-summary-close {
+    margin-left: auto;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 3px;
+  }
+  #news-quick-summary-close:hover { color: var(--text); }
+  .news-quick-summary-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .news-quick-summary-item {
+    background: #0f1821;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .news-quick-summary-item-title {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .news-quick-summary-item-title a { color: inherit; }
+  .news-quick-summary-item-meta {
+    color: var(--dim);
+    font-size: 10.5px;
+    margin-top: 2px;
+  }
+  .news-quick-summary-text {
+    margin-top: 8px;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .news-quick-summary-text.is-error { color: var(--warn); }
+  .news-quick-summary-placeholder { color: var(--dim); font-size: 11.5px; }
+  .news-quick-summary-btn {
+    margin-left: auto;
+    align-self: center;
+    background: #142334;
+    border: 1px solid #30465d;
+    border-radius: 5px;
+    color: var(--accent-2);
+    font: inherit;
+    font-size: 10px;
+    letter-spacing: 0;
+    text-transform: none;
+    padding: 2px 8px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .news-quick-summary-btn:hover { border-color: var(--accent-2); color: #fff; }
+  .news-source-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .news-source-head {
     color: var(--accent);
     font-size: 11px;
@@ -7771,6 +7880,19 @@
   </div>
 </div>
 
+<div id="news-quick-summary-modal" hidden>
+  <div class="news-quick-summary-card" role="dialog" aria-modal="true"
+       aria-labelledby="news-quick-summary-title">
+    <div class="news-quick-summary-head">
+      <div id="news-quick-summary-title" class="news-modal-title">Quick Summary</div>
+      <span id="news-quick-summary-note"></span>
+      <button id="news-quick-summary-close" type="button"
+              title="Close quick summary (Esc)">×</button>
+    </div>
+    <div id="news-quick-summary-body" class="news-quick-summary-body"></div>
+  </div>
+</div>
+
 <div id="repo-context-modal" hidden>
   <div class="repo-context-card" role="dialog" aria-modal="true" aria-labelledby="repo-context-title">
     <div class="repo-context-head">
@@ -8206,6 +8328,11 @@ const newsFindCountEl = $("#news-find-count");
 const newsFindPrevEl = $("#news-find-prev");
 const newsFindNextEl = $("#news-find-next");
 const newsFindCloseEl = $("#news-find-close");
+const newsQuickSummaryModalEl = $("#news-quick-summary-modal");
+const newsQuickSummaryTitleEl = $("#news-quick-summary-title");
+const newsQuickSummaryNoteEl = $("#news-quick-summary-note");
+const newsQuickSummaryBodyEl = $("#news-quick-summary-body");
+const newsQuickSummaryCloseEl = $("#news-quick-summary-close");
 const newsBodyEl = $("#news-body");
 const newsTtsBtn = $("#news-tts");
 const newsPodcastBtn = $("#news-podcast");
@@ -12923,6 +13050,181 @@ function appendNewsTabStatus(container, entry) {
   container.appendChild(status);
 }
 
+let newsQuickSummaryController = null;
+let newsQuickSummaryGeneration = 0;
+
+function closeNewsQuickSummary() {
+  newsQuickSummaryGeneration += 1;
+  if (newsQuickSummaryController) {
+    newsQuickSummaryController.abort();
+    newsQuickSummaryController = null;
+  }
+  if (newsQuickSummaryModalEl) newsQuickSummaryModalEl.hidden = true;
+  if (newsQuickSummaryBodyEl) newsQuickSummaryBodyEl.textContent = "";
+  if (newsQuickSummaryNoteEl) newsQuickSummaryNoteEl.textContent = "";
+}
+
+function openNewsQuickSummary(channel, items) {
+  if (!newsQuickSummaryModalEl || !newsQuickSummaryBodyEl) return;
+  const stories = Array.isArray(items) ? items : [];
+  if (!stories.length) {
+    toast("There are no stories to summarize in this channel.");
+    return;
+  }
+  closeNewsQuickSummary();
+  const generation = newsQuickSummaryGeneration;
+  const controller = new AbortController();
+  newsQuickSummaryController = controller;
+  const label = String(channel || "News").trim() || "News";
+  newsQuickSummaryModalEl.hidden = false;
+  newsQuickSummaryTitleEl.textContent = `Quick Summary — ${label}`;
+  newsQuickSummaryNoteEl.textContent = `preparing ${stories.length} ${
+    stories.length === 1 ? "story" : "stories"
+  }…`;
+  newsQuickSummaryBodyEl.textContent = "";
+
+  const itemEls = new Map();
+  let currentIndex = 0;
+  const payloadItems = stories.map((item) => ({
+    title: String(item?.title || ""),
+    link: String(item?.link || ""),
+    source: String(item?.source || label),
+    summary: String(item?.summary || ""),
+    paragraphs: Array.isArray(item?.paragraphs)
+      ? item.paragraphs.map((text) => String(text || "")).filter(Boolean)
+      : [],
+  }));
+
+  const handlers = {
+    start: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      const total = Number(data?.total) || stories.length;
+      newsQuickSummaryNoteEl.textContent =
+        `0/${total} · ${String(data?.model || "ornith-1.5:35b")}`;
+    },
+    item: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      currentIndex = Number(data?.index) || itemEls.size + 1;
+      const wrap = document.createElement("section");
+      wrap.className = "news-quick-summary-item";
+      const title = document.createElement("div");
+      title.className = "news-quick-summary-item-title";
+      if (data?.link) {
+        const link = document.createElement("a");
+        link.href = String(data.link);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = String(data?.title || "Untitled story");
+        title.appendChild(link);
+      } else {
+        title.textContent = String(data?.title || "Untitled story");
+      }
+      const meta = document.createElement("div");
+      meta.className = "news-quick-summary-item-meta";
+      meta.textContent = [
+        String(data?.source || label),
+        `story ${currentIndex} of ${Number(data?.total) || stories.length}`,
+      ].filter(Boolean).join(" · ");
+      const text = document.createElement("div");
+      text.className = "news-quick-summary-text";
+      text.textContent = "";
+      wrap.append(title, meta, text);
+      newsQuickSummaryBodyEl.appendChild(wrap);
+      itemEls.set(currentIndex, { wrap, text, meta });
+      newsQuickSummaryBodyEl.scrollTop =
+        newsQuickSummaryBodyEl.scrollHeight;
+    },
+    delta: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      const item = itemEls.get(currentIndex);
+      if (!item) return;
+      item.text.textContent += String(data?.text || "");
+      newsQuickSummaryBodyEl.scrollTop =
+        newsQuickSummaryBodyEl.scrollHeight;
+    },
+    item_done: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      const index = Number(data?.index) || currentIndex;
+      const item = itemEls.get(index);
+      if (!item) return;
+      if (data?.error) {
+        item.text.classList.add("is-error");
+        item.text.textContent = String(data.error);
+      } else {
+        const words = Number(data?.words) || 0;
+        const parts = [item.meta.textContent];
+        if (words) parts.push(`${words} words`);
+        if (data?.truncated) parts.push("word limit reached");
+        item.meta.textContent = parts.filter(Boolean).join(" · ");
+      }
+      const done = itemEls.size;
+      const total = stories.length;
+      newsQuickSummaryNoteEl.textContent = `${done}/${total} summaries`;
+    },
+    error: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      newsQuickSummaryNoteEl.textContent =
+        String(data?.message || "Quick Summary failed.");
+    },
+    done: (data) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      const count = Number(data?.count) || itemEls.size;
+      newsQuickSummaryNoteEl.textContent = `done · ${count} ${
+        count === 1 ? "summary" : "summaries"
+      }`;
+    },
+  };
+
+  streamSSE(
+    "/api/news_quick_summary",
+    { channel: label, items: payloadItems },
+    handlers,
+    controller.signal
+  )
+    .catch((error) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      if (error?.name === "AbortError") return;
+      newsQuickSummaryNoteEl.textContent =
+        error?.message || String(error);
+    })
+    .finally(() => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      if (newsQuickSummaryController === controller) {
+        newsQuickSummaryController = null;
+      }
+    });
+}
+
+newsQuickSummaryCloseEl?.addEventListener("click", closeNewsQuickSummary);
+newsQuickSummaryModalEl?.addEventListener("click", (event) => {
+  if (event.target === newsQuickSummaryModalEl) closeNewsQuickSummary();
+});
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape" || !newsQuickSummaryModalEl) return;
+    if (newsQuickSummaryModalEl.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeNewsQuickSummary();
+  },
+  true
+);
+
+function newsQuickSummaryButton(channel, items) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "news-quick-summary-btn";
+  button.textContent = "Quick Summary";
+  button.title = `Summarize every story in ${channel}`;
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openNewsQuickSummary(channel, items);
+  });
+  return button;
+}
+
 function renderNewsList(entry) {
   const container = entry.newsEl;
   if (!container) return;
@@ -13025,6 +13327,16 @@ function renderNewsList(entry) {
   }
   head.appendChild(source);
   head.appendChild(note);
+  if (
+    !activeTab
+    && !entry.newsDocs
+    && groups.length === 1
+    && visibleItems.length
+  ) {
+    head.appendChild(
+      newsQuickSummaryButton(groups[0].source, groups[0].items)
+    );
+  }
   container.appendChild(head);
 
   if (entry.newsDescription) {
@@ -13060,7 +13372,14 @@ function renderNewsList(entry) {
     if (showSourceHeads) {
       const groupHead = document.createElement("div");
       groupHead.className = "news-source-head";
-      groupHead.textContent = group.source;
+      const groupLabel = document.createElement("span");
+      groupLabel.textContent = group.source;
+      groupHead.appendChild(groupLabel);
+      if (!activeTab && !entry.newsDocs) {
+        groupHead.appendChild(
+          newsQuickSummaryButton(group.source, group.items)
+        );
+      }
       container.appendChild(groupHead);
     }
 

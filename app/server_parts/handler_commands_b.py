@@ -652,6 +652,184 @@ class HandlerCommandsBMixin:
                 return
         self._stream_news_events("news_fetch.php", "/medium", argv)
 
+    def _news_quick_summary_source(
+        self,
+        title: str,
+        source: str,
+        summary: str,
+        paragraphs: list[str],
+    ) -> str:
+        """Build the source text for one Quick Summary request."""
+        parts = [f"Title: {title}", f"Source: {source}"]
+        summary = str(summary or "").strip()
+        if summary and summary != (paragraphs[0] if paragraphs else ""):
+            parts.append(f"Feed summary: {summary}")
+        for paragraph in paragraphs:
+            text = str(paragraph or "").strip()
+            if text:
+                parts.append(text)
+        return "\n\n".join(parts)
+
+    def _handle_news_quick_summary(self, payload: dict) -> None:
+        """Stream one short summary per news story for a channel.
+
+        The browser sends the stories shown in one channel. Each article body
+        is loaded on demand when the feed did not already include enough text;
+        the local Ornith model then streams a summary of at most 150 words.
+        """
+        channel = str(payload.get("channel") or "News").strip() or "News"
+        raw_items = payload.get("items")
+        stories = [
+            item for item in (raw_items if isinstance(raw_items, list) else [])
+            if isinstance(item, dict)
+        ]
+        self._begin_sse()
+        if not stories:
+            self._sse("error", {"message": "No news stories were provided."})
+            self._sse("done", {"count": 0})
+            return
+
+        total = len(stories)
+        completed = 0
+        self._sse(
+            "start",
+            {
+                "channel": channel,
+                "total": total,
+                "words": NEWS_QUICK_SUMMARY_WORDS,
+                "model": NEWS_QUICK_SUMMARY_MODEL,
+            },
+        )
+        try:
+            for index, item in enumerate(stories, 1):
+                title = str(item.get("title") or "Untitled story").strip()
+                link = str(item.get("link") or "").strip()
+                source = str(item.get("source") or channel).strip() or channel
+                summary = str(item.get("summary") or "").strip()
+                paragraphs = [
+                    str(paragraph).strip()
+                    for paragraph in (item.get("paragraphs") or [])
+                    if str(paragraph).strip()
+                ]
+                self._sse(
+                    "item",
+                    {
+                        "index": index,
+                        "total": total,
+                        "title": title,
+                        "source": source,
+                        "link": link,
+                    },
+                )
+                try:
+                    source_text = self._news_quick_summary_source(
+                        title, source, summary, paragraphs
+                    )
+                    if (
+                        len(source_text) < 600
+                        and re.match(r"^https?://", link, re.IGNORECASE)
+                    ):
+                        try:
+                            article = fetch_news_article(
+                                link, title, timeout=60
+                            )
+                        except (OSError, RuntimeError, ValueError,
+                                subprocess.SubprocessError):
+                            article = None
+                        fetched = [
+                            str(paragraph).strip()
+                            for paragraph in (
+                                (article or {}).get("paragraphs") or []
+                            )
+                            if str(paragraph).strip()
+                        ]
+                        if fetched:
+                            paragraphs = fetched
+                            source_text = self._news_quick_summary_source(
+                                title, source, summary, paragraphs
+                            )
+                    if not source_text.strip():
+                        raise RuntimeError(
+                            "No article content was available for this story"
+                        )
+
+                    prompt = NEWS_QUICK_SUMMARY_PROMPT.format(
+                        title=title,
+                        source=source,
+                        source_text=source_text[
+                            :NEWS_QUICK_SUMMARY_SOURCE_CHARS
+                        ],
+                        words=NEWS_QUICK_SUMMARY_WORDS,
+                    )
+                    request = {
+                        "model": NEWS_QUICK_SUMMARY_MODEL,
+                        "prompt": prompt,
+                        "stream": True,
+                        "think": False,
+                        "keep_alive": chat.OLLAMA_KEEP_ALIVE,
+                        "options": {
+                            "temperature": 0.4,
+                            "num_ctx": chat.ANSWER_NUM_CTX,
+                            "num_predict": NEWS_QUICK_SUMMARY_NUM_PREDICT,
+                        },
+                    }
+                    text_parts: list[str] = []
+                    truncated = False
+                    with requests.post(
+                        f"{chat.OLLAMA_HOST}/api/generate",
+                        json=request,
+                        stream=True,
+                        timeout=(10, 900),
+                    ) as response:
+                        response.raise_for_status()
+                        for line in response.iter_lines(decode_unicode=True):
+                            if not line:
+                                continue
+                            try:
+                                event = json.loads(line)
+                            except json.JSONDecodeError:
+                                continue
+                            if event.get("error"):
+                                raise RuntimeError(
+                                    f"Ollama error: {event['error']}"
+                                )
+                            token = event.get("response", "")
+                            if token:
+                                candidate = "".join(text_parts) + token
+                                if (
+                                    len(candidate.split())
+                                    > NEWS_QUICK_SUMMARY_WORDS
+                                ):
+                                    truncated = True
+                                    break
+                                text_parts.append(token)
+                                self._sse_text("delta", token)
+                            if event.get("done"):
+                                break
+                    summary_words = len("".join(text_parts).split())
+                    self._sse(
+                        "item_done",
+                        {
+                            "index": index,
+                            "words": summary_words,
+                            "truncated": truncated,
+                        },
+                    )
+                    completed += 1
+                except ClientDisconnected:
+                    raise
+                except Exception as exc:
+                    message = f"Could not summarize this story: {exc}"
+                    self._sse_text("delta", message)
+                    self._sse(
+                        "item_done",
+                        {"index": index, "words": 0, "error": message},
+                    )
+                    completed += 1
+        except ClientDisconnected:
+            return
+        self._sse("done", {"count": completed})
+
     def _command_ai_news_podcast(self, argument: str) -> None:
         """List the five newest stories and offer a two-voice podcast.
 
@@ -956,7 +1134,15 @@ class HandlerCommandsBMixin:
 from .command_config import GUTENBERG_BOOK_RESULT_LIMIT, GUTENBERG_NEWS_SITE_QUERY
 from .core import SCRIPT_DIR
 from .library import _combine_gutenberg_cards, search_gutenberg_books, search_gutenberg_books_google_news, search_internet_archive, search_openlibrary_inside
-from .news import medium_username
+from .news import (
+    NEWS_QUICK_SUMMARY_MODEL,
+    NEWS_QUICK_SUMMARY_NUM_PREDICT,
+    NEWS_QUICK_SUMMARY_PROMPT,
+    NEWS_QUICK_SUMMARY_SOURCE_CHARS,
+    NEWS_QUICK_SUMMARY_WORDS,
+    fetch_news_article,
+    medium_username,
+)
 from .podcast import AI_NEWS_PODCAST_LIMIT, AI_NEWS_PODCAST_QUERY
 from .reddit import REDDIT_MAX_RESULTS, _reddit_entities_streaming, _reddit_quote_phrase, collect_reddit_entries
 from .retrieval import ClientDisconnected, news_id_for_item, news_is_learned

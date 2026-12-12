@@ -2289,6 +2289,12 @@ class HandlerCoreMixin:
             target = str(payload.get("target") or "").strip()
             self._handle_tutorial_finder_agent(target)
             return
+        if parsed.path == "/api/news_quick_summary":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_news_quick_summary(payload)
+            return
         if parsed.path == "/api/news_learn":
             payload = self._read_json()
             if payload is None:
