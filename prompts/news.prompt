@@ -74,6 +74,10 @@ task.quick_summary (completed) {
   - in the {streaming_summary_modal}:
     - do not auto scroll
     - make each word dictionary searchable
+
+  task.bug.dictionary_modal_not_showing (completed) {
+    when clicking on the word in {streaming_summary_modal}, the dictionary explanation modal is not showing up!
+  }
 }
 
 task.increase_news_article_modal_width (completed) {

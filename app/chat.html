@@ -1340,9 +1340,10 @@
   #popup {
     position: fixed;
     /* Must sit above every modal (knowledge graph 80, concept reader 85,
-     * video panel 58, learn panel 59, maximized video 70) so word clicks in
-     * in-modal answers actually show the streaming /dict popup on top. */
-    z-index: 95;
+     * video panel 58, learn panel 59, maximized video 70, news quick
+     * summary 96) so word clicks in in-modal answers actually show the
+     * streaming /dict popup on top. */
+    z-index: 100;
     width: min(440px, calc(100vw - 24px));
     max-height: min(56vh, 520px);
     display: flex;
