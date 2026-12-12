@@ -620,6 +620,41 @@ class HandlerCommandsCMixin:
             except ClientDisconnected:
                 pass
 
+    def _handle_news_quick_summary_translate(self, text: str) -> None:
+        """Stream a Simplified Chinese translation of one Quick Summary."""
+        self._begin_sse()
+        try:
+            value = str(text or "").strip()
+            if not value:
+                raise RuntimeError("There is no summary text to translate.")
+            if len(value) > MAX_TRANSLATION_CHARS:
+                raise RuntimeError(
+                    f"Summary is too long to translate (limit "
+                    f"{MAX_TRANSLATION_CHARS:,} characters)."
+                )
+            self._sse(
+                "start",
+                {
+                    "model": NEWS_QUICK_SUMMARY_MODEL,
+                    "paragraphs": 1,
+                },
+            )
+            self._stream_translation_paragraph(
+                value, model=NEWS_QUICK_SUMMARY_MODEL
+            )
+            self._sse("done", {"paragraphs": 1})
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse(
+                    "error",
+                    {"message": f"Translation failed: {exc}"},
+                )
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
     # ---- SSE: AI news podcast ---------------------------------------
     def _handle_ai_news_podcast(self, payload: dict) -> None:
         """Draft a 2000-word host/guest podcast from current news stories.
@@ -1691,10 +1726,12 @@ class HandlerCommandsCMixin:
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks)[:AI_NEWS_PODCAST_SOURCE_CHARS]
 
-    def _stream_translation_paragraph(self, paragraph: str) -> None:
+    def _stream_translation_paragraph(
+        self, paragraph: str, model: str = ""
+    ) -> None:
         """Stream one paragraph's Simplified Chinese translation."""
         payload = {
-            "model": ANSWER_TRANSLATION_MODEL,
+            "model": model or ANSWER_TRANSLATION_MODEL,
             "prompt": chat.ANSWER_TRANSLATION_PROMPT.format(text=paragraph),
             "stream": True,
             "think": False,
@@ -2247,6 +2284,7 @@ from .news_research import NEWS_SOURCES
 from .english_corner import ENGLISH_CORNER_DEFAULT_RANGE, ENGLISH_CORNER_DISABLED_VALUES, _load_english_corner_settings, _save_english_corner_settings, english_corner_vocabulary
 from .mathtutor import _mathtutor_latest_session, _mathtutor_load_session, _mathtutor_public_session
 from .news import _article_title_from_url, fetch_news_article
+from .news import NEWS_QUICK_SUMMARY_MODEL
 from .podcast import AI_NEWS_PODCAST_LIMIT, AI_NEWS_PODCAST_MODEL, AI_NEWS_PODCAST_NUM_CTX, AI_NEWS_PODCAST_NUM_PREDICT, AI_NEWS_PODCAST_PROMPT, AI_NEWS_PODCAST_SOURCE_CHARS
 from .programming import language_code_fence, language_coding_model, language_uses_official_docs, normalize_language
 from .programming_docs import split_translation_paragraphs

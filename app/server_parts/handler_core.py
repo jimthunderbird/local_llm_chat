@@ -2295,6 +2295,18 @@ class HandlerCoreMixin:
                 return
             self._handle_news_quick_summary(payload)
             return
+        if parsed.path == "/api/news_quick_summary_translate":
+            payload = self._read_json()
+            if payload is None:
+                return
+            text = payload.get("text")
+            if not isinstance(text, str) or not text.strip():
+                self._send_error_json(
+                    "Missing summary text to translate", 400
+                )
+                return
+            self._handle_news_quick_summary_translate(text)
+            return
         if parsed.path == "/api/news_learn":
             payload = self._read_json()
             if payload is None:

@@ -2577,6 +2577,25 @@
     line-height: 1.4;
   }
   .news-quick-summary-item-title a { color: inherit; }
+  .news-quick-summary-title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .news-quick-summary-title-row .news-quick-summary-item-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .news-quick-summary-translate { flex: 0 0 auto; }
+  .news-quick-summary-translation {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #2b4056;
+    color: #b9d4ea;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .news-quick-summary-translation.is-error { color: var(--warn); }
   .news-quick-summary-item-meta {
     color: var(--dim);
     font-size: 10.5px;
@@ -13053,6 +13072,7 @@ function appendNewsTabStatus(container, entry) {
 
 let newsQuickSummaryController = null;
 let newsQuickSummaryGeneration = 0;
+const newsQuickSummaryTranslationStreams = new Set();
 
 function closeNewsQuickSummary() {
   newsQuickSummaryGeneration += 1;
@@ -13060,6 +13080,10 @@ function closeNewsQuickSummary() {
     newsQuickSummaryController.abort();
     newsQuickSummaryController = null;
   }
+  for (const controller of newsQuickSummaryTranslationStreams) {
+    controller.abort();
+  }
+  newsQuickSummaryTranslationStreams.clear();
   if (newsQuickSummaryModalEl) newsQuickSummaryModalEl.hidden = true;
   if (newsQuickSummaryBodyEl) newsQuickSummaryBodyEl.textContent = "";
   if (newsQuickSummaryNoteEl) newsQuickSummaryNoteEl.textContent = "";
@@ -13078,6 +13102,118 @@ function scheduleNewsQuickSummaryItemRender(item) {
     item.renderPending = false;
     renderNewsQuickSummaryItem(item);
   }, 60);
+}
+
+function renderNewsQuickSummaryTranslation(item) {
+  if (!item?.translationEl?.isConnected) return;
+  item.translationEl.textContent = "";
+  item.translationEl.appendChild(
+    renderMarkdown(item.translationBuffer || "", true)
+  );
+}
+
+function scheduleNewsQuickSummaryTranslationRender(item) {
+  if (!item || item.translationRenderPending) return;
+  item.translationRenderPending = true;
+  window.setTimeout(() => {
+    item.translationRenderPending = false;
+    renderNewsQuickSummaryTranslation(item);
+  }, 60);
+}
+
+function syncNewsQuickSummaryTranslateButton(item) {
+  if (!item?.translateBtn) return;
+  if (item.translationBusy) {
+    item.translateBtn.textContent = "翻译中…";
+    item.translateBtn.disabled = true;
+    return;
+  }
+  if (item.translationDone) {
+    item.translateBtn.textContent = item.translationVisible
+      ? "隐藏中文"
+      : "显示中文";
+    item.translateBtn.disabled = false;
+    item.translateBtn.title = item.translationVisible
+      ? "Hide the Simplified Chinese translation"
+      : "Show the Simplified Chinese translation";
+    return;
+  }
+  item.translateBtn.textContent = "中文";
+  item.translateBtn.disabled =
+    !String(item.buffer || "").trim() || Boolean(item.error);
+  item.translateBtn.title = "Translate this summary into Simplified Chinese";
+}
+
+function toggleNewsQuickSummaryTranslation(item) {
+  if (!item || item.translationBusy) return;
+  if (item.translationDone) {
+    item.translationVisible = !item.translationVisible;
+    item.translationEl.hidden = !item.translationVisible;
+    syncNewsQuickSummaryTranslateButton(item);
+    return;
+  }
+  const text = String(item.buffer || "").trim();
+  if (!text) return;
+  item.translationBusy = true;
+  item.translationVisible = true;
+  item.translationDone = false;
+  item.translationError = "";
+  item.translationEl.hidden = false;
+  item.translationEl.classList.remove("is-error");
+  item.translationBuffer = "";
+  renderNewsQuickSummaryTranslation(item);
+  syncNewsQuickSummaryTranslateButton(item);
+
+  const generation = newsQuickSummaryGeneration;
+  const controller = new AbortController();
+  item.translationController = controller;
+  newsQuickSummaryTranslationStreams.add(controller);
+  streamSSE(
+    "/api/news_quick_summary_translate",
+    { text },
+    {
+      delta: (data) => {
+        if (generation !== newsQuickSummaryGeneration) return;
+        item.translationBuffer += String(data?.text || "");
+        scheduleNewsQuickSummaryTranslationRender(item);
+      },
+      done: () => {
+        if (generation !== newsQuickSummaryGeneration) return;
+        item.translationBusy = false;
+        item.translationDone = true;
+        renderNewsQuickSummaryTranslation(item);
+        syncNewsQuickSummaryTranslateButton(item);
+      },
+      error: (data) => {
+        if (generation !== newsQuickSummaryGeneration) return;
+        item.translationBusy = false;
+        item.translationDone = false;
+        item.translationError = String(
+          data?.message || "Translation failed."
+        );
+        item.translationEl.textContent = item.translationError;
+        item.translationEl.classList.add("is-error");
+        syncNewsQuickSummaryTranslateButton(item);
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (generation !== newsQuickSummaryGeneration) return;
+      if (error?.name === "AbortError") return;
+      item.translationBusy = false;
+      item.translationDone = false;
+      item.translationError = error?.message || String(error);
+      item.translationEl.textContent = item.translationError;
+      item.translationEl.classList.add("is-error");
+      syncNewsQuickSummaryTranslateButton(item);
+    })
+    .finally(() => {
+      newsQuickSummaryTranslationStreams.delete(controller);
+      if (item.translationController === controller) {
+        item.translationController = null;
+      }
+    });
 }
 
 function openNewsQuickSummary(channel, items) {
@@ -13145,15 +13281,48 @@ function openNewsQuickSummary(channel, items) {
       text.className = "news-quick-summary-text markdown";
       text.dataset.clickable = "true";
       text.textContent = "";
-      wrap.append(title, meta, text);
-      newsQuickSummaryBodyEl.appendChild(wrap);
-      itemEls.set(currentIndex, {
+      const translationEl = document.createElement("div");
+      translationEl.className = "news-quick-summary-translation markdown";
+      translationEl.dataset.clickable = "true";
+      translationEl.hidden = true;
+      const itemState = {
         wrap,
         text,
         meta,
         buffer: "",
         renderPending: false,
+        error: "",
+        translationEl,
+        translationBuffer: "",
+        translationRenderPending: false,
+        translationBusy: false,
+        translationDone: false,
+        translationVisible: false,
+        translationError: "",
+        translationController: null,
+        translateBtn: null,
+      };
+      const translateBtn = document.createElement("button");
+      translateBtn.type = "button";
+      translateBtn.className =
+        "translate-btn news-quick-summary-translate";
+      translateBtn.textContent = "中文";
+      translateBtn.disabled = true;
+      translateBtn.title =
+        "Translate this summary into Simplified Chinese";
+      translateBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleNewsQuickSummaryTranslation(itemState);
       });
+      itemState.translateBtn = translateBtn;
+      const titleRow = document.createElement("div");
+      titleRow.className = "news-quick-summary-title-row";
+      titleRow.append(title, translateBtn);
+      wrap.append(titleRow, meta, text, translationEl);
+      newsQuickSummaryBodyEl.appendChild(wrap);
+      syncNewsQuickSummaryTranslateButton(itemState);
+      itemEls.set(currentIndex, itemState);
     },
     delta: (data) => {
       if (generation !== newsQuickSummaryGeneration) return;
@@ -13168,6 +13337,7 @@ function openNewsQuickSummary(channel, items) {
       const item = itemEls.get(index);
       if (!item) return;
       if (data?.error) {
+        item.error = String(data.error);
         item.text.classList.add("is-error");
         item.text.textContent = String(data.error);
       } else {
@@ -13178,6 +13348,7 @@ function openNewsQuickSummary(channel, items) {
         if (data?.truncated) parts.push("word limit reached");
         item.meta.textContent = parts.filter(Boolean).join(" · ");
       }
+      syncNewsQuickSummaryTranslateButton(item);
       const done = itemEls.size;
       const total = stories.length;
       newsQuickSummaryNoteEl.textContent = `${done}/${total} summaries`;

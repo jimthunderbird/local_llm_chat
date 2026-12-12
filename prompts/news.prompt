@@ -78,6 +78,14 @@ task.quick_summary (completed) {
   task.bug.dictionary_modal_not_showing (completed) {
     when clicking on the word in {streaming_summary_modal}, the dictionary explanation modal is not showing up!
   }
+
+  task.chinese_translation (completed) {
+    in the {streaming_summary_modal}, next to each story link:
+    - add a Chinese Translation button {
+      when clicked:
+      - translate the summary of this news to simplified chinese using ollama local model ornith-1.5:35b 
+    }
+  }
 }
 
 task.increase_news_article_modal_width (completed) {
