@@ -1,3 +1,8 @@
+task.tab_navigation_shortcut (completed) {
+  ctrl + h -> switch to the previous tab (tab on the left) and it can cycle through the tabs
+  ctrl + j -> switch to the next tab (tab on the right) and it can cycle through the tabs
+}
+
 task (completed) {
   for the main answer model, still use ollama local model ornith-1.5:35b
 }

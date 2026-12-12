@@ -8762,6 +8762,40 @@ function switchTab(id) {
   inputEl.focus({ preventScroll: true });
 }
 
+function cycleTab(direction) {
+  if (!tabs.length) return false;
+  const index = tabs.findIndex((tab) => tab.id === activeTabId);
+  const base = index < 0 ? 0 : index;
+  const nextIndex = (base + direction + tabs.length) % tabs.length;
+  switchTab(tabs[nextIndex].id);
+  return true;
+}
+
+// Ctrl+H / Ctrl+J switch to the previous / next chat tab and wrap around at
+// either end. Use capture so this also works while the composer has focus and
+// so the browser's built-in Ctrl+H history / Ctrl+J downloads do not fire.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (
+      !event.ctrlKey
+      || event.metaKey
+      || event.altKey
+      || event.shiftKey
+    ) {
+      return;
+    }
+    const key = String(event.key || "").toLowerCase();
+    if (key !== "h" && key !== "j") return;
+    if (!tabs.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cycleTab(key === "h" ? -1 : 1);
+  },
+  true
+);
+
 function closeTab(id) {
   const index = tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return;
