@@ -2248,6 +2248,9 @@ class HandlerCoreMixin:
                 question,
                 reset=bool(payload.get("reset")),
                 model=str(payload.get("model") or ""),
+                history_entry_id=str(
+                    payload.get("history_entry_id") or ""
+                ).strip(),
             )
             return
         if parsed.path == "/api/learn_git_repo_stop":

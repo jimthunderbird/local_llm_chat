@@ -84,7 +84,12 @@ class HandlerLearnGitRepoMixin:
                 pass
 
     def _handle_learn_git_repo_chat(
-        self, url: str, question: str, reset: bool = False, model: str = ""
+        self,
+        url: str,
+        question: str,
+        reset: bool = False,
+        model: str = "",
+        history_entry_id: str = "",
     ) -> None:
         """Stream one answer scoped to a learned repository."""
         try:
@@ -128,6 +133,7 @@ class HandlerLearnGitRepoMixin:
                         question,
                         session=session,
                         model=answer_model,
+                        history_entry_id=history_entry_id,
                     )
                     self._sse(
                         "rewritten",
@@ -174,6 +180,7 @@ class HandlerLearnGitRepoMixin:
                         session,
                         question,
                         answer,
+                        history_entry_id=history_entry_id,
                     )
                     done_payload = {
                         "state": session.snapshot(),

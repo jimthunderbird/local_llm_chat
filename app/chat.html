@@ -22038,6 +22038,14 @@ function sendLearnGitRepoMessage() {
   if (learnGitRepoPreparing || !learnGitRepoReady || learnGitRepoBusy) return;
   const question = String(learnGitRepoInputEl?.value || "").trim();
   if (!question) return;
+  // When a saved question is open in the preview, a new question is a
+  // follow-up in that saved thread. It must not create a new question-list
+  // entry; its question and answer are appended to the saved entry instead.
+  const followUpEntry =
+    learnGitRepoHistoryPreviewActive && learnGitRepoCachedEntry?.id
+      ? learnGitRepoCachedEntry
+      : null;
+  const followUpEntryId = followUpEntry ? String(followUpEntry.id) : "";
   const generation = learnGitRepoGeneration;
   const isCurrent = () =>
     generation === learnGitRepoGeneration && learnGitRepoController === controller;
@@ -22046,9 +22054,11 @@ function sendLearnGitRepoMessage() {
   learnGitRepoBusy = true;
   if (learnGitRepoInputEl) learnGitRepoInputEl.value = "";
   if (learnGitRepoSendEl) learnGitRepoSendEl.disabled = true;
-  restoreLearnGitRepoLiveView();
+  if (!followUpEntryId) {
+    restoreLearnGitRepoLiveView();
+    learnGitRepoAddPendingHistory(question);
+  }
   learnGitRepoAppendUser(question);
-  learnGitRepoAddPendingHistory(question);
   const message = learnGitRepoAppendAssistant();
   learnGitRepoScrollToBottom();
   const controller = new AbortController();
@@ -22214,6 +22224,22 @@ function sendLearnGitRepoMessage() {
       message.thinking = false;
       message.streaming = false;
       learnGitRepoRenderMessage(message);
+      if (
+        followUpEntryId
+        && learnGitRepoCachedEntry
+        && String(learnGitRepoCachedEntry.id) === followUpEntryId
+      ) {
+        // Mirror the server's append locally so the open preview stays in
+        // sync without a second round-trip.
+        const prior = String(learnGitRepoCachedEntry.answer || "")
+          .replace(/\s+$/, "");
+        const block = (`**Follow-up question:** ${question}\n\n`
+          + String(message.text || "")).trim();
+        learnGitRepoCachedEntry.answer = prior
+          ? `${prior}\n\n---\n\n${block}`
+          : block;
+        learnGitRepoCachedEntry.model = learnGitRepoSelectedModel();
+      }
       // The answer is complete even if the background checkpoint is still
       // running. Release the composer; the server waits for the checkpoint
       // before it starts pi for the next question.
@@ -22226,7 +22252,13 @@ function sendLearnGitRepoMessage() {
 
   streamSSE(
     "/api/learn_git_repo_chat",
-    { url: learnGitRepoUrl, question, reset, model: learnGitRepoSelectedModel() },
+    {
+      url: learnGitRepoUrl,
+      question,
+      reset,
+      model: learnGitRepoSelectedModel(),
+      history_entry_id: followUpEntryId,
+    },
     handlers,
     controller.signal
   )

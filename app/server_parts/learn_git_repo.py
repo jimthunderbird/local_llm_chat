@@ -675,26 +675,33 @@ def build_git_repo_question_prompt(
     repo_id: str = "",
     pairs: list[dict] | None = None,
     model: str = "",
+    history_entry_id: str = "",
 ) -> str:
     """Build the exact prompt sent to pi for one repository question.
 
     The first question has no context wrapper. Every later question is sent to
     pi in a brand-new session together with the ending 300 words of the most
-    recent answer (Gemini-style follow-up context). The local ornith-1.5:35b
-    model uses the senior-architect prompt variant; the cloud model keeps the
-    original research-only prompt.
+    recent answer (Gemini-style follow-up context). When the question is a
+    follow-up to a saved history entry, that entry's answer provides the tail
+    instead of the rolling context. The local ornith-1.5:35b model uses the
+    senior-architect prompt variant; the cloud model keeps the original
+    research-only prompt.
     """
     prompt = _guarded_question(question)
     owner_id = repo_id or _rolling_context_repo_id(session)
-    if pairs is None:
-        pairs = _read_rolling_chat_context(owner_id)
-    pairs = [
-        pair for pair in pairs if isinstance(pair, dict)
-    ][-GIT_REPO_ROLLING_CONTEXT_N:]
     # Only the tail of the previous answer is carried into the next question.
     context = ""
-    if pairs:
-        context = _answer_tail(pairs[-1].get("answer") or "")
+    saved_entry = _history_entry_by_id(owner_id, history_entry_id)
+    if saved_entry is not None:
+        context = _answer_tail(saved_entry.get("answer") or "")
+    if not context:
+        if pairs is None:
+            pairs = _read_rolling_chat_context(owner_id)
+        pairs = [
+            pair for pair in pairs if isinstance(pair, dict)
+        ][-GIT_REPO_ROLLING_CONTEXT_N:]
+        if pairs:
+            context = _answer_tail(pairs[-1].get("answer") or "")
     local_model = str(model or "").strip() == GIT_REPO_PI_MODEL_35B
     if not context:
         if local_model:
@@ -728,8 +735,14 @@ def record_git_repo_turn(
     session: ChatState,
     question: str,
     answer: str,
+    history_entry_id: str = "",
 ) -> None:
-    """Persist one completed turn as part of the rolling N-pair context."""
+    """Persist one completed turn as part of the rolling N-pair context.
+
+    When ``history_entry_id`` names a saved entry, the turn is a follow-up to
+    that entry: its question and answer are appended to the saved entry's text
+    instead of creating a new item in the modal's question list.
+    """
     turns = getattr(session, "git_repo_turns", None)
     if not isinstance(turns, list):
         turns = []
@@ -770,6 +783,10 @@ def record_git_repo_turn(
         for turn in turns[-GIT_REPO_ROLLING_CONTEXT_N:]
     ]
     _write_rolling_chat_context(repo_id, round_number, pairs)
+    if history_entry_id and append_git_repo_history(
+        session, history_entry_id, question, answer
+    ) is not None:
+        return
     record_git_repo_history(session, question, answer)
 
 
@@ -782,6 +799,17 @@ def _read_git_repo_history(repo_id: str) -> list[dict]:
     if not isinstance(data, list):
         return []
     return [item for item in data if isinstance(item, dict)]
+
+
+def _history_entry_by_id(repo_id: str, entry_id: str) -> dict | None:
+    """Return the saved question-answer entry with ``entry_id``."""
+    wanted = str(entry_id or "").strip()
+    if not wanted:
+        return None
+    for entry in _read_git_repo_history(repo_id):
+        if str(entry.get("id") or "") == wanted:
+            return entry
+    return None
 
 
 def record_git_repo_history(
@@ -808,6 +836,45 @@ def record_git_repo_history(
             items = items[-GIT_REPO_HISTORY_LIMIT:]
         _write_json_atomic(_git_repo_history_path(repo_id), items)
     return entry
+
+
+def append_git_repo_history(
+    session: ChatState,
+    entry_id: str,
+    question: str,
+    answer: str,
+) -> dict | None:
+    """Append one follow-up question and answer to an existing saved entry."""
+    repo_id = git_repo_id(
+        normalize_git_repo_url(getattr(session, "git_repo_url", ""))
+    )
+    wanted = str(entry_id or "").strip()
+    follow_up_question = str(question or "").strip()
+    follow_up_answer = str(answer or "").strip()
+    if not wanted or not follow_up_question:
+        return None
+    with GIT_REPO_HISTORY_LOCK:
+        items = _read_git_repo_history(repo_id)
+        for entry in items:
+            if str(entry.get("id") or "") != wanted:
+                continue
+            existing = str(entry.get("answer") or "").rstrip()
+            block = (
+                f"**Follow-up question:** {follow_up_question}\n\n"
+                f"{follow_up_answer}"
+            ).rstrip()
+            entry["answer"] = (
+                f"{existing}\n\n---\n\n{block}" if existing else block
+            )
+            entry["updated_at"] = datetime.now(timezone.utc).isoformat()
+            entry["model"] = str(
+                getattr(session, "git_repo_model", "")
+                or entry.get("model")
+                or ""
+            )
+            _write_json_atomic(_git_repo_history_path(repo_id), items)
+            return entry
+    return None
 
 
 def list_git_repo_history(value: str) -> list[dict]:

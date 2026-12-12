@@ -74,6 +74,12 @@ spec {
     and ArrowUp/ArrowDown browse the saved questions; a newly asked question
     appears as an "Answering…" entry immediately and is replaced by the
     stored pair when the answer completes
+  - while a saved question is open in the preview, a new question typed in the
+    composer is treated as a follow-up of that saved question instead of a
+    brand-new question: it does not create a new question-list entry; the
+    follow-up question and its answer are appended to the saved entry's text
+    (newest at the end) and stream into the open preview, and the saved entry's
+    answer supplies the follow-up context
   - `/learn_git_repo` with no argument lists the 10 most recently opened
     repositories in the main chat; clicking an entry opens its chat modal;
     every successful open updates .chat/git_repos/recently_open_gits.json
@@ -145,12 +151,20 @@ spec {
   - GET /api/learn_git_repo_history?url=<url-or-path>
   - GET /api/learn_git_repo_history_entry?url=<url-or-path>&id=<entry-id>
   - POST /api/learn_git_repo_prepare {url, refresh}
-  - POST /api/learn_git_repo_chat {url, question, reset, model}
+  - POST /api/learn_git_repo_chat {url, question, reset, model,
+    history_entry_id}
+    - when history_entry_id names a saved entry, the turn is a follow-up: its
+      question and answer are appended to that entry instead of creating a
+      new one
   - POST /api/learn_git_repo_stop {url}
   - POST /api/learn_git_repo_close {url}
 }
 
 restriction: update spec after completing each task
+
+task.gemini_style_ux.follow_up_question_and_new_question_thread.fix (completed) {
+  when we are on question N's chat window, and when we type a question <question>, this question will be considered as a follow-up question of the question N instead of a brand new question, the follow-up question then should not appear in the questions list, instead, the follow-up question and its answer should be appened to the end of the question N's existing text
+}
 
 task.gemini_style_ux.follow_up_question_and_new_question_thread (completed) {
   - when asking a question <question> in the question box on each question {
