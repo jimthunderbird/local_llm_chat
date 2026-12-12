@@ -13064,6 +13064,21 @@ function closeNewsQuickSummary() {
   if (newsQuickSummaryNoteEl) newsQuickSummaryNoteEl.textContent = "";
 }
 
+function renderNewsQuickSummaryItem(item) {
+  if (!item?.text?.isConnected) return;
+  item.text.textContent = "";
+  item.text.appendChild(renderMarkdown(item.buffer || "", true));
+}
+
+function scheduleNewsQuickSummaryItemRender(item) {
+  if (!item || item.renderPending) return;
+  item.renderPending = true;
+  window.setTimeout(() => {
+    item.renderPending = false;
+    renderNewsQuickSummaryItem(item);
+  }, 60);
+}
+
 function openNewsQuickSummary(channel, items) {
   if (!newsQuickSummaryModalEl || !newsQuickSummaryBodyEl) return;
   const stories = Array.isArray(items) ? items : [];
@@ -13126,21 +13141,25 @@ function openNewsQuickSummary(channel, items) {
         `story ${currentIndex} of ${Number(data?.total) || stories.length}`,
       ].filter(Boolean).join(" · ");
       const text = document.createElement("div");
-      text.className = "news-quick-summary-text";
+      text.className = "news-quick-summary-text markdown";
+      text.dataset.clickable = "true";
       text.textContent = "";
       wrap.append(title, meta, text);
       newsQuickSummaryBodyEl.appendChild(wrap);
-      itemEls.set(currentIndex, { wrap, text, meta });
-      newsQuickSummaryBodyEl.scrollTop =
-        newsQuickSummaryBodyEl.scrollHeight;
+      itemEls.set(currentIndex, {
+        wrap,
+        text,
+        meta,
+        buffer: "",
+        renderPending: false,
+      });
     },
     delta: (data) => {
       if (generation !== newsQuickSummaryGeneration) return;
       const item = itemEls.get(currentIndex);
       if (!item) return;
-      item.text.textContent += String(data?.text || "");
-      newsQuickSummaryBodyEl.scrollTop =
-        newsQuickSummaryBodyEl.scrollHeight;
+      item.buffer = `${item.buffer || ""}${String(data?.text || "")}`;
+      scheduleNewsQuickSummaryItemRender(item);
     },
     item_done: (data) => {
       if (generation !== newsQuickSummaryGeneration) return;
@@ -13151,6 +13170,7 @@ function openNewsQuickSummary(channel, items) {
         item.text.classList.add("is-error");
         item.text.textContent = String(data.error);
       } else {
+        renderNewsQuickSummaryItem(item);
         const words = Number(data?.words) || 0;
         const parts = [item.meta.textContent];
         if (words) parts.push(`${words} words`);
@@ -13198,6 +13218,23 @@ function openNewsQuickSummary(channel, items) {
 newsQuickSummaryCloseEl?.addEventListener("click", closeNewsQuickSummary);
 newsQuickSummaryModalEl?.addEventListener("click", (event) => {
   if (event.target === newsQuickSummaryModalEl) closeNewsQuickSummary();
+});
+newsQuickSummaryBodyEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    markdownEl.textContent || "",
+    wordEl
+  );
 });
 document.addEventListener(
   "keydown",
