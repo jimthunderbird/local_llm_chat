@@ -1383,7 +1383,7 @@
   #popup-prev, #popup-next, #popup-minimize, #popup-close { flex: 0 0 auto; }
   #popup-prev, #popup-next { font-size: 17px; padding: 0 4px; }
   #popup-prev:disabled, #popup-next:disabled { opacity: .3; cursor: default; }
-  #popup-speak {
+  #popup-speak, #popup-explain-speak {
     display: flex;
     align-items: center;
     flex: 0 0 auto;
@@ -1393,13 +1393,17 @@
     cursor: pointer;
     padding: 0 4px;
   }
-  #popup-speak svg { display: block; width: 16px; height: 16px; }
-  #popup-speak:hover:not(:disabled) { color: var(--text); }
-  #popup-speak:disabled { opacity: .35; cursor: default; }
-  #popup-speak.is-playing { color: var(--accent-2); }
-  #popup-speak.is-loading .tts-wave { opacity: .3; }
-  #popup-speak.is-playing .tts-wave { animation: tts-wave 1s ease-in-out infinite; }
-  #popup-speak.is-playing .tts-wave:nth-of-type(2) { animation-delay: .15s; }
+  #popup-speak svg, #popup-explain-speak svg { display: block; width: 16px; height: 16px; }
+  #popup-speak:hover:not(:disabled),
+  #popup-explain-speak:hover:not(:disabled) { color: var(--text); }
+  #popup-speak:disabled, #popup-explain-speak:disabled { opacity: .35; cursor: default; }
+  #popup-speak.is-playing, #popup-explain-speak.is-playing { color: var(--accent-2); }
+  #popup-speak.is-loading .tts-wave,
+  #popup-explain-speak.is-loading .tts-wave { opacity: .3; }
+  #popup-speak.is-playing .tts-wave,
+  #popup-explain-speak.is-playing .tts-wave { animation: tts-wave 1s ease-in-out infinite; }
+  #popup-speak.is-playing .tts-wave:nth-of-type(2),
+  #popup-explain-speak.is-playing .tts-wave:nth-of-type(2) { animation-delay: .15s; }
   #popup-body {
     padding: 11px 13px 14px;
     overflow-y: auto;
@@ -7303,6 +7307,17 @@
               stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
       </svg>
     </button>
+    <button id="popup-explain-speak" type="button"
+            title="Read the dictionary explanation aloud"
+            aria-label="Read the dictionary explanation aloud">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+        <path class="tts-wave" d="M16 8.6a4.8 4.8 0 0 1 0 6.8" fill="none"
+              stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M16 15.5h4M16 12h5" fill="none" stroke="currentColor"
+              stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+    </button>
     <span class="popup-note">/dict</span>
     <button id="popup-translate" class="translate-btn popup-translate" type="button" disabled
             title="Translate this full definition into Simplified Chinese with the local LLM">中文</button>
@@ -8082,6 +8097,7 @@ const newsSourceCancelBtn = $("#news-source-cancel");
 const popupEl = $("#popup");
 const popupWordEl = $("#popup-word");
 const popupSpeakEl = $("#popup-speak");
+const popupExplainSpeakEl = $("#popup-explain-speak");
 const popupBodyEl = $("#popup-body");
 const popupContentEl = $("#popup-content");
 const popupLoadingEl = $("#popup-loading");
@@ -35017,6 +35033,11 @@ let dictionaryRootAnswer = "";
 let dictionaryRenderTimer = null;
 let dictionarySpeakGeneration = 0;
 let dictionarySpeakState = null;
+let dictionaryExplainGeneration = 0;
+let dictionaryExplainState = null;
+const DICTIONARY_EXPLAIN_TTS_ENGINE = "phonon";
+const DICTIONARY_EXPLAIN_TTS_VOICE = "Miles";
+const DICTIONARY_EXPLAIN_TTS_SPEED = 1.27;
 
 function syncDictionarySpeakButton() {
   const entry = activeDictionaryEntry();
@@ -35061,6 +35082,8 @@ async function speakDictionaryWord() {
   const entry = activeDictionaryEntry();
   const word = String(entry?.word || "").trim();
   if (!word) return;
+  // Only one dictionary audio stream plays at a time.
+  stopDictionaryExplanation();
 
   const generation = ++dictionarySpeakGeneration;
   const controller = new AbortController();
@@ -35131,6 +35154,150 @@ async function speakDictionaryWord() {
     stopDictionaryPronunciation();
     if (error?.name !== "AbortError") {
       toast(`Pronunciation failed: ${error?.message || String(error)}`);
+    }
+  }
+}
+
+function dictionaryExplanationText(entry) {
+  if (!entry) return "";
+  return formatDictionarySections(entry.buffer || "", entry.word || "").trim();
+}
+
+function syncDictionaryExplainSpeakButton() {
+  if (!popupExplainSpeakEl) return;
+  const entry = activeDictionaryEntry();
+  const text = dictionaryExplanationText(entry);
+  const state = dictionaryExplainState;
+  const playing = Boolean(state && !state.loading);
+  const ready = Boolean(text) && Boolean(entry?.done) && !entry?.error;
+  popupExplainSpeakEl.disabled = !state && !ready;
+  popupExplainSpeakEl.classList.toggle("is-playing", playing);
+  popupExplainSpeakEl.classList.toggle(
+    "is-loading",
+    Boolean(state?.loading)
+  );
+  const word = String(entry?.word || "").trim();
+  const label = state
+    ? `Stop reading the explanation of “${word}”`
+    : `Read the dictionary explanation of “${word}” aloud`;
+  popupExplainSpeakEl.title = word ? label : "Read the dictionary explanation aloud";
+  popupExplainSpeakEl.setAttribute(
+    "aria-label",
+    popupExplainSpeakEl.title
+  );
+}
+
+function stopDictionaryExplanation() {
+  dictionaryExplainGeneration += 1;
+  const state = dictionaryExplainState;
+  dictionaryExplainState = null;
+  if (!state) {
+    syncDictionaryExplainSpeakButton();
+    return;
+  }
+  if (state.controller) state.controller.abort();
+  if (state.audio) {
+    state.audio.onended = null;
+    state.audio.onerror = null;
+    state.audio.pause();
+    state.audio.removeAttribute("src");
+    state.audio.load();
+  }
+  if (state.url) URL.revokeObjectURL(state.url);
+  syncDictionaryExplainSpeakButton();
+}
+
+function stopAllDictionarySpeech() {
+  stopDictionaryPronunciation();
+  stopDictionaryExplanation();
+}
+
+async function speakDictionaryExplanation() {
+  if (dictionaryExplainState) {
+    stopDictionaryExplanation();
+    return;
+  }
+  const entry = activeDictionaryEntry();
+  const text = dictionaryExplanationText(entry);
+  if (!text) return;
+  // Only one dictionary audio stream plays at a time.
+  stopDictionaryPronunciation();
+
+  const generation = ++dictionaryExplainGeneration;
+  const controller = new AbortController();
+  const state = {
+    word: String(entry?.word || ""),
+    text,
+    loading: true,
+    controller,
+    audio: null,
+    url: "",
+  };
+  dictionaryExplainState = state;
+  syncDictionaryExplainSpeakButton();
+
+  try {
+    const response = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        engine: DICTIONARY_EXPLAIN_TTS_ENGINE,
+        voice: DICTIONARY_EXPLAIN_TTS_VOICE,
+        speed: DICTIONARY_EXPLAIN_TTS_SPEED,
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.text();
+        if (body) {
+          try {
+            detail = JSON.parse(body).error || detail;
+          } catch {
+            detail = body.slice(0, 200);
+          }
+        }
+      } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    const blob = await response.blob();
+    if (generation !== dictionaryExplainGeneration) return;
+
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio();
+    state.loading = false;
+    state.controller = null;
+    state.audio = audio;
+    state.url = url;
+    audio.onended = () => {
+      if (generation === dictionaryExplainGeneration) {
+        stopDictionaryExplanation();
+      }
+    };
+    audio.onerror = () => {
+      if (generation !== dictionaryExplainGeneration) return;
+      stopDictionaryExplanation();
+      toast("Could not play the dictionary explanation.");
+    };
+    audio.src = url;
+    syncDictionaryExplainSpeakButton();
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        if (generation !== dictionaryExplainGeneration) return;
+        stopDictionaryExplanation();
+        if (error?.name !== "AbortError") {
+          toast(`Could not play the explanation: ${error?.message || String(error)}`);
+        }
+      });
+    }
+  } catch (error) {
+    if (generation !== dictionaryExplainGeneration) return;
+    stopDictionaryExplanation();
+    if (error?.name !== "AbortError") {
+      toast(`Could not read the explanation: ${error?.message || String(error)}`);
     }
   }
 }
@@ -35357,6 +35524,7 @@ function renderDictionaryEntry(entry) {
   if (activeDictionaryEntry() !== entry) return;
   popupWordEl.textContent = entry.word;
   syncDictionarySpeakButton();
+  syncDictionaryExplainSpeakButton();
   popupContentEl.dataset.buffer = entry.buffer;
   popupContentEl.textContent = "";
   // Every displayed word can itself be looked up, including words in the
@@ -35454,7 +35622,7 @@ function ensureDictionaryEntryStream(entry) {
 function showDictionaryEntry(entry) {
   const index = dictionaryHistory.indexOf(entry);
   if (index < 0) return;
-  stopDictionaryPronunciation();
+  stopAllDictionarySpeech();
   dictionaryHistoryIndex = index;
   popupWordEl.textContent = entry.word;
   popupContentEl.textContent = "";
@@ -35526,7 +35694,7 @@ function syncPopupRestore() {
 
 function minimizePopup() {
   if (popupEl.hidden) return;
-  stopDictionaryPronunciation();
+  stopAllDictionarySpeech();
   // Keep the SSE stream (and any partial definition) alive while hidden.
   popupMinimized = true;
   popupEl.hidden = true;
@@ -35544,7 +35712,7 @@ function restorePopup() {
 }
 
 function closePopup() {
-  stopDictionaryPronunciation();
+  stopAllDictionarySpeech();
   for (const entry of dictionaryHistory) abortDictionaryEntry(entry);
   if (dictionaryRenderTimer) {
     window.clearTimeout(dictionaryRenderTimer);
@@ -35565,6 +35733,7 @@ function closePopup() {
 $("#popup-close").addEventListener("click", closePopup);
 $("#popup-minimize").addEventListener("click", minimizePopup);
 popupSpeakEl.addEventListener("click", speakDictionaryWord);
+popupExplainSpeakEl?.addEventListener("click", speakDictionaryExplanation);
 popupTranslateEl.addEventListener("click", () => {
   toggleDictionaryTranslation(activeDictionaryEntry());
 });

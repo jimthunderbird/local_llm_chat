@@ -2,6 +2,10 @@ dictionary_llm: ollama local model ornith-1.5:35b with no thinking
 
 dictionary_history_directory: {directory_of_this_prompt}/../.chat/dictionary_history
 
+task.add_voice_on_dictionary_explanation (completed) {
+  learn from ./local_radio_station.prompt's spec.voice, all a voice logo on a button, when click, use spec.voice to read the text in the dictionary explantion of the word
+}
+
 task.add_chinese_translation_support (completed) {
   in the dictionary popup modal, please add Chinese translation for the entire diciontary explanation content
 }
