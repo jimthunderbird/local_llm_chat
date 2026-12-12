@@ -86,6 +86,10 @@ task.quick_summary (completed) {
       - translate the summary of this news to simplified chinese using ollama local model ornith-1.5:35b 
     }
   }
+
+  task.sticky_summary_modal (completed) {
+    the {streaming_summary_modal} should not disappear when clicking outside of it
+  }
 }
 
 task.increase_news_article_modal_width (completed) {

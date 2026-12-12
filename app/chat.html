@@ -13388,9 +13388,8 @@ function openNewsQuickSummary(channel, items) {
 }
 
 newsQuickSummaryCloseEl?.addEventListener("click", closeNewsQuickSummary);
-newsQuickSummaryModalEl?.addEventListener("click", (event) => {
-  if (event.target === newsQuickSummaryModalEl) closeNewsQuickSummary();
-});
+// Clicking the muted backdrop intentionally does nothing: the streaming
+// summary modal stays open until the × button or Escape is used.
 newsQuickSummaryBodyEl?.addEventListener("click", (event) => {
   const wordEl = event.target.closest?.(".word");
   if (!wordEl) return;
