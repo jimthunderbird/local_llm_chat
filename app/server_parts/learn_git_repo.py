@@ -736,12 +736,13 @@ def record_git_repo_turn(
     question: str,
     answer: str,
     history_entry_id: str = "",
-) -> None:
+) -> str:
     """Persist one completed turn as part of the rolling N-pair context.
 
     When ``history_entry_id`` names a saved entry, the turn is a follow-up to
     that entry: its question and answer are appended to the saved entry's text
-    instead of creating a new item in the modal's question list.
+    instead of creating a new item in the modal's question list. Returns the
+    id of the saved entry that owns this turn.
     """
     turns = getattr(session, "git_repo_turns", None)
     if not isinstance(turns, list):
@@ -783,11 +784,14 @@ def record_git_repo_turn(
         for turn in turns[-GIT_REPO_ROLLING_CONTEXT_N:]
     ]
     _write_rolling_chat_context(repo_id, round_number, pairs)
-    if history_entry_id and append_git_repo_history(
-        session, history_entry_id, question, answer
-    ) is not None:
-        return
-    record_git_repo_history(session, question, answer)
+    if history_entry_id:
+        appended = append_git_repo_history(
+            session, history_entry_id, question, answer
+        )
+        if appended is not None:
+            return str(appended.get("id") or "")
+    entry = record_git_repo_history(session, question, answer)
+    return str(entry.get("id") or "")
 
 
 def _git_repo_history_path(repo_id: str) -> Path:

@@ -176,7 +176,7 @@ class HandlerLearnGitRepoMixin:
                         )
                         self._sse("done", {"state": session.snapshot()})
                         return
-                    record_git_repo_turn(
+                    saved_entry_id = record_git_repo_turn(
                         session,
                         question,
                         answer,
@@ -184,6 +184,7 @@ class HandlerLearnGitRepoMixin:
                     )
                     done_payload = {
                         "state": session.snapshot(),
+                        "history_entry_id": saved_entry_id,
                         "benchmark": (
                             chat.format_benchmark_line(
                                 session.latest_benchmark

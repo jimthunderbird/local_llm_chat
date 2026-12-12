@@ -21286,6 +21286,7 @@ let learnGitRepoPreparing = false;
 let learnGitRepoReady = false;
 let learnGitRepoGeneration = 0;
 let learnGitRepoFresh = true;
+let learnGitRepoLiveThreadId = "";
 let learnGitRepoIsLocal = false;
 let learnGitRepoActiveTurn = null;
 let learnGitRepoHistoryItems = [];
@@ -21839,6 +21840,7 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoPreparing = false;
   learnGitRepoReady = false;
   learnGitRepoFresh = true;
+  learnGitRepoLiveThreadId = "";
   learnGitRepoIsLocal = false;
   learnGitRepoActiveTurn = null;
   resetLearnGitRepoHistoryState();
@@ -22038,14 +22040,17 @@ function sendLearnGitRepoMessage() {
   if (learnGitRepoPreparing || !learnGitRepoReady || learnGitRepoBusy) return;
   const question = String(learnGitRepoInputEl?.value || "").trim();
   if (!question) return;
-  // When a saved question is open in the preview, a new question is a
-  // follow-up in that saved thread. It must not create a new question-list
-  // entry; its question and answer are appended to the saved entry instead.
-  const followUpEntry =
-    learnGitRepoHistoryPreviewActive && learnGitRepoCachedEntry?.id
-      ? learnGitRepoCachedEntry
-      : null;
-  const followUpEntryId = followUpEntry ? String(followUpEntry.id) : "";
+  // While a saved question is open in the preview, a new question is a
+  // follow-up in that saved thread. In the live chat, the first answer owns
+  // the live thread and every later question is appended to that same thread.
+  // Follow-ups must not create a new question-list entry; their question and
+  // answer are appended to the thread entry instead.
+  let followUpEntryId = "";
+  if (learnGitRepoHistoryPreviewActive && learnGitRepoCachedEntry?.id) {
+    followUpEntryId = String(learnGitRepoCachedEntry.id);
+  } else if (learnGitRepoLiveThreadId) {
+    followUpEntryId = learnGitRepoLiveThreadId;
+  }
   const generation = learnGitRepoGeneration;
   const isCurrent = () =>
     generation === learnGitRepoGeneration && learnGitRepoController === controller;
@@ -22218,17 +22223,24 @@ function sendLearnGitRepoMessage() {
       scheduleLearnGitRepoRender(message);
       loadLearnGitRepoHistory();
     },
-    done: () => {
+    done: (data) => {
       if (!isCurrent() || !message || message.cancelled) return;
       stopLearnGitRepoActivityTicker(message);
       message.thinking = false;
       message.streaming = false;
       learnGitRepoRenderMessage(message);
-      if (
+      const savedEntryId = String(data?.history_entry_id || "").trim();
+      if (savedEntryId && !followUpEntryId) {
+        // The first answer of a live conversation anchors the live thread.
+        learnGitRepoLiveThreadId = savedEntryId;
+      }
+      const previewFollowUp = Boolean(
         followUpEntryId
+        && learnGitRepoHistoryPreviewActive
         && learnGitRepoCachedEntry
         && String(learnGitRepoCachedEntry.id) === followUpEntryId
-      ) {
+      );
+      if (previewFollowUp) {
         // Mirror the server's append locally so the open preview stays in
         // sync without a second round-trip.
         const prior = String(learnGitRepoCachedEntry.answer || "")
