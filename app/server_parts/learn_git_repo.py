@@ -693,7 +693,7 @@ def build_git_repo_question_prompt(
     context = ""
     saved_entry = _history_entry_by_id(owner_id, history_entry_id)
     if saved_entry is not None:
-        context = _answer_tail(saved_entry.get("answer") or "")
+        context = _answer_tail(_history_entry_latest_answer(saved_entry))
     if not context:
         if pairs is None:
             pairs = _read_rolling_chat_context(owner_id)
@@ -816,6 +816,21 @@ def _history_entry_by_id(repo_id: str, entry_id: str) -> dict | None:
     return None
 
 
+def _history_entry_latest_answer(entry: dict | None) -> str:
+    """Return the newest answer text in one saved thread entry."""
+    if not isinstance(entry, dict):
+        return ""
+    follow_ups = entry.get("follow_ups")
+    if isinstance(follow_ups, list):
+        for item in reversed(follow_ups):
+            if not isinstance(item, dict):
+                continue
+            answer = str(item.get("answer") or "").strip()
+            if answer:
+                return answer
+    return str(entry.get("answer") or "").strip()
+
+
 def record_git_repo_history(
     session: ChatState,
     question: str,
@@ -862,14 +877,20 @@ def append_git_repo_history(
         for entry in items:
             if str(entry.get("id") or "") != wanted:
                 continue
-            existing = str(entry.get("answer") or "").rstrip()
-            block = (
-                f"**Follow-up question:** {follow_up_question}\n\n"
-                f"{follow_up_answer}"
-            ).rstrip()
-            entry["answer"] = (
-                f"{existing}\n\n---\n\n{block}" if existing else block
+            follow_ups = entry.get("follow_ups")
+            if not isinstance(follow_ups, list):
+                follow_ups = []
+            follow_ups.append(
+                {
+                    "question": follow_up_question,
+                    "answer": follow_up_answer,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "model": str(
+                        getattr(session, "git_repo_model", "") or ""
+                    ),
+                }
             )
+            entry["follow_ups"] = follow_ups
             entry["updated_at"] = datetime.now(timezone.utc).isoformat()
             entry["model"] = str(
                 getattr(session, "git_repo_model", "")

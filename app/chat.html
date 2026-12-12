@@ -21808,6 +21808,67 @@ async function loadLearnGitRepoHistory() {
   }
 }
 
+function learnGitRepoParseEmbeddedFollowUps(answer) {
+  const text = String(answer || "");
+  const marker = "\n\n---\n\n**Follow-up question:** ";
+  const parts = text.split(marker);
+  const followUps = [];
+  for (const part of parts.slice(1)) {
+    const split = part.indexOf("\n\n");
+    if (split < 0) {
+      followUps.push({ question: part.trim(), answer: "" });
+    } else {
+      followUps.push({
+        question: part.slice(0, split).trim(),
+        answer: part.slice(split + 2).trim(),
+      });
+    }
+  }
+  return { answer: parts[0], followUps };
+}
+
+function learnGitRepoThreadParts(entry) {
+  const base = learnGitRepoParseEmbeddedFollowUps(entry?.answer);
+  const structured = Array.isArray(entry?.follow_ups)
+    ? entry.follow_ups.filter((item) =>
+        item && String(item.question || "").trim()
+      )
+    : [];
+  return {
+    answer: base.answer,
+    followUps: [...base.followUps, ...structured],
+  };
+}
+
+function learnGitRepoAppendAnswerBubble(container, text) {
+  const answerEl = document.createElement("div");
+  answerEl.className = "video-chat-msg assistant";
+  const body = document.createElement("div");
+  body.className = "markdown";
+  body.dataset.clickable = "true";
+  body.appendChild(
+    renderMarkdown(String(text || ""), true, null, { highlight: true })
+  );
+  answerEl.appendChild(body);
+  container.appendChild(answerEl);
+}
+
+function learnGitRepoAppendThread(container, entry) {
+  const asked = document.createElement("div");
+  asked.className = "video-chat-msg user";
+  asked.textContent = String(entry?.question || "");
+  container.appendChild(asked);
+  const { answer, followUps } = learnGitRepoThreadParts(entry);
+  learnGitRepoAppendAnswerBubble(container, answer);
+  for (const item of followUps) {
+    const question = document.createElement("div");
+    question.className = "video-chat-msg user";
+    question.textContent = String(item.question || "");
+    container.appendChild(question);
+    learnGitRepoAppendAnswerBubble(container, item.answer || "");
+  }
+}
+
 function showLearnGitRepoHistoryEntry(entry, button, index = -1) {
   if (!entry || !learnGitRepoMessagesEl) return;
   if (!learnGitRepoHistoryPreviewActive) {
@@ -21834,23 +21895,7 @@ function showLearnGitRepoHistoryEntry(entry, button, index = -1) {
   label.textContent = meta;
   wrapper.appendChild(label);
 
-  const asked = document.createElement("div");
-  asked.className = "video-chat-msg user";
-  asked.textContent = String(entry.question || "");
-  wrapper.appendChild(asked);
-
-  const answerEl = document.createElement("div");
-  answerEl.className = "video-chat-msg assistant";
-  const body = document.createElement("div");
-  body.className = "markdown";
-  body.dataset.clickable = "true";
-  body.appendChild(
-    renderMarkdown(String(entry.answer || ""), true, null, {
-      highlight: true,
-    })
-  );
-  answerEl.appendChild(body);
-  wrapper.appendChild(answerEl);
+  learnGitRepoAppendThread(wrapper, entry);
 
   learnGitRepoMessagesEl.appendChild(wrapper);
   learnGitRepoHistoryPreviewEl = wrapper;
@@ -22412,14 +22457,18 @@ function sendLearnGitRepoMessage() {
       );
       if (previewFollowUp) {
         // Mirror the server's append locally so the open preview stays in
-        // sync without a second round-trip.
-        const prior = String(learnGitRepoCachedEntry.answer || "")
-          .replace(/\s+$/, "");
-        const block = (`**Follow-up question:** ${question}\n\n`
-          + String(message.text || "")).trim();
-        learnGitRepoCachedEntry.answer = prior
-          ? `${prior}\n\n---\n\n${block}`
-          : block;
+        // sync without a second round-trip. Follow-ups are stored as
+        // structured thread turns so the question can be right-aligned.
+        const followUps = Array.isArray(learnGitRepoCachedEntry.follow_ups)
+          ? learnGitRepoCachedEntry.follow_ups.slice()
+          : [];
+        followUps.push({
+          question,
+          answer: String(message.text || ""),
+          created_at: new Date().toISOString(),
+          model: learnGitRepoSelectedModel(),
+        });
+        learnGitRepoCachedEntry.follow_ups = followUps;
         learnGitRepoCachedEntry.model = learnGitRepoSelectedModel();
       }
       // The answer is complete even if the background checkpoint is still
