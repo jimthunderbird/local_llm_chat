@@ -902,6 +902,30 @@ def list_git_repo_history(value: str) -> list[dict]:
     ]
 
 
+def delete_git_repo_history(value: str, entry_ids) -> int:
+    """Delete saved question threads by id and return the number removed."""
+    target = normalize_git_repo_url(value)
+    repo_id = git_repo_id(target)
+    wanted = {
+        str(entry_id or "").strip()
+        for entry_id in (entry_ids or [])
+        if str(entry_id or "").strip()
+    }
+    if not wanted:
+        return 0
+    with GIT_REPO_HISTORY_LOCK:
+        items = _read_git_repo_history(repo_id)
+        kept = [
+            entry
+            for entry in items
+            if str(entry.get("id") or "") not in wanted
+        ]
+        removed = len(items) - len(kept)
+        if removed:
+            _write_json_atomic(_git_repo_history_path(repo_id), kept)
+    return removed
+
+
 def get_git_repo_history_entry(value: str, entry_id: str) -> dict | None:
     """Return one saved question-answer pair."""
     target = normalize_git_repo_url(value)

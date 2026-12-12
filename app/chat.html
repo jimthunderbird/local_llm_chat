@@ -6711,6 +6711,12 @@
   }
   .rust-history-remove:hover:not(:disabled) { border-color: #ff8a8a; color: #fff; }
   .rust-history-remove:disabled { opacity: .45; cursor: default; }
+  .learn-git-repo-history-delete {
+    align-self: flex-start;
+    margin-left: 0;
+    padding: 1px 6px;
+    font-size: 9.5px;
+  }
   .rust-university-history-item {
     display: flex;
     align-items: flex-start;
@@ -7741,7 +7747,7 @@
         <div class="chat-history-head">
           <span id="chat-history-head-label">Questions</span>
           <button id="chat-history-current" type="button"
-                  title="Back to the live chat">Current</button>
+                  title="Start a new question">New Question</button>
         </div>
         <div id="chat-history-list" class="chat-history-list"></div>
       </aside>
@@ -21290,6 +21296,7 @@ let learnGitRepoLiveThreadId = "";
 let learnGitRepoIsLocal = false;
 let learnGitRepoActiveTurn = null;
 let learnGitRepoHistoryItems = [];
+let learnGitRepoSelectedHistoryIds = new Set();
 let learnGitRepoHistoryActiveEl = null;
 let learnGitRepoHistoryActiveIndex = -1;
 let learnGitRepoHistoryPreviewEl = null;
@@ -21611,6 +21618,7 @@ function restoreLearnGitRepoLiveView() {
 function resetLearnGitRepoHistoryState() {
   restoreLearnGitRepoLiveView();
   learnGitRepoHistoryItems = [];
+  learnGitRepoSelectedHistoryIds = new Set();
   learnGitRepoHistoryActiveEl = null;
   learnGitRepoHistoryActiveIndex = -1;
   learnGitRepoCachedEntry = null;
@@ -21628,6 +21636,14 @@ function renderLearnGitRepoHistory(errorMessage = "") {
   chatHistoryListEl.textContent = "";
   learnGitRepoHistoryActiveEl = null;
   learnGitRepoHistoryActiveIndex = -1;
+  const selectableIds = new Set(
+    learnGitRepoHistoryItems
+      .filter((entry) => !entry.pending && entry.id)
+      .map((entry) => String(entry.id))
+  );
+  for (const id of Array.from(learnGitRepoSelectedHistoryIds)) {
+    if (!selectableIds.has(id)) learnGitRepoSelectedHistoryIds.delete(id);
+  }
   if (errorMessage) {
     const error = document.createElement("div");
     error.className = "chat-history-empty";
@@ -21644,34 +21660,113 @@ function renderLearnGitRepoHistory(errorMessage = "") {
     chatHistoryListEl.appendChild(empty);
     return;
   }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      learnGitRepoSelectedHistoryIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    learnGitRepoSelectedHistoryIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) learnGitRepoSelectedHistoryIds.add(id);
+      else learnGitRepoSelectedHistoryIds.delete(id);
+    }
+    renderLearnGitRepoHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = learnGitRepoSelectedHistoryIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeLearnGitRepoHistoryItems(
+      Array.from(learnGitRepoSelectedHistoryIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  chatHistoryListEl.appendChild(toolbar);
+
   learnGitRepoHistoryItems.forEach((entry, index) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "chat-history-item";
+    const id = String(entry.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (!entry.pending && id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = learnGitRepoSelectedHistoryIds.has(id);
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${entry.question || "saved question"}`
+      );
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) learnGitRepoSelectedHistoryIds.add(id);
+        else learnGitRepoSelectedHistoryIds.delete(id);
+        renderLearnGitRepoHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
     const question = document.createElement("span");
     question.className = "chat-history-question";
     question.textContent = entry.question || "(untitled question)";
-    button.appendChild(question);
+    open.appendChild(question);
     const timeText = formatPdfHistoryTime(entry.created_at);
     if (timeText) {
       const time = document.createElement("span");
       time.className = "chat-history-time";
       time.textContent = entry.pending ? "Answering…" : timeText;
-      button.appendChild(time);
+      open.appendChild(time);
     }
     if (entry.pending) {
-      button.disabled = true;
+      open.disabled = true;
     } else {
-      button.addEventListener("click", () => {
-        openLearnGitRepoHistoryEntry(entry, button, index);
+      open.addEventListener("click", () => {
+        openLearnGitRepoHistoryEntry(entry, row, index);
       });
     }
+    main.appendChild(open);
+    if (!entry.pending && id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className =
+        "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved question";
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeLearnGitRepoHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
     if (learnGitRepoCachedEntry?.id === entry.id) {
-      button.classList.add("is-active");
-      learnGitRepoHistoryActiveEl = button;
+      row.classList.add("is-active");
+      learnGitRepoHistoryActiveEl = row;
       learnGitRepoHistoryActiveIndex = index;
     }
-    chatHistoryListEl.appendChild(button);
+    chatHistoryListEl.appendChild(row);
   });
 }
 
@@ -21793,6 +21888,59 @@ async function openLearnGitRepoHistoryEntry(entry, button, index = -1) {
   }
 }
 
+async function removeLearnGitRepoHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length) return;
+  const url = String(learnGitRepoUrl || "").trim();
+  if (!url) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved question${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/learn_git_repo_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (
+      learnGitRepoCachedEntry
+      && selected.includes(String(learnGitRepoCachedEntry.id))
+    ) {
+      restoreLearnGitRepoLiveView();
+    }
+    if (
+      learnGitRepoLiveThreadId
+      && selected.includes(learnGitRepoLiveThreadId)
+    ) {
+      // The live thread anchor is gone; start a fresh thread next time.
+      learnGitRepoLiveThreadId = "";
+      learnGitRepoFresh = true;
+    }
+    for (const id of selected) learnGitRepoSelectedHistoryIds.delete(id);
+    await loadLearnGitRepoHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(
+      `Removed ${removed} saved question${removed === 1 ? "" : "s"}.`
+    );
+  } catch (error) {
+    toast(`Could not remove history: ${error?.message || String(error)}`);
+    renderLearnGitRepoHistory();
+  }
+}
+
 function learnGitRepoAddPendingHistory(question) {
   const text = String(question || "").trim();
   if (!text) return;
@@ -21866,6 +22014,28 @@ function resetLearnGitRepoChat(hide = true) {
   learnGitRepoSetStatus("");
   learnGitRepoClearMessages();
   if (learnGitRepoEl && hide) learnGitRepoEl.hidden = true;
+}
+
+function startNewLearnGitRepoQuestion() {
+  if (!learnGitRepoEl || !learnGitRepoUrl) return;
+  if (learnGitRepoBusy) cancelLearnGitRepoChat();
+  // Leave any saved-thread preview and forget the current live thread anchor
+  // so the next question starts a brand-new thread entry.
+  restoreLearnGitRepoLiveView();
+  learnGitRepoHistoryPreviewActive = false;
+  learnGitRepoHistoryPreviewEl = null;
+  learnGitRepoHistoryLiveNodes = [];
+  learnGitRepoCachedEntry = null;
+  if (learnGitRepoHistoryActiveEl) {
+    learnGitRepoHistoryActiveEl.classList.remove("is-active");
+    learnGitRepoHistoryActiveEl = null;
+  }
+  learnGitRepoHistoryActiveIndex = -1;
+  learnGitRepoLiveThreadId = "";
+  learnGitRepoFresh = true;
+  learnGitRepoClearMessages();
+  learnGitRepoScrollToBottom();
+  learnGitRepoInputEl?.focus({ preventScroll: true });
 }
 
 function learnGitRepoPrepare() {
@@ -31066,8 +31236,7 @@ chatHistoryCurrentEl?.addEventListener("click", (event) => {
     return;
   }
   if (chatModalPanel === learnGitRepoEl) {
-    restoreLearnGitRepoLiveView();
-    learnGitRepoScrollToBottom();
+    startNewLearnGitRepoQuestion();
     return;
   }
   restorePdfChatLiveView();
@@ -31095,11 +31264,14 @@ chatHistoryEl?.addEventListener("keydown", (event) => {
       );
     }
     const repoEntry = learnGitRepoHistoryItems[repoIndex];
-    const repoButton = chatHistoryListEl?.children?.[repoIndex];
-    if (!repoEntry || repoEntry.pending || !repoButton) return;
-    openLearnGitRepoHistoryEntry(repoEntry, repoButton, repoIndex);
-    repoButton.focus({ preventScroll: true });
-    repoButton.scrollIntoView({ block: "nearest" });
+    const repoRow = chatHistoryListEl
+      ?.querySelectorAll(".chat-history-item")?.[repoIndex];
+    if (!repoEntry || repoEntry.pending || !repoRow) return;
+    const repoOpen =
+      repoRow.querySelector(".rust-history-open") || repoRow;
+    openLearnGitRepoHistoryEntry(repoEntry, repoRow, repoIndex);
+    repoOpen.focus({ preventScroll: true });
+    repoRow.scrollIntoView({ block: "nearest" });
     return;
   }
   if (newsChatBusy || !pdfChatHistoryItems.length) return;

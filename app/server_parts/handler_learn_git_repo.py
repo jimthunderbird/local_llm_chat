@@ -8,6 +8,7 @@ from .learn_git_repo import (
     begin_git_repo_pi_turn,
     build_git_repo_question_prompt,
     clear_rolling_chat_context_file,
+    delete_git_repo_history,
     forget_git_repo_chat_state,
     get_git_repo_chat_state,
     get_git_repo_context_text,
@@ -241,6 +242,16 @@ class HandlerLearnGitRepoMixin:
             self._send_error_json("Saved question not found", 404)
             return
         self._send_json({"item": item})
+
+    def _handle_learn_git_repo_history_delete(
+        self, url: str, ids: list[str]
+    ) -> None:
+        try:
+            removed = delete_git_repo_history(url, ids)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._send_json({"removed": removed})
 
     def _handle_learn_git_repo_context(self, url: str) -> None:
         try:

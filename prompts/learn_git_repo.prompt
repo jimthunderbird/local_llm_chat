@@ -72,9 +72,17 @@ spec {
     completed answer of a live conversation creates the thread entry and
     appears as an "Answering…" item immediately, while every later question
     in that conversation is appended to the same thread; opening the modal
-    lists saved threads, clicking one shows the saved thread with a "Current"
-    button to return to the live chat, and ArrowUp/ArrowDown browse the saved
-    threads
+    lists saved threads, clicking one shows the saved thread with a "New
+    Question" button to leave the preview and start a fresh thread, and
+    ArrowUp/ArrowDown browse the saved threads
+  - the Questions list supports deleting saved threads: each thread has a
+    Delete button, a checkbox for bulk selection, a Select all control, and a
+    Remove selected button; deleting the previewed thread returns to the live
+    chat, and deleting the live thread anchor makes the next question start a
+    fresh thread
+  - the question-history header button is labelled "New Question"; in the
+    repository modal it leaves any saved-thread preview, clears the live
+    conversation, and starts a brand-new thread entry for the next question
   - a follow-up question is treated as part of the current thread: it does
     not create a new question-list entry; its question and answer are appended
     to the end of the thread entry's text (newest at the end). This applies
@@ -151,6 +159,7 @@ spec {
   - GET /api/learn_git_repo_history?url=<url-or-path>
   - GET /api/learn_git_repo_history_entry?url=<url-or-path>&id=<entry-id>
   - POST /api/learn_git_repo_prepare {url, refresh}
+  - POST /api/learn_git_repo_history_delete {url, ids}
   - POST /api/learn_git_repo_chat {url, question, reset, model,
     history_entry_id}
     - when history_entry_id names a saved thread entry, the turn is a
@@ -163,6 +172,14 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.allow_individual_and_bulk_delete_questions (completed) {
+  in the questions list on the list, allow user to delete individual question or bulk delete selected questions, please also support select all questions and delete
+}
+
+task.change_current_to_new (completed) {
+  Change the text of the "Current" button (the one that is on the right of the "Questions" header) to "New Question"
+}
 
 task.gemini_style_ux.follow_up_question_answer_append.fix (completed) {
   reference task.gemini_style_ux.follow_up_question_and_new_question_thread.fix:

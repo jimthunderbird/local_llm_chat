@@ -2226,6 +2226,21 @@ class HandlerCoreMixin:
                 response["job"] = job
             self._send_json(response)
             return
+        if parsed.path == "/api/learn_git_repo_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            url = str(payload.get("url") or "").strip()
+            ids = payload.get("ids")
+            if not url or not isinstance(ids, list) or not ids:
+                self._send_error_json(
+                    "Missing repository URL or saved-question ids", 400
+                )
+                return
+            self._handle_learn_git_repo_history_delete(
+                url, [str(entry_id) for entry_id in ids]
+            )
+            return
         if parsed.path == "/api/learn_git_repo_prepare":
             payload = self._read_json()
             if payload is None:
