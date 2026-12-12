@@ -8771,9 +8771,10 @@ function cycleTab(direction) {
   return true;
 }
 
-// Ctrl+H / Ctrl+J switch to the previous / next chat tab and wrap around at
+// Ctrl+H / Ctrl+L switch to the previous / next chat tab and wrap around at
 // either end. Use capture so this also works while the composer has focus and
-// so the browser's built-in Ctrl+H history / Ctrl+J downloads do not fire.
+// so the browser's built-in Ctrl+H history / Ctrl+L location-bar actions do
+// not fire.
 document.addEventListener(
   "keydown",
   (event) => {
@@ -8787,7 +8788,7 @@ document.addEventListener(
       return;
     }
     const key = String(event.key || "").toLowerCase();
-    if (key !== "h" && key !== "j") return;
+    if (key !== "h" && key !== "l") return;
     if (!tabs.length) return;
     event.preventDefault();
     event.stopPropagation();
@@ -34114,12 +34115,6 @@ function handleKeyDown(event) {
         return;
       }
     }
-    if (key === "l") {
-      event.preventDefault();
-      outputEl.textContent = "";
-      toast("Console cleared.");
-      return;
-    }
   }
 
   if (key === "F1") {
@@ -34736,11 +34731,6 @@ document.addEventListener("keydown", (event) => {
       event.preventDefault();
       cancelStreaming();
       return;
-    }
-    if (key === "l") {
-      event.preventDefault();
-      outputEl.textContent = "";
-      toast("Console cleared.");
     }
   }
 });
