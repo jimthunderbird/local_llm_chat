@@ -38,17 +38,18 @@ OLLAMA_HOST = (OLLAMA_HOST or "http://127.0.0.1:11434").rstrip("/")
 
 MODEL_NUM_CTX = int(os.environ.get("CODE9B_NUM_CTX", "16384"))
 MODEL_NUM_PREDICT = int(os.environ.get("CODE9B_NUM_PREDICT", "4096"))
-MAX_CONTEXT_CHARS = int(os.environ.get("CODE9B_MAX_CONTEXT_CHARS", "20000"))
-MAX_TOOL_OUTPUT_CHARS = 3000
+MAX_CONTEXT_CHARS = int(os.environ.get("CODE9B_MAX_CONTEXT_CHARS", "30000"))
+MAX_TOOL_OUTPUT_CHARS = 4000
 MAX_MESSAGE_CHARS = 8000
 MAX_READ_LINES = 200
 MAX_READ_CHARS = 12000
-MAX_TOOL_ROUNDS = 12
+MAX_TOOL_ROUNDS = 40
+MAX_TOOL_SEGMENTS = 3
 DEFAULT_BASH_TIMEOUT = 60
 MAX_BASH_TIMEOUT = 120
-MAX_MEMORY_CHARS = 1200
-MAX_TURNS = 4
-MAX_TURN_MESSAGES = 6
+MAX_MEMORY_CHARS = 2000
+MAX_TURNS = 12
+MAX_TURN_MESSAGES = 20
 
 SYSTEM_PROMPT = """You are a pi-like coding agent. You work only inside the
 repository at {repo}. Use the read, bash, edit, and write tools to inspect and
@@ -304,17 +305,30 @@ def _message_chars(message: dict) -> int:
 def _remember_dropped(memory: str, messages: list[dict]) -> str:
     question = ""
     answer = ""
+    tools: list[str] = []
+    last_tool_output = ""
     for message in messages:
-        if message.get("role") == "user" and not question:
+        role = message.get("role")
+        if role == "user" and not question:
             question = str(message.get("content") or "").strip()
-        elif message.get("role") == "assistant":
+        elif role == "assistant":
             text = str(message.get("content") or "").strip()
             if text:
                 answer = text
+        elif role == "tool":
+            name = str(message.get("tool_name") or "tool").strip()
+            if name and name not in tools:
+                tools.append(name)
+            output = str(message.get("content") or "").strip()
+            if output:
+                last_tool_output = output
     snippet = " | ".join(
         part for part in (
             f"Q: {question[:180]}" if question else "",
             f"A: {answer[:260]}" if answer else "",
+            f"tools: {', '.join(tools)}" if tools else "",
+            f"last tool output: {last_tool_output[:220]}"
+            if last_tool_output else "",
         ) if part
     )
     if not snippet:
@@ -353,12 +367,17 @@ def trim_history(history: list[dict], memory: str) -> tuple[list[dict], str]:
     if total > MAX_CONTEXT_CHARS and user_indexes:
         start = user_indexes[-1]
         tail = history[start + 1:]
-        if len(tail) > MAX_TURN_MESSAGES:
-            dropped = tail[:-MAX_TURN_MESSAGES]
-            memory = _remember_dropped(
-                memory, [history[start], *dropped]
-            )
-            del history[start + 1: start + 1 + len(dropped)]
+        user_chars = _message_chars(history[start])
+        while len(tail) > 1 and (
+            len(tail) > MAX_TURN_MESSAGES
+            or user_chars + sum(_message_chars(message) for message in tail)
+            > MAX_CONTEXT_CHARS
+        ):
+            memory = _remember_dropped(memory, [tail.pop(0)])
+            # Never leave a tool result without its assistant call.
+            while tail and tail[0].get("role") == "tool":
+                memory = _remember_dropped(memory, [tail.pop(0)])
+        history[start + 1:] = tail
         # A trim must never leave a tool result without its assistant call.
         while (
             len(history) > start + 1
@@ -487,35 +506,57 @@ def _tool_message(call: dict, result: str) -> dict:
     }
 
 
+def compact_turn(history: list[dict], memory: str) -> tuple[list[dict], str]:
+    """Collapse the current turn into a memory note before continuing."""
+    user_indexes = [
+        index for index, message in enumerate(history)
+        if message.get("role") == "user"
+    ]
+    if not user_indexes:
+        return history, memory
+    start = user_indexes[-1]
+    dropped = history[start + 1:]
+    if dropped:
+        memory = _remember_dropped(memory, [history[start], *dropped])
+        del history[start + 1:]
+    return history, memory
+
+
 def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str:
     history.append(
         {"role": "user", "content": _truncate(question, MAX_MESSAGE_CHARS)}
     )
-    for _round in range(MAX_TOOL_ROUNDS):
-        history, memory = trim_history(history, memory)
-        messages = [_system_message(repo, memory), *history]
-        text, tool_calls = stream_chat(messages)
-        history.append(_assistant_message(text, tool_calls))
-        if not tool_calls:
-            if not text.strip():
-                print("[no answer text returned]")
-            return memory
-        for call in tool_calls:
+    for segment in range(MAX_TOOL_SEGMENTS):
+        for _round in range(MAX_TOOL_ROUNDS):
+            history, memory = trim_history(history, memory)
+            messages = [_system_message(repo, memory), *history]
+            text, tool_calls = stream_chat(messages)
+            history.append(_assistant_message(text, tool_calls))
+            if not tool_calls:
+                if not text.strip():
+                    print("[no answer text returned]")
+                return memory
+            for call in tool_calls:
+                print(
+                    f"\n[tool] {call['name']} "
+                    f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
+                )
+                try:
+                    result = execute_tool(repo, call["name"], call["arguments"])
+                except ToolError as exc:
+                    result = f"Tool error: {exc}"
+                except Exception as exc:  # never abort the session on one tool
+                    result = f"Tool error: {exc}"
+                print(_truncate(result, 1200))
+                history.append(_tool_message(call, result))
+        if segment + 1 < MAX_TOOL_SEGMENTS:
+            history, memory = compact_turn(history, memory)
             print(
-                f"\n[tool] {call['name']} "
-                f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
+                "\n[context compacted; continuing the same task]"
             )
-            try:
-                result = execute_tool(repo, call["name"], call["arguments"])
-            except ToolError as exc:
-                result = f"Tool error: {exc}"
-            except Exception as exc:  # never abort the session on one tool
-                result = f"Tool error: {exc}"
-            print(_truncate(result, 1200))
-            history.append(_tool_message(call, result))
     print(
-        "\n[agent stopped after reaching the tool-round limit; "
-        "ask a narrower question to continue]"
+        "\n[agent stopped after reaching the extended tool-round limit; "
+        "the context was compacted. Ask a narrower question to continue]"
     )
     return memory
 
