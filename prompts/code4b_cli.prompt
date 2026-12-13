@@ -5,24 +5,23 @@ spec {
   command: python code4b_cli.py [--question TEXT] <directory_of_repo>
   model: ollama local qwen3.5:4b with thinking off
   tools:
-  - read(path, offset, limit): numbered lines, at most 200 lines / 12k chars
-  - bash(command, timeout): runs /bin/bash -c with the repository as cwd and
-    a timeout capped at 120 seconds; successful commands do not print an
-    exit-status line, only failures show [exit status N]
-  - edit(path, oldText, newText, replaceAll): replaces a unique text snippet
-  - write(path, content): creates or overwrites a file
+  - read_file(path, offset, limit): numbered lines, at most 200 lines / 12k
+    chars
+  - grep(pattern, path, glob, max_count, case_sensitive): searches text files
+    inside the repository and returns file:line matches; max_count is capped
+    at 200
+  - only these two read-only tools are exposed; bash, edit, write, and every
+    other tool are rejected
   context:
   - every tool path is resolved inside <directory_of_repo>; paths outside it
-    are rejected and bash always runs with that repository as its working
-    directory
+    are rejected
   - small context: tool output is truncated to 4k chars, stored messages to
     8k, at most 12 previous user turns and 20 messages in the current turn,
     and the total message budget is 30k chars
   - dropped turns are folded into a 2k-char memory note that is added to the
     system prompt
-  - a turn may run up to 40 tool rounds per segment; after each segment the
-    current turn is compacted into the memory note and the agent continues,
-    for up to 3 segments
+  - each plan cycle allows up to 8 read_file/grep rounds; up to 4 plan cycles
+    run before the final answer
   ui:
   - readline prompt with up/down question history
   - streamed assistant text plus each tool call and a truncated output preview
@@ -30,14 +29,24 @@ spec {
   - --question TEXT runs one turn non-interactively: assistant text goes to
     stdout and tool progress goes to stderr
   planning:
-  - before each question, a no-tool model call prints a numbered 3-7 action
-    plan; the plan is shown and included in the agent's question context
-    before it starts using tools
+  - the agent runs a plan -> read -> revise-plan loop:
+    - plan 1 is a no-tool numbered 3-7 action plan
+    - the read phase may use only read_file and grep
+    - after reading, a no-tool call prints the revised plan as [plan N]
+    - the model outputs exactly DONE when no more reads are needed
+    - a final no-tool call answers the question from the gathered reads
+  - plan and read-phase text goes to tool output (stderr in --question mode);
+    the final answer streams to stdout
 }
 
 coding_model: ollama local model qwen3.5:4b
 
 cli: {directory_of_this_prompt}/../code4b_cli.py
+
+task.plan_read_modify_plan (completed) {
+  - only use read_file and grep tool, DO NOT use any other tools
+  - use plan -> read files -> modify plan loop, show me plan after plan
+}
 
 task.plan_first (completed) {
   - when answering the question, do not perform any actions first, plan first, show me what are list of actions it will take in order to get the answer  

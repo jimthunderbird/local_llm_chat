@@ -17,8 +17,10 @@ keys move through previously asked questions.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -50,6 +52,8 @@ MAX_BASH_TIMEOUT = 120
 MAX_MEMORY_CHARS = 2000
 MAX_TURNS = 12
 MAX_TURN_MESSAGES = 20
+MAX_PLAN_CYCLES = 4
+MAX_READ_ROUNDS = 8
 
 # In interactive mode tool progress goes to the terminal (stdout). In
 # non-interactive --question mode the server consumes stdout as the answer, so
@@ -60,26 +64,29 @@ TOOL_OUT = sys.stdout
 def _tool_print(*args, **kwargs):
     print(*args, file=TOOL_OUT, **kwargs)
 
-SYSTEM_PROMPT = """You are a pi-like coding agent. You work only inside the
-repository at {repo}. Use the read, bash, edit, and write tools to inspect and
-modify that repository; never operate on files outside it.
+SYSTEM_PROMPT = """You are a planning coding agent. You work only inside the
+repository at {repo}. You may use only two read-only tools: read_file and grep.
+Do not use bash, edit, write, or any other tool; never modify files.
+
+Work in cycles:
+1. Write a short numbered plan.
+2. Use read_file and grep to gather only the information needed.
+3. Revise the plan based on what you found and show the revised plan.
+4. Repeat until the plan is complete, then answer the user.
 
 Keep the working context small at all times:
 - Read only the files and line ranges needed for the current step.
-- Prefer bounded searches such as `rg --max-count`, `rg --glob`, or a narrow
-  path; always pass a short timeout to bash commands.
-- Never dump whole large files, lockfiles, generated output, logs, or
-  directories such as .git, node_modules, vendor, dist, build, and temp.
+- Use narrow grep patterns and paths; avoid dumping whole large files.
+- Never search generated or large directories such as .git, node_modules,
+  vendor, .venv, __pycache__, dist, build, .chat, and .logs.
 - Summarize tool output before moving on and avoid re-reading the same file.
-- Make small, focused edits and verify them with targeted commands.
-- When the task is done, answer the user directly with a concise summary.
 """
 
 TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "read",
+            "name": "read_file",
             "description": (
                 "Read a text file inside the repository. Returns numbered "
                 "lines. Use offset/limit for a small window."
@@ -98,53 +105,21 @@ TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "bash",
+            "name": "grep",
             "description": (
-                "Run a bash command inside the repository. Use bounded "
-                "searches and pass a short timeout."
+                "Search text files inside the repository for a regular "
+                "expression. Returns file:line matches."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string"},
-                    "timeout": {"type": "integer"},
-                },
-                "required": ["command"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "edit",
-            "description": (
-                "Replace one unique occurrence of oldText with newText in a "
-                "repository file."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
+                    "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "oldText": {"type": "string"},
-                    "newText": {"type": "string"},
-                    "replaceAll": {"type": "boolean"},
+                    "glob": {"type": "string"},
+                    "max_count": {"type": "integer"},
+                    "case_sensitive": {"type": "boolean"},
                 },
-                "required": ["path", "oldText", "newText"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write",
-            "description": "Create or overwrite a text file inside the repository.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "content": {"type": "string"},
-                },
-                "required": ["path", "content"],
+                "required": ["pattern"],
             },
         },
     },
@@ -213,6 +188,64 @@ def _tool_read(repo: Path, args: dict) -> str:
     if len(body) > MAX_READ_CHARS:
         body = body[:MAX_READ_CHARS] + "\n... [truncated] ..."
     return body or "(empty file)"
+
+
+def _tool_grep(repo: Path, args: dict) -> str:
+    pattern = str(args.get("pattern") or "")
+    if not pattern:
+        raise ToolError("grep requires a pattern")
+    flags = 0 if args.get("case_sensitive") else re.IGNORECASE
+    try:
+        regex = re.compile(pattern, flags)
+    except re.error as exc:
+        raise ToolError(f"invalid grep pattern: {exc}") from exc
+    target = _resolve_path(repo, args.get("path") or ".")
+    glob_pattern = str(args.get("glob") or "").strip()
+    try:
+        max_count = int(args.get("max_count") or 50)
+    except (TypeError, ValueError):
+        max_count = 50
+    max_count = min(200, max(1, max_count))
+    skip_dirs = {
+        ".git", "node_modules", "vendor", ".venv", "venv", "__pycache__",
+        "dist", "build", ".chat", ".logs", "temp", "tmp",
+    }
+    files: list[Path] = []
+    if target.is_file():
+        files = [target]
+    elif target.is_dir():
+        for root, dirs, names in os.walk(target):
+            dirs[:] = [d for d in dirs if d not in skip_dirs]
+            for name in names:
+                if glob_pattern and not fnmatch.fnmatch(name, glob_pattern):
+                    continue
+                files.append(Path(root) / name)
+    else:
+        raise ToolError(f"path does not exist: {args.get('path')}")
+    matches: list[str] = []
+    for path in files:
+        if len(matches) >= max_count:
+            break
+        try:
+            if path.stat().st_size > 2_000_000:
+                continue
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if len(matches) >= max_count:
+                break
+            if not regex.search(line):
+                continue
+            try:
+                rel = path.relative_to(repo.resolve())
+            except ValueError:
+                rel = path
+            matches.append(f"{rel}:{lineno}: {line.strip()[:240]}")
+    if not matches:
+        return "(no matches)"
+    body = "\n".join(matches)
+    return _truncate(body, MAX_TOOL_OUTPUT_CHARS)
 
 
 def _tool_bash(repo: Path, args: dict) -> str:
@@ -288,10 +321,8 @@ def _tool_write(repo: Path, args: dict) -> str:
 
 def execute_tool(repo: Path, name: str, args: dict) -> str:
     handlers = {
-        "read": _tool_read,
-        "bash": _tool_bash,
-        "edit": _tool_edit,
-        "write": _tool_write,
+        "read_file": _tool_read,
+        "grep": _tool_grep,
     }
     handler = handlers.get(name)
     if handler is None:
@@ -504,22 +535,73 @@ def stream_chat(
     return "".join(text_parts), unique
 
 
-PLAN_PROMPT = """You are a coding agent working inside {repo}. This is the
-planning step only. Do not call tools and do not modify files. In the next step
-you will have read, bash, edit, and write tools and you will be able to inspect
-the repository, so assume those actions are possible. Write a concise numbered
-plan of 3-7 actions you will take to answer the user's question. Output only the
-plan, one action per line, and do not say that you cannot access the filesystem."""
+PLAN_PROMPT = """You are a planning coding agent working inside {repo}. This
+is the planning step only. Do not call tools. In the next step you may use only
+the read_file and grep tools. Write a concise numbered plan of 3-7 read-only
+actions you will take to answer the user's question. Output only the plan, one
+action per line."""
+
+REVISE_PLAN_PROMPT = """Review the read_file and grep results above for the
+question: {question}
+
+Current plan:
+{plan}
+
+Write a revised numbered plan of any remaining read-only actions. If no more
+reads are needed and you can answer the question, output exactly: DONE
+Output only the revised plan or DONE."""
+
+FINAL_ANSWER_PROMPT = """The read-only investigation is finished. Using only
+the read_file and grep information gathered above, answer the user's original
+question. Do not call any tools. Be concise and mention the relevant file
+paths you read."""
+
+DEFAULT_PLAN = (
+    "1. Search for the files relevant to the question.\n"
+    "2. Read the relevant files in small line ranges.\n"
+    "3. Answer the question from what was read."
+)
 
 
 def make_plan(repo: Path, question: str) -> str:
     """Ask the model for a no-tool action plan before the agent starts."""
-    _tool_print("\n[plan]")
+    _tool_print("\n[plan 1]")
     text, _calls = stream_chat(
         [
             {"role": "system", "content": PLAN_PROMPT.format(repo=repo)},
             {"role": "user", "content": question},
         ],
+        tools=[],
+        emit=lambda chunk: _tool_print(chunk, end="", flush=True),
+        num_predict=600,
+    )
+    _tool_print("")
+    plan = text.strip()
+    return plan or DEFAULT_PLAN
+
+
+def make_revised_plan(
+    repo: Path,
+    history: list[dict],
+    memory: str,
+    question: str,
+    plan: str,
+    number: int,
+) -> str:
+    """Ask the model to revise the plan after the read phase."""
+    _tool_print(f"\n[plan {number}]")
+    messages = [
+        _system_message(repo, memory),
+        *history,
+        {
+            "role": "user",
+            "content": REVISE_PLAN_PROMPT.format(
+                question=question, plan=plan
+            ),
+        },
+    ]
+    text, _calls = stream_chat(
+        messages,
         tools=[],
         emit=lambda chunk: _tool_print(chunk, end="", flush=True),
         num_predict=600,
@@ -565,56 +647,88 @@ def compact_turn(history: list[dict], memory: str) -> tuple[list[dict], str]:
     return history, memory
 
 
+def read_phase(
+    repo: Path,
+    history: list[dict],
+    memory: str,
+    plan: str,
+    question: str,
+) -> tuple[list[dict], str]:
+    """Run the read_file/grep investigation for one plan."""
+    history.append(
+        {
+            "role": "user",
+            "content": _truncate(
+                "Current plan:\n"
+                f"{plan}\n\n"
+                f"Question: {question}\n\n"
+                "Use only read_file and grep to carry out the reads needed for "
+                "this plan. Do not modify anything. When you have enough "
+                "information for this plan, reply with a short summary and "
+                "stop calling tools.",
+                MAX_MESSAGE_CHARS,
+            ),
+        }
+    )
+    for _round in range(MAX_READ_ROUNDS):
+        history, memory = trim_history(history, memory)
+        messages = [_system_message(repo, memory), *history]
+        text, tool_calls = stream_chat(
+            messages,
+            emit=lambda chunk: _tool_print(chunk, end="", flush=True),
+        )
+        if text.strip():
+            _tool_print("")
+        history.append(_assistant_message(text, tool_calls))
+        if not tool_calls:
+            break
+        for call in tool_calls:
+            _tool_print(
+                f"\n[tool] {call['name']} "
+                f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
+            )
+            try:
+                result = execute_tool(repo, call["name"], call["arguments"])
+            except ToolError as exc:
+                result = f"Tool error: {exc}"
+            except Exception as exc:  # never abort on one tool failure
+                result = f"Tool error: {exc}"
+            _tool_print(_truncate(result, 1200))
+            history.append(_tool_message(call, result))
+    return history, memory
+
+
 def run_turn(
     repo: Path,
     history: list[dict],
     memory: str,
     question: str,
-    plan: str = "",
 ) -> str:
-    content = question
-    if plan:
-        content = (
-            f"Plan:\n{plan}\n\n"
-            f"Question: {question}\n\n"
-            "Execute this plan now using the available tools, starting with "
-            "step 1."
+    """Plan, read, revise the plan, repeat, then answer without tools."""
+    plan = make_plan(repo, question)
+    for cycle in range(MAX_PLAN_CYCLES):
+        history, memory = read_phase(
+            repo, history, memory, plan, question
         )
-    history.append(
-        {"role": "user", "content": _truncate(content, MAX_MESSAGE_CHARS)}
-    )
-    for segment in range(MAX_TOOL_SEGMENTS):
-        for _round in range(MAX_TOOL_ROUNDS):
-            history, memory = trim_history(history, memory)
-            messages = [_system_message(repo, memory), *history]
-            text, tool_calls = stream_chat(messages)
-            history.append(_assistant_message(text, tool_calls))
-            if not tool_calls:
-                if not text.strip():
-                    _tool_print("[no answer text returned]")
-                return memory
-            for call in tool_calls:
-                _tool_print(
-                    f"\n[tool] {call['name']} "
-                    f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
-                )
-                try:
-                    result = execute_tool(repo, call["name"], call["arguments"])
-                except ToolError as exc:
-                    result = f"Tool error: {exc}"
-                except Exception as exc:  # never abort the session on one tool
-                    result = f"Tool error: {exc}"
-                _tool_print(_truncate(result, 1200))
-                history.append(_tool_message(call, result))
-        if segment + 1 < MAX_TOOL_SEGMENTS:
-            history, memory = compact_turn(history, memory)
-            _tool_print(
-                "\n[context compacted; continuing the same task]"
-            )
-    _tool_print(
-        "\n[agent stopped after reaching the extended tool-round limit; "
-        "the context was compacted. Ask a narrower question to continue]"
-    )
+        revised = make_revised_plan(
+            repo, history, memory, question, plan, cycle + 2
+        )
+        if not revised:
+            revised = plan
+        history.append({"role": "assistant", "content": revised})
+        plan = revised
+        if revised.strip().upper().startswith("DONE"):
+            break
+    history, memory = trim_history(history, memory)
+    messages = [
+        _system_message(repo, memory),
+        *history,
+        {"role": "user", "content": FINAL_ANSWER_PROMPT},
+    ]
+    answer, _calls = stream_chat(messages, tools=[])
+    if not answer.strip():
+        _tool_print("[no answer text returned]")
+    history.append(_assistant_message(answer, []))
     return memory
 
 
@@ -654,8 +768,7 @@ def main(argv: list[str]) -> int:
         global TOOL_OUT
         TOOL_OUT = sys.stderr
         try:
-            plan = make_plan(repo, question)
-            run_turn(repo, [], "", question, plan=plan)
+            run_turn(repo, [], "", question)
         except KeyboardInterrupt:
             return 130
         except RuntimeError as exc:
@@ -705,8 +818,7 @@ def main(argv: list[str]) -> int:
             print(_preview_memory(memory))
             continue
         try:
-            plan = make_plan(repo, question)
-            memory = run_turn(repo, history, memory, question, plan=plan)
+            memory = run_turn(repo, history, memory, question)
         except KeyboardInterrupt:
             print("\n[turn interrupted]")
         except RuntimeError as exc:
