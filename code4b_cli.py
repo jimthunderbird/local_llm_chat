@@ -422,19 +422,25 @@ def _normalize_tool_call(call: dict) -> dict | None:
     return {"name": name, "arguments": args}
 
 
-def stream_chat(messages: list[dict]) -> tuple[str, list[dict]]:
+def stream_chat(
+    messages: list[dict],
+    *,
+    tools: list[dict] | None = None,
+    emit=None,
+    num_predict: int | None = None,
+) -> tuple[str, list[dict]]:
     """Stream one model reply and return (text, normalized tool calls)."""
     payload = {
         "model": MODEL,
         "messages": messages,
-        "tools": TOOLS,
+        "tools": TOOLS if tools is None else tools,
         "stream": True,
         "think": False,
         "keep_alive": "30m",
         "options": {
             "temperature": 0.2,
             "num_ctx": MODEL_NUM_CTX,
-            "num_predict": MODEL_NUM_PREDICT,
+            "num_predict": num_predict or MODEL_NUM_PREDICT,
         },
     }
     request = urllib.request.Request(
@@ -461,7 +467,10 @@ def stream_chat(messages: list[dict]) -> tuple[str, list[dict]]:
                 chunk = str(message.get("content") or "")
                 if chunk:
                     text_parts.append(chunk)
-                    print(chunk, end="", flush=True)
+                    if emit is not None:
+                        emit(chunk)
+                    else:
+                        print(chunk, end="", flush=True)
                 for call in message.get("tool_calls") or []:
                     normalized = _normalize_tool_call(call)
                     if normalized:
@@ -481,7 +490,7 @@ def stream_chat(messages: list[dict]) -> tuple[str, list[dict]]:
         raise RuntimeError(
             f"Could not reach Ollama at {OLLAMA_HOST}: {exc.reason}"
         ) from exc
-    if text_parts:
+    if text_parts and emit is None:
         print()
     # Some servers repeat the same call across chunks; keep the first.
     unique: list[dict] = []
@@ -493,6 +502,30 @@ def stream_chat(messages: list[dict]) -> tuple[str, list[dict]]:
         seen.add(key)
         unique.append(call)
     return "".join(text_parts), unique
+
+
+PLAN_PROMPT = """You are a coding agent working inside {repo}. This is the
+planning step only. Do not call tools and do not modify files. In the next step
+you will have read, bash, edit, and write tools and you will be able to inspect
+the repository, so assume those actions are possible. Write a concise numbered
+plan of 3-7 actions you will take to answer the user's question. Output only the
+plan, one action per line, and do not say that you cannot access the filesystem."""
+
+
+def make_plan(repo: Path, question: str) -> str:
+    """Ask the model for a no-tool action plan before the agent starts."""
+    _tool_print("\n[plan]")
+    text, _calls = stream_chat(
+        [
+            {"role": "system", "content": PLAN_PROMPT.format(repo=repo)},
+            {"role": "user", "content": question},
+        ],
+        tools=[],
+        emit=lambda chunk: _tool_print(chunk, end="", flush=True),
+        num_predict=600,
+    )
+    _tool_print("")
+    return text.strip()
 
 
 def _assistant_message(text: str, tool_calls: list[dict]) -> dict:
@@ -532,9 +565,23 @@ def compact_turn(history: list[dict], memory: str) -> tuple[list[dict], str]:
     return history, memory
 
 
-def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str:
+def run_turn(
+    repo: Path,
+    history: list[dict],
+    memory: str,
+    question: str,
+    plan: str = "",
+) -> str:
+    content = question
+    if plan:
+        content = (
+            f"Plan:\n{plan}\n\n"
+            f"Question: {question}\n\n"
+            "Execute this plan now using the available tools, starting with "
+            "step 1."
+        )
     history.append(
-        {"role": "user", "content": _truncate(question, MAX_MESSAGE_CHARS)}
+        {"role": "user", "content": _truncate(content, MAX_MESSAGE_CHARS)}
     )
     for segment in range(MAX_TOOL_SEGMENTS):
         for _round in range(MAX_TOOL_ROUNDS):
@@ -607,7 +654,8 @@ def main(argv: list[str]) -> int:
         global TOOL_OUT
         TOOL_OUT = sys.stderr
         try:
-            run_turn(repo, [], "", question)
+            plan = make_plan(repo, question)
+            run_turn(repo, [], "", question, plan=plan)
         except KeyboardInterrupt:
             return 130
         except RuntimeError as exc:
@@ -657,7 +705,8 @@ def main(argv: list[str]) -> int:
             print(_preview_memory(memory))
             continue
         try:
-            memory = run_turn(repo, history, memory, question)
+            plan = make_plan(repo, question)
+            memory = run_turn(repo, history, memory, question, plan=plan)
         except KeyboardInterrupt:
             print("\n[turn interrupted]")
         except RuntimeError as exc:

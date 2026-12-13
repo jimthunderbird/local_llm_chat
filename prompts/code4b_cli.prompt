@@ -29,11 +29,19 @@ spec {
   - /help, /clear, /memory, and /exit commands
   - --question TEXT runs one turn non-interactively: assistant text goes to
     stdout and tool progress goes to stderr
+  planning:
+  - before each question, a no-tool model call prints a numbered 3-7 action
+    plan; the plan is shown and included in the agent's question context
+    before it starts using tools
 }
 
 coding_model: ollama local model qwen3.5:4b
 
 cli: {directory_of_this_prompt}/../code4b_cli.py
+
+task.plan_first (completed) {
+  - when answering the question, do not perform any actions first, plan first, show me what are list of actions it will take in order to get the answer  
+}
 
 task (completed) {
   learn from ./code9b_cli.prompt, create cli {directory_of_this_prompt}/../code4b_cli.py using {coding_model}:
