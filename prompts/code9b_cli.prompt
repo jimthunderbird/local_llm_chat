@@ -4,21 +4,34 @@ spec {
   cli: {directory_of_this_prompt}/../code9b_cli.py
   command: python code9b_cli.py <directory_of_repo>
   model: ollama local ornith-1.5:9b with thinking off
-  behavior:
-  - launches pi's interactive coding session inside <directory_of_repo>
-  - uses a scoped pi agent config that advertises a 16,384-token context
-    window and a 4,096-token output cap for the 9b model, with pi compaction
-    enabled
-  - loads a small-context extension that caps bash timeouts at 120 seconds
-    and read limits at 200 lines, plus a system prompt that asks for bounded
-    searches/reads and avoids generated or large directories
-  - pi's normal interactive session provides up/down question history
-  - Ctrl+C interrupts a turn and Ctrl+D exits
+  tools:
+  - read(path, offset, limit): numbered lines, at most 200 lines / 12k chars
+  - bash(command, timeout): runs /bin/bash -c with the repository as cwd and
+    a timeout capped at 120 seconds
+  - edit(path, oldText, newText, replaceAll): replaces a unique text snippet
+  - write(path, content): creates or overwrites a file
+  context:
+  - every tool path is resolved inside <directory_of_repo>; paths outside it
+    are rejected and bash always runs with that repository as its working
+    directory
+  - small context: tool output is truncated to 3k chars, stored messages to
+    8k, at most 4 previous user turns and 6 messages in the current turn, and
+    the total message budget is 20k chars
+  - dropped turns are folded into a 1.2k-char memory note that is added to the
+    system prompt
+  ui:
+  - readline prompt with up/down question history
+  - streamed assistant text plus each tool call and a truncated output preview
+  - /help, /clear, /memory, and /exit commands
 }
 
 coding_model: ollama local model ornith-1.5:9b
 
 cli: {directory_of_this_prompt}/../code9b_cli.py
+
+task (completed) {
+  we should not launch pi, instead, we should mimic the basic tool calling and context management functionality of pi, all the answers of the questions should be related to <directory_of_repo>, not the current directory!
+}
 
 task.init (completed) {
   - create {cli} {

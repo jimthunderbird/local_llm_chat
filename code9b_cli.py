@@ -1,222 +1,590 @@
 #!/usr/bin/env python3
-"""Launch the pi coding agent against one repository with ornith-1.5:9b.
+"""A small pi-like coding agent for one repository, backed by a 9B model.
 
 Usage:
     python code9b_cli.py <directory_of_repo>
 
-The script prepares a scoped pi agent configuration that advertises a small
-context window for the 9b local model, enables pi's compaction, and adds a
-system prompt that keeps tool reads and searches bounded. It then replaces
-itself with pi's interactive session inside the repository, so pi's normal
-up/down question history and tool workflow are available unchanged.
+The agent talks to the local Ollama model (ornith-1.5:9b by default) through
+the chat API with read/bash/edit/write tools. All tool paths are resolved inside
+the supplied repository, and bash always runs with that repository as its
+working directory. The conversation keeps a deliberately small context window:
+old turns are dropped into a short memory note, tool output is truncated, reads
+are line-limited, and compaction happens before every model call.
+
+The interactive prompt uses the standard readline module, so the up/down arrow
+keys move through previously asked questions.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import shutil
+import subprocess
 import sys
-import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-MODEL = "ornith-1.5:9b"
-MODEL_CONTEXT_WINDOW = 16_384
-MODEL_MAX_OUTPUT_TOKENS = 4_096
-AGENT_DIR = SCRIPT_DIR / ".chat" / "code9b_cli" / "pi_agent"
-SESSION_DIR = SCRIPT_DIR / ".chat" / "code9b_cli" / "sessions"
+try:  # Up/down history in the interactive prompt.
+    import readline  # noqa: F401
+except ImportError:  # pragma: no cover - non-POSIX terminals
+    readline = None
 
-SMALL_CONTEXT_PROMPT = """You are a coding agent working inside the current
-repository. Keep the working context small at all times because the local model
-has a limited context window:
+MODEL = os.environ.get("CODE9B_MODEL", "ornith-1.5:9b").strip() or "ornith-1.5:9b"
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
+if OLLAMA_HOST and not OLLAMA_HOST.startswith(("http://", "https://")):
+    OLLAMA_HOST = f"http://{OLLAMA_HOST}"
+OLLAMA_HOST = (OLLAMA_HOST or "http://127.0.0.1:11434").rstrip("/")
+
+MODEL_NUM_CTX = int(os.environ.get("CODE9B_NUM_CTX", "16384"))
+MODEL_NUM_PREDICT = int(os.environ.get("CODE9B_NUM_PREDICT", "4096"))
+MAX_CONTEXT_CHARS = int(os.environ.get("CODE9B_MAX_CONTEXT_CHARS", "20000"))
+MAX_TOOL_OUTPUT_CHARS = 3000
+MAX_MESSAGE_CHARS = 8000
+MAX_READ_LINES = 200
+MAX_READ_CHARS = 12000
+MAX_TOOL_ROUNDS = 12
+DEFAULT_BASH_TIMEOUT = 60
+MAX_BASH_TIMEOUT = 120
+MAX_MEMORY_CHARS = 1200
+MAX_TURNS = 4
+MAX_TURN_MESSAGES = 6
+
+SYSTEM_PROMPT = """You are a pi-like coding agent. You work only inside the
+repository at {repo}. Use the read, bash, edit, and write tools to inspect and
+modify that repository; never operate on files outside it.
+
+Keep the working context small at all times:
 - Read only the files and line ranges needed for the current step.
-- Prefer bounded search commands (rg with --max-count, --glob, or a narrow
-  path) and always pass a short timeout to bash commands.
-- Never dump whole large files, generated output, lockfiles, logs, or
+- Prefer bounded searches such as `rg --max-count`, `rg --glob`, or a narrow
+  path; always pass a short timeout to bash commands.
+- Never dump whole large files, lockfiles, generated output, logs, or
   directories such as .git, node_modules, vendor, dist, build, and temp.
 - Summarize tool output before moving on and avoid re-reading the same file.
 - Make small, focused edits and verify them with targeted commands.
+- When the task is done, answer the user directly with a concise summary.
 """
 
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read",
+            "description": (
+                "Read a text file inside the repository. Returns numbered "
+                "lines. Use offset/limit for a small window."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "integer"},
+                    "limit": {"type": "integer"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bash",
+            "description": (
+                "Run a bash command inside the repository. Use bounded "
+                "searches and pass a short timeout."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "timeout": {"type": "integer"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit",
+            "description": (
+                "Replace one unique occurrence of oldText with newText in a "
+                "repository file."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "oldText": {"type": "string"},
+                    "newText": {"type": "string"},
+                    "replaceAll": {"type": "boolean"},
+                },
+                "required": ["path", "oldText", "newText"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write",
+            "description": "Create or overwrite a text file inside the repository.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+]
 
-def _ollama_base_url() -> str:
-    host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip()
-    if not host:
-        host = "http://127.0.0.1:11434"
-    if not host.startswith(("http://", "https://")):
-        host = f"http://{host}"
-    host = host.rstrip("/")
-    return host if host.endswith("/v1") else f"{host}/v1"
+
+class ToolError(RuntimeError):
+    pass
 
 
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2) + "\n"
+def _resolve_path(repo: Path, value: str) -> Path:
+    repo = repo.resolve()
+    raw = str(value or "").strip()
+    if not raw:
+        raise ToolError("missing path")
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = repo / path
+    resolved = path.resolve()
     try:
-        if path.read_text(encoding="utf-8") == text:
-            return
-    except OSError:
-        pass
-    fd, temp_name = tempfile.mkstemp(
-        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
-    )
+        resolved.relative_to(repo)
+    except ValueError as exc:
+        raise ToolError(
+            f"path is outside the repository: {raw}"
+        ) from exc
+    return resolved
+
+
+def _truncate(text: str, limit: int = MAX_TOOL_OUTPUT_CHARS) -> str:
+    value = str(text or "")
+    if len(value) <= limit:
+        return value
+    head = max(1, limit * 2 // 3)
+    tail = max(1, limit - head - 24)
+    return f"{value[:head]}\n... [truncated] ...\n{value[-tail:]}"
+
+
+def _tool_read(repo: Path, args: dict) -> str:
+    path = _resolve_path(repo, args.get("path"))
+    if not path.exists():
+        raise ToolError(f"file does not exist: {args.get('path')}")
+    if not path.is_file():
+        raise ToolError(f"not a file: {args.get('path')}")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temp_name, path)
-    finally:
+        offset = int(args.get("offset") or 1)
+    except (TypeError, ValueError):
+        offset = 1
+    try:
+        limit = int(args.get("limit") or MAX_READ_LINES)
+    except (TypeError, ValueError):
+        limit = MAX_READ_LINES
+    offset = max(1, offset)
+    limit = min(MAX_READ_LINES, max(1, limit))
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    lines = text.splitlines()
+    selected = lines[offset - 1: offset - 1 + limit]
+    if not selected and lines:
+        return f"(no lines at offset {offset}; file has {len(lines)} lines)"
+    numbered = [f"{index:>6}\t{line}" for index, line in enumerate(
+        selected, start=offset
+    )]
+    body = "\n".join(numbered)
+    if len(body) > MAX_READ_CHARS:
+        body = body[:MAX_READ_CHARS] + "\n... [truncated] ..."
+    return body or "(empty file)"
+
+
+def _tool_bash(repo: Path, args: dict) -> str:
+    command = str(args.get("command") or "").strip()
+    if not command:
+        raise ToolError("bash requires a command")
+    try:
+        timeout = int(args.get("timeout") or DEFAULT_BASH_TIMEOUT)
+    except (TypeError, ValueError):
+        timeout = DEFAULT_BASH_TIMEOUT
+    timeout = min(MAX_BASH_TIMEOUT, max(1, timeout))
+    try:
+        completed = subprocess.run(
+            ["/bin/bash", "-c", command],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"command timed out after {timeout}s") from exc
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    parts = []
+    if completed.stdout.strip():
+        parts.append(completed.stdout.rstrip())
+    if completed.stderr.strip():
+        parts.append("[stderr]\n" + completed.stderr.rstrip())
+    parts.append(f"[exit status {completed.returncode}]")
+    return "\n".join(parts)
+
+
+def _tool_edit(repo: Path, args: dict) -> str:
+    path = _resolve_path(repo, args.get("path"))
+    old_text = str(args.get("oldText") or "")
+    new_text = str(args.get("newText") or "")
+    if not old_text:
+        raise ToolError("edit requires oldText")
+    if not path.is_file():
+        raise ToolError(f"file does not exist: {args.get('path')}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    count = text.count(old_text)
+    if count == 0:
+        raise ToolError("oldText was not found in the file")
+    if count > 1 and not args.get("replaceAll"):
+        raise ToolError(
+            f"oldText appears {count} times; provide a longer unique "
+            "snippet or set replaceAll to true"
+        )
+    updated = text.replace(old_text, new_text) if args.get("replaceAll") \
+        else text.replace(old_text, new_text, 1)
+    try:
+        path.write_text(updated, encoding="utf-8")
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    return f"edited {args.get('path')} ({count if args.get('replaceAll') else 1} replacement(s))"
+
+
+def _tool_write(repo: Path, args: dict) -> str:
+    path = _resolve_path(repo, args.get("path"))
+    content = str(args.get("content") or "")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    return f"wrote {len(content)} characters to {args.get('path')}"
+
+
+def execute_tool(repo: Path, name: str, args: dict) -> str:
+    handlers = {
+        "read": _tool_read,
+        "bash": _tool_bash,
+        "edit": _tool_edit,
+        "write": _tool_write,
+    }
+    handler = handlers.get(name)
+    if handler is None:
+        raise ToolError(f"unknown tool: {name}")
+    if not isinstance(args, dict):
+        raise ToolError("tool arguments must be an object")
+    return handler(repo, args)
+
+
+def _message_chars(message: dict) -> int:
+    total = len(str(message.get("content") or ""))
+    calls = message.get("tool_calls")
+    if calls:
         try:
-            os.unlink(temp_name)
-        except OSError:
-            pass
+            total += len(json.dumps(calls))
+        except (TypeError, ValueError):
+            total += 200
+    return total
 
 
-def _write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if path.read_text(encoding="utf-8") == text:
-            return
-    except OSError:
-        pass
-    fd, temp_name = tempfile.mkstemp(
-        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+def _remember_dropped(memory: str, messages: list[dict]) -> str:
+    question = ""
+    answer = ""
+    for message in messages:
+        if message.get("role") == "user" and not question:
+            question = str(message.get("content") or "").strip()
+        elif message.get("role") == "assistant":
+            text = str(message.get("content") or "").strip()
+            if text:
+                answer = text
+    snippet = " | ".join(
+        part for part in (
+            f"Q: {question[:180]}" if question else "",
+            f"A: {answer[:260]}" if answer else "",
+        ) if part
     )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temp_name, path)
-    finally:
+    if not snippet:
+        return memory
+    combined = f"{memory}\n{snippet}".strip()
+    return combined[-MAX_MEMORY_CHARS:]
+
+
+def trim_history(history: list[dict], memory: str) -> tuple[list[dict], str]:
+    """Drop the oldest complete user turns until the context is small enough."""
+    while len(history) > 1:
+        total = sum(_message_chars(message) for message in history)
+        user_indexes = [
+            index for index, message in enumerate(history)
+            if message.get("role") == "user"
+        ]
+        if total <= MAX_CONTEXT_CHARS and len(user_indexes) <= MAX_TURNS:
+            break
+        if not user_indexes:
+            break
+        # Keep the current (last) user turn; drop the oldest one.
+        if len(user_indexes) <= 1:
+            break
+        start = user_indexes[0]
+        end = user_indexes[1]
+        memory = _remember_dropped(memory, history[start:end])
+        del history[start:end]
+
+    # Keep the current turn itself bounded too: a long tool loop can otherwise
+    # grow past the budget with a single user message.
+    total = sum(_message_chars(message) for message in history)
+    user_indexes = [
+        index for index, message in enumerate(history)
+        if message.get("role") == "user"
+    ]
+    if total > MAX_CONTEXT_CHARS and user_indexes:
+        start = user_indexes[-1]
+        tail = history[start + 1:]
+        if len(tail) > MAX_TURN_MESSAGES:
+            dropped = tail[:-MAX_TURN_MESSAGES]
+            memory = _remember_dropped(
+                memory, [history[start], *dropped]
+            )
+            del history[start + 1: start + 1 + len(dropped)]
+        # A trim must never leave a tool result without its assistant call.
+        while (
+            len(history) > start + 1
+            and history[start + 1].get("role") == "tool"
+        ):
+            del history[start + 1]
+    return history, memory
+
+
+def _system_message(repo: Path, memory: str) -> dict:
+    content = SYSTEM_PROMPT.format(repo=repo)
+    if memory:
+        content += f"\n\nEarlier conversation notes:\n{memory}"
+    return {"role": "system", "content": content}
+
+
+def _normalize_tool_call(call: dict) -> dict | None:
+    if not isinstance(call, dict):
+        return None
+    function = call.get("function") or {}
+    name = str(function.get("name") or call.get("name") or "").strip()
+    args = function.get("arguments", call.get("arguments", {}))
+    if isinstance(args, str):
         try:
-            os.unlink(temp_name)
-        except OSError:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            args = {}
+    if not name:
+        return None
+    if not isinstance(args, dict):
+        args = {}
+    return {"name": name, "arguments": args}
+
+
+def stream_chat(messages: list[dict]) -> tuple[str, list[dict]]:
+    """Stream one model reply and return (text, normalized tool calls)."""
+    payload = {
+        "model": MODEL,
+        "messages": messages,
+        "tools": TOOLS,
+        "stream": True,
+        "think": False,
+        "keep_alive": "30m",
+        "options": {
+            "temperature": 0.2,
+            "num_ctx": MODEL_NUM_CTX,
+            "num_predict": MODEL_NUM_PREDICT,
+        },
+    }
+    request = urllib.request.Request(
+        f"{OLLAMA_HOST}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    text_parts: list[str] = []
+    tool_calls: list[dict] = []
+    try:
+        with urllib.request.urlopen(request, timeout=900) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("error"):
+                    raise RuntimeError(str(event["error"]))
+                message = event.get("message") or {}
+                chunk = str(message.get("content") or "")
+                if chunk:
+                    text_parts.append(chunk)
+                    print(chunk, end="", flush=True)
+                for call in message.get("tool_calls") or []:
+                    normalized = _normalize_tool_call(call)
+                    if normalized:
+                        tool_calls.append(normalized)
+                if event.get("done"):
+                    break
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")
+        except Exception:
             pass
+        raise RuntimeError(
+            f"Ollama returned HTTP {exc.code}: {detail[:500]}"
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(
+            f"Could not reach Ollama at {OLLAMA_HOST}: {exc.reason}"
+        ) from exc
+    if text_parts:
+        print()
+    # Some servers repeat the same call across chunks; keep the first.
+    unique: list[dict] = []
+    seen: set[str] = set()
+    for call in tool_calls:
+        key = f"{call['name']}:{json.dumps(call['arguments'], sort_keys=True)}"
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(call)
+    return "".join(text_parts), unique
 
 
-SMALL_CONTEXT_GUARD = '''// Generated by code9b_cli.py.
-// Keep every tool turn inside a small context budget for the 9b model.
-const MAX_BASH_TIMEOUT_SECONDS = 120;
-const MAX_READ_LIMIT = 200;
-
-export default function (pi) {
-  pi.on("tool_call", async (event) => {
-    const input = event.input;
-    if (!input || typeof input !== "object") return;
-    if (event.toolName === "bash") {
-      const requested = Number(input.timeout);
-      if (!Number.isFinite(requested) || requested <= 0) {
-        input.timeout = MAX_BASH_TIMEOUT_SECONDS;
-      } else if (requested > MAX_BASH_TIMEOUT_SECONDS) {
-        input.timeout = MAX_BASH_TIMEOUT_SECONDS;
-      }
-    } else if (event.toolName === "read") {
-      const limit = Number(input.limit);
-      if (!Number.isFinite(limit) || limit <= 0 || limit > MAX_READ_LIMIT) {
-        input.limit = MAX_READ_LIMIT;
-      }
+def _assistant_message(text: str, tool_calls: list[dict]) -> dict:
+    message: dict = {
+        "role": "assistant",
+        "content": _truncate(text, MAX_MESSAGE_CHARS),
     }
-  });
-}
-'''
+    if tool_calls:
+        message["tool_calls"] = [
+            {"function": {"name": call["name"], "arguments": call["arguments"]}}
+            for call in tool_calls
+        ]
+    return message
 
 
-def prepare_agent_config() -> None:
-    """Write the scoped pi models, settings, and small-context guard."""
-    models = {
-        "providers": {
-            "ollama": {
-                "api": "openai-completions",
-                "apiKey": "ollama",
-                "baseUrl": _ollama_base_url(),
-                "models": [
-                    {
-                        "id": MODEL,
-                        "name": "Ornith 1.5 9B (Local, small-context CLI)",
-                        "reasoning": False,
-                        "input": ["text"],
-                        "contextWindow": MODEL_CONTEXT_WINDOW,
-                        "maxTokens": MODEL_MAX_OUTPUT_TOKENS,
-                        "compat": {
-                            "supportsDeveloperRole": False,
-                            "supportsReasoningEffort": False,
-                        },
-                    }
-                ],
-            }
-        }
+def _tool_message(call: dict, result: str) -> dict:
+    return {
+        "role": "tool",
+        "tool_name": call["name"],
+        "content": _truncate(result, MAX_TOOL_OUTPUT_CHARS),
     }
-    settings = {
-        "compaction": {
-            "enabled": True,
-        }
-    }
-    _write_json(AGENT_DIR / "models.json", models)
-    _write_json(AGENT_DIR / "settings.json", settings)
-    _write_text(
-        AGENT_DIR / "extensions" / "small_context_guard.ts",
-        SMALL_CONTEXT_GUARD,
+
+
+def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str:
+    history.append(
+        {"role": "user", "content": _truncate(question, MAX_MESSAGE_CHARS)}
     )
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def _pi_executable() -> str:
-    found = shutil.which("pi")
-    if found:
-        return found
-    for candidate in (
-        "/opt/homebrew/bin/pi",
-        "/usr/local/bin/pi",
-        str(Path.home() / ".local" / "bin" / "pi"),
-    ):
-        if Path(candidate).is_file():
-            return candidate
-    raise SystemExit(
-        "pi is not installed or is not on PATH; install pi to run this CLI."
+    for _round in range(MAX_TOOL_ROUNDS):
+        history, memory = trim_history(history, memory)
+        messages = [_system_message(repo, memory), *history]
+        text, tool_calls = stream_chat(messages)
+        history.append(_assistant_message(text, tool_calls))
+        if not tool_calls:
+            if not text.strip():
+                print("[no answer text returned]")
+            return memory
+        for call in tool_calls:
+            print(
+                f"\n[tool] {call['name']} "
+                f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
+            )
+            try:
+                result = execute_tool(repo, call["name"], call["arguments"])
+            except ToolError as exc:
+                result = f"Tool error: {exc}"
+            except Exception as exc:  # never abort the session on one tool
+                result = f"Tool error: {exc}"
+            print(_truncate(result, 1200))
+            history.append(_tool_message(call, result))
+    print(
+        "\n[agent stopped after reaching the tool-round limit; "
+        "ask a narrower question to continue]"
     )
+    return memory
+
+
+def _preview_memory(memory: str) -> str:
+    return memory.strip() or "(none)"
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[1] in ("-h", "--help"):
-        print(
-            "Usage: python code9b_cli.py <directory_of_repo>",
-            file=sys.stderr,
-        )
-        return 0 if len(argv) == 2 else 2
+    if len(argv) == 2 and argv[1] in ("-h", "--help"):
+        print("Usage: python code9b_cli.py <directory_of_repo>")
+        print(f"Model: {MODEL} (Ollama at {OLLAMA_HOST})")
+        print("Tools: read, bash, edit, write")
+        return 0
+    if len(argv) != 2:
+        print("Usage: python code9b_cli.py <directory_of_repo>", file=sys.stderr)
+        return 2
     repo = Path(argv[1]).expanduser().resolve()
     if not repo.is_dir():
         print(f"Not a directory: {repo}", file=sys.stderr)
         return 2
+    if readline is not None:
+        try:
+            readline.set_history_length(1000)
+        except Exception:
+            pass
 
-    prepare_agent_config()
-    pi = _pi_executable()
-    command = [
-        pi,
-        "--model",
-        MODEL,
-        "--thinking",
-        "off",
-        "--append-system-prompt",
-        SMALL_CONTEXT_PROMPT,
-        "--session-dir",
-        str(SESSION_DIR),
-    ]
-    env = dict(os.environ)
-    env["PI_CODING_AGENT_DIR"] = str(AGENT_DIR)
+    history: list[dict] = []
+    memory = ""
     print(
-        f"Starting pi in {repo} with {MODEL} "
-        f"(context {MODEL_CONTEXT_WINDOW:,} tokens).",
-        file=sys.stderr,
+        f"code9b agent · {MODEL} · repo {repo}\n"
+        "Tools: read, bash, edit, write. Up/down = previous questions.\n"
+        "Commands: /help, /clear, /memory, /exit\n"
     )
-    print(
-        "Use the up/down arrow keys to move through previous questions. "
-        "Ctrl+C interrupts a turn; Ctrl+D exits.",
-        file=sys.stderr,
-    )
-    try:
-        os.execvpe(command[0], command, env)
-    except OSError as exc:
-        print(f"Could not start pi: {exc}", file=sys.stderr)
-        return 1
+    while True:
+        try:
+            question = input("you> ").strip()
+        except EOFError:
+            print()
+            break
+        except KeyboardInterrupt:
+            print()
+            continue
+        if not question:
+            continue
+        lowered = question.lower()
+        if lowered in ("/exit", "/quit"):
+            break
+        if lowered == "/help":
+            print(
+                "Ask a coding question. The agent reads and edits only inside "
+                "the repository. /clear resets the conversation, /memory "
+                "shows the small context note, /exit quits."
+            )
+            continue
+        if lowered == "/clear":
+            history = []
+            memory = ""
+            print("Conversation cleared.")
+            continue
+        if lowered == "/memory":
+            print(_preview_memory(memory))
+            continue
+        try:
+            memory = run_turn(repo, history, memory, question)
+        except KeyboardInterrupt:
+            print("\n[turn interrupted]")
+        except RuntimeError as exc:
+            print(f"\n[error] {exc}")
     return 0
 
 
