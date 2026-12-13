@@ -7,7 +7,8 @@ spec {
   tools:
   - read(path, offset, limit): numbered lines, at most 200 lines / 12k chars
   - bash(command, timeout): runs /bin/bash -c with the repository as cwd and
-    a timeout capped at 120 seconds
+    a timeout capped at 120 seconds; successful commands do not print an
+    exit-status line, only failures show [exit status N]
   - edit(path, oldText, newText, replaceAll): replaces a unique text snippet
   - write(path, content): creates or overwrites a file
   context:
@@ -31,6 +32,10 @@ spec {
 coding_model: ollama local model ornith-1.5:9b
 
 cli: {directory_of_this_prompt}/../code9b_cli.py
+
+task (completed) {
+  do not show [exit status 0]
+}
 
 task (completed) {
   I see [agent stopped after reaching the tool-round limit; ask a narrower question to continue], can we increase the number of user turns and messages per turn, compact the context if the accumulated context is too large

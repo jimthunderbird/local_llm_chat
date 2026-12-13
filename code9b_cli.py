@@ -232,8 +232,9 @@ def _tool_bash(repo: Path, args: dict) -> str:
         parts.append(completed.stdout.rstrip())
     if completed.stderr.strip():
         parts.append("[stderr]\n" + completed.stderr.rstrip())
-    parts.append(f"[exit status {completed.returncode}]")
-    return "\n".join(parts)
+    if completed.returncode != 0:
+        parts.append(f"[exit status {completed.returncode}]")
+    return "\n".join(parts) or "(no output)"
 
 
 def _tool_edit(repo: Path, args: dict) -> str:
