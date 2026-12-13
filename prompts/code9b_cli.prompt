@@ -1,0 +1,33 @@
+restriction: after each task is completed, update spec
+
+spec {
+  cli: {directory_of_this_prompt}/../code9b_cli.py
+  command: python code9b_cli.py <directory_of_repo>
+  model: ollama local ornith-1.5:9b with thinking off
+  behavior:
+  - launches pi's interactive coding session inside <directory_of_repo>
+  - uses a scoped pi agent config that advertises a 16,384-token context
+    window and a 4,096-token output cap for the 9b model, with pi compaction
+    enabled
+  - loads a small-context extension that caps bash timeouts at 120 seconds
+    and read limits at 200 lines, plus a system prompt that asks for bounded
+    searches/reads and avoids generated or large directories
+  - pi's normal interactive session provides up/down question history
+  - Ctrl+C interrupts a turn and Ctrl+D exits
+}
+
+coding_model: ollama local model ornith-1.5:9b
+
+cli: {directory_of_this_prompt}/../code9b_cli.py
+
+task.init (completed) {
+  - create {cli} {
+    - it should have one cli argument {directory_of_repo}
+    - once enter:
+      - it should behave like a pi coding agent, but should use {coding_model}
+    - in the chat session:
+      - pressing the up arrow key should go to the previous asked question
+      - pressing the down arrow key should go to the next asked question
+    - since this is a 9b model, when using tools, make sure we use a small context at any given time
+  }
+}
