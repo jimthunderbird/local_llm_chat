@@ -5,16 +5,19 @@ spec {
   - local git directory: use it in place; do not copy or store the repository
     under .chat
   - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
-    repository is read directly by pi
-  - open a dedicated chat modal; every pi turn is started with a research-only
+    repository is read directly by pi or by the standalone 9b agent
+  - open a dedicated chat modal; for ornith-1.5:35b and
+    mimo-v2.6-flash:cloud every pi turn is started with a research-only
     system prompt that also asks for bounded searches and directory
     exclusions; questions are streamed from `pi --model <selected-model>
     <prompt>` with the repository as its working directory; thinking is
     disabled and the prompt is passed to pi through a file, avoiding
     command-line length limits
-  - the selected answer model only changes the pi `--model` argument; local
-    ornith-1.5:35b and cloud mimo-v2.6-flash:cloud use identical logic, and
-    ornith-1.5:9b is no longer an answer-model option
+  - the selected answer model chooses the engine: ornith-1.5:35b (default)
+    and mimo-v2.6-flash:cloud run the pi tool flow, while ornith-1.5:9b runs
+    the standalone code9b_cli.py agent with its read/bash/edit/write tools and
+    small-context management; the 9b answer is streamed from the CLI's stdout
+    and its tool progress from stderr
   - a compact repository overview (README/manifests, first files, top-level
     directories) is prepared when the modal opens; broad first questions such
     as "what is this about" answer from that overview through the same pi flow
@@ -40,11 +43,13 @@ spec {
     repository system prompt also asks pi to use bounded searches and skip
     huge or generated directories (temp, vendor, node_modules, .git, dist,
     and assets) unless the question specifically requires them
-  - each question starts a brand-new pi session with a unique session id;
-    the previous pi session files are cleared immediately before the new turn;
-    the modal keeps the previous questions and answers in memory, and the last
-    three pairs are persisted to the rolling context file; closing the modal
-    terminates the running pi process and deletes the session files
+  - for the pi models, each question starts a brand-new pi session with a
+    unique session id; the previous pi session files are cleared immediately
+    before the new turn; the modal keeps the previous questions and answers in
+    memory, and the last three pairs are persisted to the rolling context
+    file; closing the modal terminates the running process and deletes the
+    pi session files. The 9b model instead starts a fresh code9b_cli.py agent
+    per question; stop/close terminates that process
   - pi uses a repository-scoped agent config whose model context window
     matches the selected model (32k tokens for local ornith-1.5:35b and
     1M tokens for cloud mimo-v2.6-flash:cloud); no
@@ -58,14 +63,16 @@ spec {
     it opens a scrollable modal with the rolling context, the current pi
     session, the prepared repository overview, and the last pi prompt
   - to the left of the Context button, a model dropdown selects the
-    repository answering model: ollama local ornith-1.5:35b (default) or
-    ollama cloud mimo-v2.6-flash:cloud; the selection is sent with every
-    question and passed to pi as --model, and the Context view shows the
+    repository answering model: ollama local ornith-1.5:35b (default),
+    ollama local ornith-1.5:9b (code9b agent), or ollama cloud
+    mimo-v2.6-flash:cloud; the selection is sent with every question, is
+    passed to pi as --model for the pi models, and the Context view shows the
     currently selected model
   - thinking is explicitly disabled for mimo-v2.6-flash:cloud: the repo-scoped
     pi config maps the off thinking level to reasoning_effort "none", so the
-    cloud model does not emit reasoning content; the local model continues to
-    use --thinking off without a reasoning parameter
+    cloud model does not emit reasoning content; the local 35b model continues
+    to use --thinking off without a reasoning parameter, and the 9b CLI calls
+    Ollama with thinking disabled
   - the repository modal uses the shared left-column question history: each
     live conversation becomes one thread entry in
     .chat/git_repos/<repo_id>/chat_history.json (up to 200 threads); the first
@@ -175,6 +182,12 @@ spec {
 }
 
 restriction: update spec after completing each task
+
+task.readd_ornith-1.5:9b (completed) {
+  add ollama local model ornith-1.5:9b to the answer model list, once selected {
+    use code9b_cli.py to produce answer to the questions on the repo, stream the output
+  } 
+}
 
 task.follow_up_question_rendering (completed) {
   please align the follow-up question to the right 

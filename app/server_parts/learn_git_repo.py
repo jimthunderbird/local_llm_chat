@@ -182,9 +182,14 @@ def list_recent_git_repos(
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
+GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
 GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_35B
-GIT_REPO_PI_MODELS = (GIT_REPO_PI_MODEL_35B, GIT_REPO_PI_CLOUD_MODEL)
+GIT_REPO_PI_MODELS = (
+    GIT_REPO_PI_MODEL_35B,
+    GIT_REPO_PI_MODEL_9B,
+    GIT_REPO_PI_CLOUD_MODEL,
+)
 GIT_REPO_PI_THINKING = "off"
 GIT_REPO_PI_TIMEOUT = 900
 GIT_REPO_PI_MAX_QUESTION_CHARS = 20_000
@@ -729,6 +734,43 @@ def build_git_repo_question_prompt(
             f'user input: "{prompt}"'
         )
     return "<context>\n" f"{context}\n" "</context>\n\n" f"{instruction}"
+
+
+def build_code9b_question_prompt(
+    question: str,
+    *,
+    session: ChatState | None = None,
+    repo_id: str = "",
+    pairs: list[dict] | None = None,
+    history_entry_id: str = "",
+) -> str:
+    """Build a small prompt for the standalone 9b coding agent.
+
+    The agent has its own system prompt and repository tools, so this only
+    carries the ending 300 words of the previous answer as optional context.
+    """
+    prompt = _guarded_question(question)
+    owner_id = repo_id or _rolling_context_repo_id(session)
+    context = ""
+    saved_entry = _history_entry_by_id(owner_id, history_entry_id)
+    if saved_entry is not None:
+        context = _answer_tail(_history_entry_latest_answer(saved_entry))
+    if not context:
+        if pairs is None:
+            pairs = _read_rolling_chat_context(owner_id)
+        pairs = [
+            pair for pair in pairs if isinstance(pair, dict)
+        ][-GIT_REPO_ROLLING_CONTEXT_N:]
+        if pairs:
+            context = _answer_tail(pairs[-1].get("answer") or "")
+    if not context:
+        return prompt
+    budget = max(
+        1_000,
+        GIT_REPO_PI_MAX_QUESTION_CHARS - len(prompt) - 400,
+    )
+    context = _truncate_text(context, budget)
+    return f"<context>\n{context}\n</context>\n\n{prompt}"
 
 
 def record_git_repo_turn(
@@ -1312,6 +1354,90 @@ def _pi_stderr_detail(lines: list[str]) -> str:
             continue
         kept.append(text)
     return " ".join(kept[-6:]).strip()
+
+
+def stream_code9b_cli_answer(
+    value: str,
+    prompt: str,
+    *,
+    on_delta: Callable[[str], None] | None = None,
+    on_log: Callable[[str], None] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+    on_process: Callable[[subprocess.Popen | None], None] | None = None,
+    timeout: int = GIT_REPO_PI_TIMEOUT,
+) -> str:
+    """Stream one answer from the standalone 9b coding agent.
+
+    ``code9b_cli.py --question`` writes assistant text to stdout and tool
+    progress to stderr, so stdout becomes answer deltas and stderr becomes
+    status/log lines in the repository modal.
+    """
+    repo_dir = _repo_dir_for_target(normalize_git_repo_url(value))
+    if not repo_dir.is_dir():
+        raise RuntimeError(
+            "This repository is not available. Run /learn_git_repo again."
+        )
+    script = SCRIPT_DIR / "code9b_cli.py"
+    if not script.is_file():
+        raise RuntimeError("code9b_cli.py is missing from the project root")
+    prompt = _guarded_question(prompt)
+    log = on_log or (lambda _line: None)
+    if on_progress is not None:
+        on_progress("code9b agent is working…")
+    log("[learn_git_repo: answering with code9b_cli.py (ornith-1.5:9b)]")
+    process = subprocess.Popen(
+        [sys.executable, str(script), "--question", prompt, str(repo_dir)],
+        cwd=str(repo_dir),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
+    if on_process is not None:
+        on_process(process)
+    stderr_lines: list[str] = []
+
+    def drain_stderr() -> None:
+        assert process.stderr is not None
+        for raw in process.stderr:
+            text = raw.decode("utf-8", "replace").rstrip()
+            if not text:
+                continue
+            stderr_lines.append(text)
+            del stderr_lines[:-40]
+            log(f"[code9b] {text}")
+
+    stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
+    stderr_thread.start()
+    answer_parts: list[str] = []
+    try:
+        assert process.stdout is not None
+        while True:
+            chunk = os.read(process.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            text = chunk.decode("utf-8", "replace")
+            answer_parts.append(text)
+            if on_delta is not None:
+                on_delta(text)
+        returncode = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        _terminate_process(process)
+        raise RuntimeError("code9b agent timed out") from exc
+    except ClientDisconnected:
+        _terminate_process(process)
+        raise
+    finally:
+        stderr_thread.join(timeout=2)
+    answer = "".join(answer_parts).strip()
+    if returncode != 0:
+        detail = "\n".join(stderr_lines[-8:]) or "no error output"
+        raise RuntimeError(
+            f"code9b agent exited with status {returncode}: {detail}"
+        )
+    if not answer:
+        raise RuntimeError("code9b agent returned an empty answer")
+    return answer
 
 
 def stream_pi_git_repo_answer(

@@ -5,7 +5,9 @@ from __future__ import annotations
 from .core import *
 from .retrieval import ClientDisconnected
 from .learn_git_repo import (
+    GIT_REPO_PI_MODEL_9B,
     begin_git_repo_pi_turn,
+    build_code9b_question_prompt,
     build_git_repo_question_prompt,
     clear_rolling_chat_context_file,
     delete_git_repo_history,
@@ -25,6 +27,7 @@ from .learn_git_repo import (
     record_recent_git_repo,
     reset_git_repo_rolling_context,
     stop_git_repo_turn,
+    stream_code9b_cli_answer,
     stream_pi_git_repo_answer,
 )
 
@@ -127,15 +130,6 @@ class HandlerLearnGitRepoMixin:
                     answer_model = normalize_git_repo_model(model)
                     session.git_repo_model = answer_model
                     session.git_repo_cancel_requested = False
-                    # Both answer models (local ornith-1.5:35b and cloud
-                    # mimo-v2.6-flash:cloud) use the exact same pi tool flow.
-                    # Switching models only changes the pi --model argument.
-                    prompt_question = build_git_repo_question_prompt(
-                        question,
-                        session=session,
-                        model=answer_model,
-                        history_entry_id=history_entry_id,
-                    )
                     self._sse(
                         "rewritten",
                         {
@@ -143,34 +137,71 @@ class HandlerLearnGitRepoMixin:
                             "original": question,
                         },
                     )
-                    # Clear the previous pi session before starting this turn.
-                    session_id, session_dir = begin_git_repo_pi_turn(session)
-                    fast_overview = (
-                        is_repo_overview_question(question)
-                        and not getattr(
-                            session, "git_repo_overview_used", False
+                    if answer_model == GIT_REPO_PI_MODEL_9B:
+                        # The 9b option runs the standalone code9b_cli agent
+                        # instead of pi. It streams assistant text on stdout
+                        # and tool progress on stderr.
+                        prompt_question = build_code9b_question_prompt(
+                            question,
+                            session=session,
+                            history_entry_id=history_entry_id,
                         )
-                    )
-                    session.git_repo_overview_used = True
-                    answer = stream_pi_git_repo_answer(
-                        session.git_repo_url,
-                        prompt_question,
-                        on_delta=lambda text: self._sse_text("delta", text),
-                        on_log=lambda text: self._sse_text("log", text),
-                        on_progress=lambda text: self._sse_text(
-                            "progress", text
-                        ),
-                        on_activity=lambda kind, payload: self._sse(
-                            "activity", {**payload, "kind": kind}
-                        ),
-                        session_id=session_id,
-                        session_dir=session_dir,
-                        fast_overview=fast_overview,
-                        on_process=lambda process: setattr(
-                            session, "git_repo_pi_process", process
-                        ),
-                        model=answer_model,
-                    )
+                        answer = stream_code9b_cli_answer(
+                            session.git_repo_url,
+                            prompt_question,
+                            on_delta=lambda text: self._sse_text(
+                                "delta", text
+                            ),
+                            on_log=lambda text: self._sse_text("log", text),
+                            on_progress=lambda text: self._sse_text(
+                                "progress", text
+                            ),
+                            on_process=lambda process: setattr(
+                                session, "git_repo_pi_process", process
+                            ),
+                        )
+                    else:
+                        # ornith-1.5:35b and mimo-v2.6-flash:cloud use the
+                        # exact same pi tool flow; switching models only
+                        # changes the pi --model argument.
+                        prompt_question = build_git_repo_question_prompt(
+                            question,
+                            session=session,
+                            model=answer_model,
+                            history_entry_id=history_entry_id,
+                        )
+                        # Clear the previous pi session before starting.
+                        session_id, session_dir = begin_git_repo_pi_turn(
+                            session
+                        )
+                        fast_overview = (
+                            is_repo_overview_question(question)
+                            and not getattr(
+                                session, "git_repo_overview_used", False
+                            )
+                        )
+                        session.git_repo_overview_used = True
+                        answer = stream_pi_git_repo_answer(
+                            session.git_repo_url,
+                            prompt_question,
+                            on_delta=lambda text: self._sse_text(
+                                "delta", text
+                            ),
+                            on_log=lambda text: self._sse_text("log", text),
+                            on_progress=lambda text: self._sse_text(
+                                "progress", text
+                            ),
+                            on_activity=lambda kind, payload: self._sse(
+                                "activity", {**payload, "kind": kind}
+                            ),
+                            session_id=session_id,
+                            session_dir=session_dir,
+                            fast_overview=fast_overview,
+                            on_process=lambda process: setattr(
+                                session, "git_repo_pi_process", process
+                            ),
+                            model=answer_model,
+                        )
                     if getattr(session, "git_repo_cancel_requested", False):
                         self._sse(
                             "cancelled", {"message": "Stopped by user."}

@@ -51,6 +51,15 @@ MAX_MEMORY_CHARS = 2000
 MAX_TURNS = 12
 MAX_TURN_MESSAGES = 20
 
+# In interactive mode tool progress goes to the terminal (stdout). In
+# non-interactive --question mode the server consumes stdout as the answer, so
+# tool progress is routed to stderr instead.
+TOOL_OUT = sys.stdout
+
+
+def _tool_print(*args, **kwargs):
+    print(*args, file=TOOL_OUT, **kwargs)
+
 SYSTEM_PROMPT = """You are a pi-like coding agent. You work only inside the
 repository at {repo}. Use the read, bash, edit, and write tools to inspect and
 modify that repository; never operate on files outside it.
@@ -535,10 +544,10 @@ def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str
             history.append(_assistant_message(text, tool_calls))
             if not tool_calls:
                 if not text.strip():
-                    print("[no answer text returned]")
+                    _tool_print("[no answer text returned]")
                 return memory
             for call in tool_calls:
-                print(
+                _tool_print(
                     f"\n[tool] {call['name']} "
                     f"{json.dumps(call['arguments'], ensure_ascii=False)[:300]}"
                 )
@@ -548,14 +557,14 @@ def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str
                     result = f"Tool error: {exc}"
                 except Exception as exc:  # never abort the session on one tool
                     result = f"Tool error: {exc}"
-                print(_truncate(result, 1200))
+                _tool_print(_truncate(result, 1200))
                 history.append(_tool_message(call, result))
         if segment + 1 < MAX_TOOL_SEGMENTS:
             history, memory = compact_turn(history, memory)
-            print(
+            _tool_print(
                 "\n[context compacted; continuing the same task]"
             )
-    print(
+    _tool_print(
         "\n[agent stopped after reaching the extended tool-round limit; "
         "the context was compacted. Ask a narrower question to continue]"
     )
@@ -567,18 +576,44 @@ def _preview_memory(memory: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 2 and argv[1] in ("-h", "--help"):
-        print("Usage: python code9b_cli.py <directory_of_repo>")
+    args = list(argv[1:])
+    question = ""
+    if "--question" in args:
+        index = args.index("--question")
+        if index + 1 >= len(args):
+            print("--question requires a value", file=sys.stderr)
+            return 2
+        question = args[index + 1]
+        del args[index:index + 2]
+    if len(args) == 1 and args[0] in ("-h", "--help"):
+        print("Usage: python code9b_cli.py [--question TEXT] <directory_of_repo>")
         print(f"Model: {MODEL} (Ollama at {OLLAMA_HOST})")
         print("Tools: read, bash, edit, write")
+        print("--question runs one turn non-interactively; assistant text goes\n"
+              "to stdout and tool progress goes to stderr.")
         return 0
-    if len(argv) != 2:
-        print("Usage: python code9b_cli.py <directory_of_repo>", file=sys.stderr)
+    if len(args) != 1:
+        print(
+            "Usage: python code9b_cli.py [--question TEXT] "
+            "<directory_of_repo>",
+            file=sys.stderr,
+        )
         return 2
-    repo = Path(argv[1]).expanduser().resolve()
+    repo = Path(args[0]).expanduser().resolve()
     if not repo.is_dir():
         print(f"Not a directory: {repo}", file=sys.stderr)
         return 2
+    if question:
+        global TOOL_OUT
+        TOOL_OUT = sys.stderr
+        try:
+            run_turn(repo, [], "", question)
+        except KeyboardInterrupt:
+            return 130
+        except RuntimeError as exc:
+            print(f"[error] {exc}", file=sys.stderr)
+            return 1
+        return 0
     if readline is not None:
         try:
             readline.set_history_length(1000)
