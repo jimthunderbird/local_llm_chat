@@ -5,7 +5,7 @@ spec {
   command: python code9b_cli.py <directory_of_repo>
   model: ollama local ornith-1.5:9b with thinking off
   tools:
-  - read(path, offset, limit): numbered lines, at most 200 lines / 12k chars
+  - read(path, offset, limit): numbered lines, at most 120 lines / 8k chars
   - bash(command, timeout): runs /bin/bash -c with the repository as cwd and
     a timeout capped at 120 seconds; successful commands do not print an
     exit-status line, only failures show [exit status N]
@@ -23,6 +23,13 @@ spec {
   - a turn may run up to 40 tool rounds per segment; after each segment the
     current turn is compacted into the memory note and the agent continues,
     for up to 3 segments
+  skim:
+  - optimize for a quick answer: skim only the key files, usually 1-4
+    targeted tool calls
+  - use grep to locate a symbol, then read only the relevant line range
+  - after each tool result, answer immediately if enough information is there
+  - after 8 tool rounds, stop reading and produce an answer from what was
+    gathered instead of exploring further
   ui:
   - readline prompt with up/down question history
   - streamed assistant text plus each tool call and a truncated output preview
@@ -32,6 +39,10 @@ spec {
 coding_model: ollama local model ornith-1.5:9b
 
 cli: {directory_of_this_prompt}/../code9b_cli.py
+
+task (completed) {
+  when answering the question, no need to dive deep into the details, since this is a 9b small local llm, we just need to skim through the key files, get just enough information for the answer, stop and produce the answer is fine
+}
 
 task (completed) {
   do not show [exit status 0]

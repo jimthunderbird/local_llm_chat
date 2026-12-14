@@ -41,10 +41,11 @@ MODEL_NUM_PREDICT = int(os.environ.get("CODE9B_NUM_PREDICT", "4096"))
 MAX_CONTEXT_CHARS = int(os.environ.get("CODE9B_MAX_CONTEXT_CHARS", "30000"))
 MAX_TOOL_OUTPUT_CHARS = 4000
 MAX_MESSAGE_CHARS = 8000
-MAX_READ_LINES = 200
-MAX_READ_CHARS = 12000
+MAX_READ_LINES = 120
+MAX_READ_CHARS = 8000
 MAX_TOOL_ROUNDS = 40
 MAX_TOOL_SEGMENTS = 3
+SKIM_TOOL_ROUNDS = 8
 DEFAULT_BASH_TIMEOUT = 60
 MAX_BASH_TIMEOUT = 120
 MAX_MEMORY_CHARS = 2000
@@ -64,15 +65,16 @@ SYSTEM_PROMPT = """You are a pi-like coding agent. You work only inside the
 repository at {repo}. Use the read, bash, edit, and write tools to inspect and
 modify that repository; never operate on files outside it.
 
-Keep the working context small at all times:
-- Read only the files and line ranges needed for the current step.
-- Prefer bounded searches such as `rg --max-count`, `rg --glob`, or a narrow
-  path; always pass a short timeout to bash commands.
-- Never dump whole large files, lockfiles, generated output, logs, or
+This is a small 9B local model, so optimize for a quick answer:
+- Skim only the key files; do not dive deep or explore exhaustively.
+- One to four targeted tool calls are usually enough.
+- Use grep to locate a symbol, then read only the relevant line range.
+- After each tool result, ask: can I answer now? If yes, stop and answer.
+- Do not read entire large files, lockfiles, generated output, logs, or
   directories such as .git, node_modules, vendor, dist, build, and temp.
 - Summarize tool output before moving on and avoid re-reading the same file.
 - Make small, focused edits and verify them with targeted commands.
-- When the task is done, answer the user directly with a concise summary.
+- When you have just enough information, answer the user concisely.
 """
 
 TOOLS = [
@@ -532,10 +534,35 @@ def compact_turn(history: list[dict], memory: str) -> tuple[list[dict], str]:
     return history, memory
 
 
+def _finalize_answer(
+    repo: Path, history: list[dict], memory: str
+) -> str:
+    """Stop reading and answer from the information gathered so far."""
+    history, memory = trim_history(history, memory)
+    messages = [
+        _system_message(repo, memory),
+        *history,
+        {
+            "role": "user",
+            "content": (
+                "Stop reading now. Answer the user's original question "
+                "concisely using only the information gathered so far. "
+                "Do not call tools."
+            ),
+        },
+    ]
+    answer, _calls = stream_chat(messages, tools=[])
+    if not answer.strip():
+        _tool_print("[no answer text returned]")
+    history.append(_assistant_message(answer, []))
+    return memory
+
+
 def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str:
     history.append(
         {"role": "user", "content": _truncate(question, MAX_MESSAGE_CHARS)}
     )
+    tool_rounds = 0
     for segment in range(MAX_TOOL_SEGMENTS):
         for _round in range(MAX_TOOL_ROUNDS):
             history, memory = trim_history(history, memory)
@@ -546,6 +573,7 @@ def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str
                 if not text.strip():
                     _tool_print("[no answer text returned]")
                 return memory
+            tool_rounds += 1
             for call in tool_calls:
                 _tool_print(
                     f"\n[tool] {call['name']} "
@@ -559,16 +587,20 @@ def run_turn(repo: Path, history: list[dict], memory: str, question: str) -> str
                     result = f"Tool error: {exc}"
                 _tool_print(_truncate(result, 1200))
                 history.append(_tool_message(call, result))
+            if tool_rounds >= SKIM_TOOL_ROUNDS:
+                _tool_print(
+                    "\n[skim limit reached; answering with what was gathered]"
+                )
+                return _finalize_answer(repo, history, memory)
         if segment + 1 < MAX_TOOL_SEGMENTS:
             history, memory = compact_turn(history, memory)
             _tool_print(
                 "\n[context compacted; continuing the same task]"
             )
     _tool_print(
-        "\n[agent stopped after reaching the extended tool-round limit; "
-        "the context was compacted. Ask a narrower question to continue]"
+        "\n[agent stopped reading; answering with what was gathered]"
     )
-    return memory
+    return _finalize_answer(repo, history, memory)
 
 
 def _preview_memory(memory: str) -> str:
