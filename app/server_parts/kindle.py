@@ -264,7 +264,7 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
         if cached is not None:
             # Cache hits never touch Chrome. The browser is moved lazily only
             # when an uncached page is requested.
-            _record_kindle_progress(state, cached)
+            page_loc = _record_kindle_progress(state, cached)
             state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
             return {
@@ -275,6 +275,9 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                 "cached": True,
                 "percent": state.get("percent", 0.0),
                 "complete": bool(state.get("complete")),
+                "page_percent": page_loc["percent"],
+                "location": page_loc["location"],
+                "total": page_loc["total"],
                 "text": cached,
                 "words": len(cached.split()),
             }
@@ -299,7 +302,7 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                     "the book is open in the Chrome window and try again."
                 )
             _write_cached_kindle_page(clean, target, text)
-            _record_kindle_progress(state, text)
+            page_loc = _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
             _save_kindle_state(clean, state)
             result.update(
@@ -310,6 +313,9 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                 cached=False,
                 percent=state.get("percent", 0.0),
                 complete=bool(state.get("complete")),
+                page_percent=page_loc["percent"],
+                location=page_loc["location"],
+                total=page_loc["total"],
                 text=text,
                 words=len(text.split()),
             )
@@ -461,13 +467,30 @@ def load_all_kindle_pages(
         elif text_hash == last_text_hash:
             duplicate = True
         if duplicate:
-            # The reader was already on the final page and the next arrow did
-            # not advance. Remove an accidentally cached duplicate page and
-            # put the cursor back on the real last page.
+            # A repeated page can mean the book ended, or it can mean the
+            # arrow key did not advance (for example because the reader is
+            # not open/focused). Only call it the end when Kindle's location
+            # is already at the end of the book.
+            near_end = previous_percent >= 98.0
+            if (
+                loc["location"] is not None
+                and loc["total"] is not None
+                and loc["total"] > 0
+            ):
+                near_end = near_end or (
+                    loc["location"] >= max(1, loc["total"] - 20)
+                )
             if not step.get("cached"):
                 _kindle_page_path(clean, page).unlink(missing_ok=True)
             state = _load_kindle_state(clean)
             state.update(current_page=last_page, browser_page=last_page)
+            if not near_end:
+                _save_kindle_state(clean, state)
+                raise RuntimeError(
+                    "The Kindle page did not advance. Make sure the book is "
+                    "open and signed in in Chrome, then try Load all "
+                    "contents again."
+                )
             state["percent"] = 100.0
             state["complete"] = True
             _save_kindle_state(clean, state)

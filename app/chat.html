@@ -36907,12 +36907,12 @@ async function kindleCapturePage(direction) {
     kindleMetaEl.textContent =
       `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
     const words = Number(data.words) || text.split(/\s+/).length;
-    const loadedPercent = Number(data.percent);
+    const pagePercent = Number(data.page_percent);
     kindleSetStatus(
       `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
       + (data.cached ? " · cached" : "")
-      + (Number.isFinite(loadedPercent)
-        ? ` · ${Math.round(loadedPercent)}% loaded`
+      + (Number.isFinite(pagePercent)
+        ? ` · ${Math.round(pagePercent)}% of book`
         : "")
     );
     kindleContinueEl.hidden = true;
