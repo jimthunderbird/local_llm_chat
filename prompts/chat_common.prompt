@@ -1,3 +1,7 @@
+task.tab_close (completed) {
+  ctrl + w -> close a tab
+}
+
 task.tab_navigation_shortcut (completed) {
   ctrl + h -> switch to the previous tab (tab on the left) and it can cycle through the tabs
   ctrl + l -> switch to the next tab (tab on the right) and it can cycle through the tabs

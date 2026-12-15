@@ -8174,6 +8174,7 @@
       <span class="k">Ctrl+C</span><span class="d">cancel a streaming answer (or copy a selection)</span>
       <span class="k">Ctrl+L / ⌘K</span><span class="d">clear the console</span>
       <span class="k">Ctrl+T</span><span class="d">open a new chat tab (each tab has its own context; click × to close it)</span>
+      <span class="k">Ctrl+W</span><span class="d">close the current chat tab and clear its context</span>
       <span class="k">Drag an image</span><span class="d">attach a PNG, JPEG, WebP, or GIF to the composer (paste or use the Image button too), then ask a question about it</span>
       <span class="k">Drag text</span><span class="d">select output text, then Ctrl+C / ⌘C to copy</span>
       <span class="k">Click a word</span><span class="d">open a streaming /dict popup (drag instead to select); also works in /news, /medium, video summaries, and Project Gutenberg book text</span>
@@ -8936,9 +8937,9 @@ function cycleTab(direction) {
 }
 
 // Ctrl+H / Ctrl+L switch to the previous / next chat tab and wrap around at
-// either end. Use capture so this also works while the composer has focus and
-// so the browser's built-in Ctrl+H history / Ctrl+L location-bar actions do
-// not fire.
+// either end. Ctrl+W closes the active tab. Use capture so this also works
+// while the composer has focus and so the browser's built-in Ctrl+H history,
+// Ctrl+L location-bar, and Ctrl+W close-window actions do not fire.
 document.addEventListener(
   "keydown",
   (event) => {
@@ -8952,10 +8953,14 @@ document.addEventListener(
       return;
     }
     const key = String(event.key || "").toLowerCase();
-    if (key !== "h" && key !== "l") return;
+    if (key !== "h" && key !== "l" && key !== "w") return;
     if (!tabs.length) return;
     event.preventDefault();
     event.stopPropagation();
+    if (key === "w") {
+      if (activeTabId) closeTab(activeTabId);
+      return;
+    }
     cycleTab(key === "h" ? -1 : 1);
   },
   true
