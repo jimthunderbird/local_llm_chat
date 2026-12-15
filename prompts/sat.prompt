@@ -1,7 +1,7 @@
 question_bank_source: https://1600.now/bank
 pinesat_math_api: https://pinesat.duckdns.org/api/questions?section=MATH
 question_llm_math: ollama local model flint:40b
-question_llm_reading_and_writing: ollama local model ornith-1.5:35b
+question_llm_reading_and_writing: ollama local model qwen4:35b-a3b
 questions_cache_dir: {directory_of_this_prompt}/../.chat/sat
 sat_test_samples: {
   - {directory_of_this_prompt}/../.chat/sat/sample-2026

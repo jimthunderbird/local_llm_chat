@@ -675,7 +675,7 @@ class HandlerCommandsBMixin:
 
         The browser sends the stories shown in one channel. Each article body
         is loaded on demand when the feed did not already include enough text;
-        the local Ornith model then streams a summary of at most 150 words.
+        the local Qwen4 model then streams a summary of at most 150 words.
         """
         channel = str(payload.get("channel") or "News").strip() or "News"
         raw_items = payload.get("items")

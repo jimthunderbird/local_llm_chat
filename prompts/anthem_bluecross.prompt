@@ -4,7 +4,7 @@ knowledge {
   }
 }
 
-question_llm: ornith-1.5:35b
+question_llm: qwen4:35b-a3b
 
 anthem_plan_member_id: {directory_of_this_prompt}/.chat/anthem/member_id.txt
 

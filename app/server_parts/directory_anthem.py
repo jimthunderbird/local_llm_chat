@@ -41,7 +41,7 @@ ANTHEM_FHIR_CLIENT_SECRET = os.environ.get(
 
 ANTHEM_NPPES_URL = "https://npiregistry.cms.hhs.gov/api/"
 
-ANTHEM_MODEL = os.environ.get("OLLAMA_ANTHEM_MODEL", "ornith-1.5:35b")
+ANTHEM_MODEL = os.environ.get("OLLAMA_ANTHEM_MODEL", "qwen4:35b-a3b")
 
 ANTHEM_MAX_PROVIDERS = 12
 

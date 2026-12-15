@@ -161,8 +161,8 @@ class HandlerLearnGitRepoMixin:
                             ),
                         )
                     else:
-                        # The pi-backed models (qwen4:35b-a3b,
-                        # ornith-1.5:35b, and mimo-v2.6-flash:cloud) use the
+                        # The pi-backed models (qwen4:35b-a3b and
+                        # mimo-v2.6-flash:cloud) use the
                         # exact same pi tool flow; switching models only
                         # changes the pi --model argument.
                         prompt_question = build_git_repo_question_prompt(

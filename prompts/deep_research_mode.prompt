@@ -1,5 +1,5 @@
 research_doc: {directory_of_this_prompt}/../research/deep_research_mode
-research_llm: ollama local model ornith-1.5:35b
+research_llm: ollama local model qwen4:35b-a3b
 
 task (completed) {
   based on {research_doc}, create new command /deepresearch <topic>, show the research process and result in the chat  

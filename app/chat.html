@@ -7878,7 +7878,6 @@
       <select id="chat-modal-model" class="chat-modal-action" hidden
               title="Repository answering model">
         <option value="qwen4:35b-a3b">qwen4:35b-a3b (local, default)</option>
-        <option value="ornith-1.5:35b">ornith-1.5:35b (local)</option>
         <option value="ornith-1.5:9b">ornith-1.5:9b (local, code9b agent)</option>
         <option value="mimo-v2.6-flash:cloud">mimo-v2.6-flash:cloud</option>
       </select>
@@ -8026,7 +8025,7 @@
       </div>
       <div class="book-options-field">
         <label for="book-options-model">Book-writing model</label>
-        <input id="book-options-model" name="model" type="text" autocomplete="off" spellcheck="false" value="ornith-1.5:35b">
+        <input id="book-options-model" name="model" type="text" autocomplete="off" spellcheck="false" value="qwen4:35b-a3b">
       </div>
       <div class="book-options-field">
         <label for="book-options-directory">Book directory</label>
@@ -8529,19 +8528,19 @@ const URL_TRAILING_PUNCT_RE = /[.,!?;:'"”’]+$/;
 const CLOSING_BRACKETS = { ")": "(", "]": "[", "}": "{" };
 
 /* Model names are implementation details: the chat window should not expose
- * the specific local model. The app now runs one LFM3 artifact; the current
- * and legacy ornith model names are both hidden so older cached status
- * payloads never leak into the UI. Every model name and every message that
- * may contain one goes through these helpers before it reaches the DOM. */
+ * the specific local model. The Qwen4 answer model and the LFM3 helper model
+ * are both hidden so cached status payloads never leak into the UI. Every
+ * model name and every message that may contain one goes through these
+ * helpers before it reaches the DOM. */
 const HIDDEN_MODEL_NAMES = [
   "milodule3/LFM3-1.7B-aura-grounded:latest",
   "LFM3-1.7B-aura-grounded",
-  "ornith-1.5:35b",
+  "qwen4:35b-a3b",
 ];
-// Match both the current and legacy Ornith model tags without keeping a
-// second literal model name in the UI code.
-const HIDDEN_MODEL_NAME_RE = /\bornith(?:-1\.5)?:35b\b/i;
-const HIDDEN_MODEL_NAME_GLOBAL_RE = /\bornith(?:-1\.5)?:35b\b/gi;
+// Match the current Qwen4 answer-model tag in case it appears without the
+// exact artifact spelling above.
+const HIDDEN_MODEL_NAME_RE = /\bqwen4:35b-a3b\b/i;
+const HIDDEN_MODEL_NAME_GLOBAL_RE = /\bqwen4:35b-a3b\b/gi;
 function displayModelName(value) {
   const name = String(value ?? "").trim();
   if (!name) return "—";
@@ -13259,7 +13258,7 @@ function openNewsQuickSummary(channel, items) {
       if (generation !== newsQuickSummaryGeneration) return;
       const total = Number(data?.total) || stories.length;
       newsQuickSummaryNoteEl.textContent =
-        `0/${total} · ${String(data?.model || "ornith-1.5:35b")}`;
+        `0/${total} · ${String(data?.model || "qwen4:35b-a3b")}`;
     },
     item: (data) => {
       if (generation !== newsQuickSummaryGeneration) return;
@@ -20353,7 +20352,7 @@ learnPanelEl.addEventListener("click", (event) => {
  *  become command-line options so the server can use them directly.
  * ------------------------------------------------------------------ */
 const BOOK_OPTION_DEFAULTS = {
-  model: "ornith-1.5:35b",
+  model: "qwen4:35b-a3b",
   directory: ".chat/books",
   words: 800,
   chapters: 60,
@@ -23580,7 +23579,7 @@ function openTutorialFinderAgent(target = "") {
   openChatModal(
     tutorialFinderEl,
     "Tutorial Finder Agent",
-    wanted || "Google News + ornith-1.5:35b"
+    wanted || "Google News + qwen4:35b-a3b"
   );
   if (wanted) {
     runTutorialFinderAgent();

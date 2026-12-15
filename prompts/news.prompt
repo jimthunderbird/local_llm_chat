@@ -69,7 +69,7 @@ task.quick_summary (completed) {
   in the news list:
   - on the right of each channel header, add a button "Quick Summary" {
     when clicked:
-      - Open up a modal {streaming_summary_modal} with a streamed, one-by-one summary of all news article content, each summary should be at most 150 words. Summary Model: ollama local model ornith-1.5:35b 
+      - Open up a modal {streaming_summary_modal} with a streamed, one-by-one summary of all news article content, each summary should be at most 150 words. Summary Model: ollama local model qwen4:35b-a3b 
   }
   - in the {streaming_summary_modal}:
     - do not auto scroll
@@ -83,7 +83,7 @@ task.quick_summary (completed) {
     in the {streaming_summary_modal}, next to each story link:
     - add a Chinese Translation button {
       when clicked:
-      - translate the summary of this news to simplified chinese using ollama local model ornith-1.5:35b 
+      - translate the summary of this news to simplified chinese using ollama local model qwen4:35b-a3b 
     }
   }
 

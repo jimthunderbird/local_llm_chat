@@ -24,7 +24,7 @@ For each question:
        a deterministic JSON relevance gate followed by a JSON answer writer.
        The gate owns refusal decisions; the writer never sees a refusal
        instruction, so it cannot append a second refusal paragraph.
-    6. Stream the written answer from Ollama's ornith-1.5:35b model. Retrieval /
+    6. Stream the written answer from Ollama's qwen4:35b-a3b model. Retrieval /
        filter / prefill / TTFT / prompt-token measurements are hidden by
        default and can be shown with `/benchmark` (or continuously with
        `/benchmark on`).
@@ -130,7 +130,7 @@ except ImportError as exc:  # pragma: no cover - dependency guard
         "python3 -m pip install --user prompt_toolkit"
     )
 
-# The server uses ornith-1.5:35b to write answers, tutor math, generate code,
+# The server uses qwen4:35b-a3b to write answers, tutor math, generate code,
 # and look up dictionary entries. The small LFM3-aura-grounded artifact remains
 # the helper model for query expansion, candidate filtering, conversation
 # rewriting, and translation, so Ollama keeps a cheap model for those frequent
@@ -139,11 +139,11 @@ except ImportError as exc:  # pragma: no cover - dependency guard
 LFM_MODEL = os.environ.get(
     "OLLAMA_LFM_MODEL", "milodule3/LFM3-1.7B-aura-grounded:latest"
 )
-# The answer writer, the math tutor, code generation use the larger
-# ornith-1.5:35b model. The small LFM3 artifact stays the helper model (query
+# The answer writer, the math tutor, and code generation use the larger
+# qwen4:35b-a3b model. The small LFM3 artifact stays the helper model (query
 # expansion, candidate filtering, conversation, translation) so those frequent
 # short calls remain cheap.
-ANSWER_MODEL = os.environ.get("OLLAMA_ANSWER_MODEL", "ornith-1.5:35b")
+ANSWER_MODEL = os.environ.get("OLLAMA_ANSWER_MODEL", "qwen4:35b-a3b")
 EXPANSION_MODEL = LFM_MODEL
 # Model used to filter BM25 candidates before synthesis.
 FILTER_MODEL = LFM_MODEL
@@ -6569,7 +6569,7 @@ def answer(
 
     answer_model = model or ANSWER_MODEL
     # The JSON gate/writer pipeline is specific to the LFM3-aura fine-tune.
-    # A different answer model (ornith-1.5:35b) uses the regular streaming RAG
+    # A different answer model (qwen4:35b-a3b) uses the regular streaming RAG
     # prompt instead.
     lfm_pipeline = LFM_PIPELINE_ENABLED and answer_model == LFM_MODEL
 

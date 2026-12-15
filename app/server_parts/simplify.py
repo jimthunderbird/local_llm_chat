@@ -5,7 +5,7 @@ from __future__ import annotations
 from .core import *
 
 # The reader's "Simplified" button rewrites an article with the local
-# ornith-1.5:35b answer model, using a deliberately small everyday vocabulary.
+# qwen4:35b-a3b answer model, using a deliberately small everyday vocabulary.
 SIMPLIFY_MODEL = chat.ANSWER_MODEL
 SIMPLIFY_NUM_CTX = chat.ANSWER_NUM_CTX
 MAX_SIMPLIFY_CHARS = 200_000

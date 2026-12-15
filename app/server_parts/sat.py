@@ -32,7 +32,7 @@ SAT_USER_AGENT = (
 SAT_MODEL = "flint:40b"
 # prompts/sat.prompt: reading and writing related answers use a different
 # {question_llm} than math answers.
-SAT_RW_MODEL = "ornith-1.5:35b"
+SAT_RW_MODEL = "qwen4:35b-a3b"
 SAT_NUM_CTX = chat.ANSWER_NUM_CTX
 SAT_TOP_MATCHES = 5
 SAT_CONTEXT_BUDGET_CHARS = 24_000

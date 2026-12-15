@@ -1,4 +1,4 @@
-main_chat_model: ollama local model ornith-1.5:35b
+main_chat_model: ollama local model qwen4:35b-a3b
 
 session_dir: {directory_of_this_prompt}/../.chat/session
 

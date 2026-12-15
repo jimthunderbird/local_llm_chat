@@ -1,3 +1,7 @@
+task.refactor.replace_ornith_with_qwen (completed) {
+  search all occurences of ornith-1.5:35b, replace it with qwen4:35b-a3b
+}
+
 task.tab_close (completed) {
   ctrl + w -> close a tab
 }
@@ -8,7 +12,7 @@ task.tab_navigation_shortcut (completed) {
 }
 
 task (completed) {
-  for the main answer model, still use ollama local model ornith-1.5:35b
+  for the main answer model, still use ollama local model qwen4:35b-a3b
 }
 
 task.speed_up_again (completed) {

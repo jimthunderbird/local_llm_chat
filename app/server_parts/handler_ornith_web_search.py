@@ -25,7 +25,7 @@ class HandlerOrnithWebSearchMixin:
                 "  /ornith_web_search top 5 sources, 200 words each, "
                 "summary in 150 words: rust ownership\n"
                 "Uses Ornith's built-in web_search tool, streams a summary "
-                "from ornith-1.5:35b, and lists the source URLs.\n",
+                "from qwen4:35b-a3b, and lists the source URLs.\n",
             )
             return
 
@@ -42,7 +42,7 @@ class HandlerOrnithWebSearchMixin:
                     label="Ornith web search summary",
                     model=ORNITH_WEB_SEARCH_SUMMARY_MODEL,
                     detail=(
-                        "Configured summary from ornith-1.5:35b over Ollama's "
+                        "Configured summary from qwen4:35b-a3b over Ollama's "
                         "native web_search results, with source URLs"
                     ),
                 )
@@ -90,7 +90,7 @@ class HandlerOrnithWebSearchMixin:
                 label="Ornith web search summary",
                 model=ORNITH_WEB_SEARCH_SUMMARY_MODEL,
                 detail=(
-                    "Configured summary from ornith-1.5:35b over Ollama's "
+                    "Configured summary from qwen4:35b-a3b over Ollama's "
                     "native web_search results, with source URLs"
                 ),
             )

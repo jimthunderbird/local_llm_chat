@@ -892,7 +892,7 @@ def rewrite_follow_up(
     Rewrite tiers:
       deterministic — simple pronoun/ellipsis replacement, no model call;
       small — the resident helper models for ordinary ambiguity;
-      main — ornith-1.5:35b only for complex references or a failed small
+      main — qwen4:35b-a3b only for complex references or a failed small
       rewrite validation.
     """
     if not turns and not summary.strip():

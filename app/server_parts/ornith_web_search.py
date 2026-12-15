@@ -1,7 +1,7 @@
 """Ollama native web search for /ornith_web_search.
 
 The command invokes Ollama's built-in web-search capability and streams a
-summary from ornith-1.5:35b with thinking disabled.  The number of sources,
+summary from qwen4:35b-a3b with thinking disabled.  The number of sources,
 the per-source excerpt length, and the summary length can be configured
 inside the question.
 """
@@ -14,8 +14,8 @@ import requests
 
 from .core import *
 
-ORNITH_WEB_SEARCH_MODEL = "ornith-1.5:35b"
-ORNITH_WEB_SEARCH_SUMMARY_MODEL = "ornith-1.5:35b"
+ORNITH_WEB_SEARCH_MODEL = "qwen4:35b-a3b"
+ORNITH_WEB_SEARCH_SUMMARY_MODEL = "qwen4:35b-a3b"
 ORNITH_WEB_SEARCH_MAX_RESULTS = 3
 ORNITH_WEB_SEARCH_CONTENT_WORDS = 400
 ORNITH_WEB_SEARCH_SUMMARY_WORDS = 255

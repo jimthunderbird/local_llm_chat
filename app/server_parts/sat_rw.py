@@ -41,7 +41,7 @@ from .core import SCRIPT_DIR
 SAMPLES_DIR = SCRIPT_DIR / ".chat" / "sat" / "sample-2026"
 
 # prompts/sat.prompt: sections are unlimited — past the sample-test pool,
-# {question_llm_reading_and_writing} (ornith-1.5:35b, resolved lazily from
+# {question_llm_reading_and_writing} (qwen4:35b-a3b, resolved lazily from
 # sat.py to avoid a circular import) generates the next question on demand
 # and it persists here in the final RW-bank record shape.
 _RW_GENERATED_DIR = SAMPLES_DIR.parent / "rw_generated"
@@ -500,7 +500,7 @@ def _rw_generate_question(section: str) -> dict | None:
     """Generate one new Reading/Writing question with the RW {question_llm}.
 
     prompts/sat.prompt: reading and writing related answers use
-    {question_llm_reading_and_writing} (ornith-1.5:35b), unlike the math
+    {question_llm_reading_and_writing} (qwen4:35b-a3b), unlike the math
     generation path.  The record is persisted into
     {questions_cache_dir}/rw_generated in the final RW-bank shape, so it
     survives restarts and joins the section pool exactly like a

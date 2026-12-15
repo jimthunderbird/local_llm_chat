@@ -3,7 +3,7 @@
 ``/tutorial_finder_agent`` opens a modal that asks what tutorial the user is
 looking for. Once the target is confirmed, the agent loops up to 20 times:
 
-1. ask ``ornith-1.5:35b`` for Google News keywords,
+1. ask ``qwen4:35b-a3b`` for Google News keywords,
 2. search Google News through ``news_fetch.php``'s dynamic googlenews source,
 3. ask the model which result is most likely the wanted tutorial,
 4. load the article body and ask the model whether it is a good match.
@@ -18,7 +18,7 @@ from .core import *
 from .news import fetch_news_article
 
 TUTORIAL_FINDER_MODEL = os.environ.get(
-    "OLLAMA_TUTORIAL_FINDER_MODEL", "ornith-1.5:35b"
+    "OLLAMA_TUTORIAL_FINDER_MODEL", "qwen4:35b-a3b"
 )
 TUTORIAL_FINDER_MAX_ITERATIONS = 20
 TUTORIAL_FINDER_NEWS_RESULTS = 12

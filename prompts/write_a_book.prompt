@@ -1,5 +1,5 @@
 settings {
-  book_writing_llm: ollama local model ornith-1.5:35b
+  book_writing_llm: ollama local model qwen4:35b-a3b
   book_directory: {directory_of_this_prompt}/../.chat/books
   words_per_chapter: 400
   number_of_chapters: 15

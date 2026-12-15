@@ -6,7 +6,7 @@ spec {
     under .chat
   - do NOT create trunks, BM25 rows, sqlite rows, or any RAG index; the
     repository is read directly by pi or by the standalone 9b agent
-  - open a dedicated chat modal; for qwen4:35b-a3b, ornith-1.5:35b and
+  - open a dedicated chat modal; for qwen4:35b-a3b and
     mimo-v2.6-flash:cloud every pi turn is started with a research-only
     system prompt that also asks for bounded searches and directory
     exclusions; questions are streamed from `pi --model <selected-model>
@@ -14,7 +14,7 @@ spec {
     disabled and the prompt is passed to pi through a file, avoiding
     command-line length limits
   - the selected answer model chooses the engine: qwen4:35b-a3b (default)
-    and ornith-1.5:35b run the pi tool flow, while ornith-1.5:9b runs
+    runs the pi tool flow, while ornith-1.5:9b runs
     the standalone code9b_cli.py agent with its read/bash/edit/write tools and
     small-context management; the 9b answer is streamed from the CLI's stdout
     and its tool progress from stderr
@@ -51,8 +51,7 @@ spec {
     pi session files. The 9b model instead starts a fresh code9b_cli.py agent
     per question; stop/close terminates that process
   - pi uses a repository-scoped agent config whose model context window
-    matches the selected model (32k tokens for local qwen4:35b-a3b and
-    ornith-1.5:35b, and 1M tokens for cloud mimo-v2.6-flash:cloud); no
+    matches the selected model (32k tokens for local qwen4:35b-a3b and 1M tokens for cloud mimo-v2.6-flash:cloud); no
     external checkpoint or
     compaction step runs between questions; harmless startup warnings are
     never shown as answer errors
@@ -63,15 +62,14 @@ spec {
     it opens a scrollable modal with the rolling context, the current pi
     session, the prepared repository overview, and the last pi prompt
   - to the left of the Context button, a model dropdown selects the
-    repository answering model: ollama local qwen4:35b-a3b (default), ollama
-    local ornith-1.5:35b, ollama local ornith-1.5:9b (code9b agent), or ollama
-    cloud mimo-v2.6-flash:cloud; the selection is sent with every question,
+    repository answering model: ollama local qwen4:35b-a3b (default),
+    ollama local ornith-1.5:9b (code9b agent), or ollama cloud mimo-v2.6-flash:cloud; the selection is sent with every question,
     is passed to pi as --model for the pi models, and the Context view shows
     the currently selected model
   - thinking is explicitly disabled for qwen4:35b-a3b and
     mimo-v2.6-flash:cloud: the repo-scoped pi config maps the off thinking
     level to reasoning_effort "none", so those models do not emit reasoning
-    content; the local ornith-1.5:35b model continues to use --thinking off
+    content; the local qwen4:35b-a3b model continues to use --thinking off
     without a reasoning parameter, and the 9b CLI calls Ollama with thinking
     disabled
   - the repository modal uses the shared left-column question history: each
@@ -140,7 +138,7 @@ spec {
   - for the cloud model, the first question is sent exactly as
     "Research on this codebase only! NO code changes! Respond to the
     following user input: <question>"
-  - for local qwen4:35b-a3b and ornith-1.5:35b, the first question is sent
+  - for local qwen4:35b-a3b, the first question is sent
     exactly as
     "You are a senior software architecture who have deep expertise on code
     review. Research and explore the code in this codebase only! NO code
@@ -152,7 +150,7 @@ spec {
     brand-new session (Gemini-style follow-up thread):
     - cloud: "Research on this codebase only! NO code changes! Respond to
       the following user input: <question>"
-    - local qwen4:35b-a3b and ornith-1.5:35b: "You are a senior software
+    - local qwen4:35b-a3b: "You are a senior software
       architecture who have deep expertise on code review. Research and
       explore the code in this codebase only! NO code changes! DO not try any
       script execution! Respond to the following user input: <question>"
@@ -235,7 +233,7 @@ task.refactor.ui_recent_chat_history (completed) {
 }
 
 task.default_local_model (completed) {
-  make ollama local model ornith-1.5:35b the default answer model for the repo  
+  make ollama local model qwen4:35b-a3b the default answer model for the repo  
 }
 
 task.bug.no_stream_output (completed) {
@@ -247,7 +245,7 @@ task.merge_pi_activity_with_the_answer (completed) {
 }
 
 task.optimize_local_model_prompt (completed) {
-  if the answer model that is selected is ollama local model ornith-1.5:35b:
+  if the answer model that is selected is ollama local model qwen4:35b-a3b:
   - use the following prompt logic:
 
   if this is the very first question, the prompt will be:
@@ -272,7 +270,7 @@ task.shortcut.cancel_chat (completed) {
 }
 
 task (completed) {
-  for ollama local model ornith-1.5:35b, make it so that it works the same way as mimo-v2.6-flash:cloud, just a simple model switch, logic maintain the same as mimo-v2.6-flash:cloud
+  for ollama local model qwen4:35b-a3b, make it so that it works the same way as mimo-v2.6-flash:cloud, just a simple model switch, logic maintain the same as mimo-v2.6-flash:cloud
 }
 
 task (completed) {
@@ -318,7 +316,7 @@ task.action.speed_up_local_answer_speed (completed) {
 
 task.research.speed_up_local_answer_speed (completed) {
   research only, save result to {directory_of_this_prompt}/../research/speed_up_learn_repo_local_answer_speed.html {
-    please try speed up the Time-To-First-Token by 30% when ollama local model ornith-1.5:35b is selected
+    please try speed up the Time-To-First-Token by 30% when ollama local model qwen4:35b-a3b is selected
     - DO NOT change model
     - Will indexing of the repo code help?
     - Any other ways to speed it up?
@@ -344,7 +342,7 @@ task.refactor.question_prompt (completed) {
 task.add_model_chooser (completed) {
   on the left side of the "Context" button, present a single selection dropdown to allow me to choose the model that I can use as the answering model:
   options:
-  1. ollama local model ornith-1.5:35b (default)
+  1. ollama local model qwen4:35b-a3b (default)
   2. ollama cloud model mimo-v2.6-flash:cloud
 }
 
@@ -462,7 +460,7 @@ task.list_recent_repos (completed) {
 }
 
 task.switch_back_to_ornith (completed) {
-  switch back to ornith-1.5:35b as the answering model
+  switch back to qwen4:35b-a3b as the answering model
 }
 
 task.answer_to_long_arrive (completed) {
@@ -487,7 +485,7 @@ task.research.pi_and_context_compaction (completed) {
 }
 
 task.use_inkling_2_mini (completed) {
-  please use pi with ollama local model inkling-2-mini:latest, DO NOT use ornith-1.5:35b 
+  please use pi with ollama local model inkling-2-mini:latest, DO NOT use qwen4:35b-a3b 
 }
 
 task.smart_local_repo_chooser (completed) {
@@ -540,7 +538,7 @@ task.revert_back_to_pi (completed) {
 }
 
 task.refactor.use_jcode (completed) {
-  please use jcode with ollama local model ornith-1.5:35b, DO NOT use pi, stream the output of the answer
+  please use jcode with ollama local model qwen4:35b-a3b, DO NOT use pi, stream the output of the answer
 }
 
 task.refactor.remove.combine_code_review_graph (completed) {
@@ -558,16 +556,16 @@ task.question_filtering (completed) {
 }
 
 task.local_repo (completed) {
-  - please add support to local repo, if <git_repo_url> is not a remote url but instead, a local directory containing a git repo, we do not need to check out that repo and store int {spec.cache}, all we need is just cd into that folder, run pi --model ornith-1.5:35b <question>
+  - please add support to local repo, if <git_repo_url> is not a remote url but instead, a local directory containing a git repo, we do not need to check out that repo and store int {spec.cache}, all we need is just cd into that folder, run pi --model qwen4:35b-a3b <question>
 }
 
 task.refactor.never_generate_trunks_for_indexing (completed) {
   seems like when we check out a repo, we will also create indexes and trunks, please, DO NOT do that!
-  all we need is just use "pi --model ornith-1.5:35b <question>"
+  all we need is just use "pi --model qwen4:35b-a3b <question>"
 }
 
 task.major_refactor.use_pi_and_local_model (completed) {
-  instead of using trunks and RAG pipeline, stream the output of "pi --model ornith-1.5:35b <question>" as the answer
+  instead of using trunks and RAG pipeline, stream the output of "pi --model qwen4:35b-a3b <question>" as the answer
 }
 
 task (completed) {

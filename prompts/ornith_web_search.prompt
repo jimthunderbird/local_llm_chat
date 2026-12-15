@@ -1,5 +1,5 @@
-search_model: ollama local model ornith-1.5:35b
-summary_model: ollama local model ornith-1.5:35b
+search_model: ollama local model qwen4:35b-a3b
+summary_model: ollama local model qwen4:35b-a3b
 
 
 task.smart_configuration_in_question (completed) {

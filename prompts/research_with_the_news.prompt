@@ -1,4 +1,4 @@
-research_llm: ollama local model ornith-1.5:35b
+research_llm: ollama local model qwen4:35b-a3b
 
 hospital_map {
   UCSF: ucsf.edu, ucsfhealth.org

@@ -4,10 +4,9 @@
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
 dedicated chat modal. Every question is answered by running
 ``pi --model <selected-model>`` with the repository as its working directory;
-the local qwen4:35b-a3b and ornith-1.5:35b and cloud mimo-v2.6-flash:cloud
-models use identical
-logic. Broad first questions are answered from the prepared overview without
-tools through the same pi flow. No trunks, BM25 index, or sqlite index are
+the local qwen4:35b-a3b and cloud mimo-v2.6-flash:cloud models use
+identical logic. Broad first questions are answered from the prepared
+overview without tools through the same pi flow. No trunks, BM25 index, or sqlite index are
 created for repository chats.
 """
 
@@ -183,18 +182,15 @@ def list_recent_git_repos(
 
 GIT_REPO_CLONE_TIMEOUT = 300
 GIT_REPO_PI_MODEL_QWEN4 = "qwen4:35b-a3b"
-GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
 GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
 GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_QWEN4
 # The pi-backed local models share the senior-architect prompt variant.
 GIT_REPO_LOCAL_PI_MODELS = (
     GIT_REPO_PI_MODEL_QWEN4,
-    GIT_REPO_PI_MODEL_35B,
 )
 GIT_REPO_PI_MODELS = (
     GIT_REPO_PI_MODEL_QWEN4,
-    GIT_REPO_PI_MODEL_35B,
     GIT_REPO_PI_MODEL_9B,
     GIT_REPO_PI_CLOUD_MODEL,
 )
@@ -208,8 +204,8 @@ GIT_REPO_OVERVIEW_FILE_EXCERPT_CHARS = 1_200
 GIT_REPO_OVERVIEW_MAX_CHARS = 3_000
 GIT_REPO_OVERVIEW_ANSWER_WORDS = 120
 # Repository chat uses its own pi agent configuration so the model's real
-# context window is respected. The local Ollama runner serves the Ornith
-# models with a 32,768-token context, while the user's global models.json
+# context window is respected. The local Ollama runner serves the Qwen4
+# repository model with a 32,768-token context, while the user's global models.json
 # advertises 262,144 tokens. Without the override, a single long repository
 # question can exhaust the runner's context window.
 GIT_REPO_PI_AGENT_DIR = GIT_REPO_CACHE_DIR / "pi_agent"
@@ -697,7 +693,7 @@ def build_git_repo_question_prompt(
     recent answer (Gemini-style follow-up context). When the question is a
     follow-up to a saved history entry, that entry's answer provides the tail
     instead of the rolling context. The local qwen4:35b-a3b and
-    ornith-1.5:35b models use the
+    qwen4:35b-a3b models use the
     senior-architect prompt variant; the cloud model keeps the original
     research-only prompt.
     """
@@ -1211,18 +1207,6 @@ def _ensure_pi_agent_config() -> Path:
                         "compat": {
                             "supportsDeveloperRole": False,
                             "supportsReasoningEffort": True,
-                        },
-                    },
-                    {
-                        "id": GIT_REPO_PI_MODEL_35B,
-                        "name": "Ornith 1.5 35B (Local, repository chat)",
-                        "reasoning": True,
-                        "input": ["text", "image"],
-                        "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
-                        "maxTokens": GIT_REPO_PI_MAX_OUTPUT_TOKENS,
-                        "compat": {
-                            "supportsDeveloperRole": False,
-                            "supportsReasoningEffort": False,
                         },
                     },
                     {

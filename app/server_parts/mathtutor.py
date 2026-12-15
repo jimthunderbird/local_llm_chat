@@ -38,7 +38,7 @@ MATHUTOR_GENERATION_TOKENS = 5_000
 
 MATHUTOR_SOURCE_CHAR_LIMIT = 16_000
 
-# The mathtutor uses the answer model (ornith-1.5:35b), as required by
+# The mathtutor uses the answer model (qwen4:35b-a3b), as required by
 # performance_improvement.prompt's back_to_ornith_35b task.
 MATHUTOR_MODEL = chat.ANSWER_MODEL
 

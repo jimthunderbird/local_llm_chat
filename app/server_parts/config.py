@@ -44,7 +44,7 @@ try:
 except ValueError:
     KEEPALIVE_WATCHDOG_INTERVAL_SECONDS = 300
 
-# Code-generation uses ornith-1.5:35b, matching the answer and math tutor models.
+# Code-generation uses qwen4:35b-a3b, matching the answer and math tutor models.
 # The small LFM3 model remains the helper model for short internal calls.
 CODE_GENERATION_MODEL = chat.ANSWER_MODEL
 

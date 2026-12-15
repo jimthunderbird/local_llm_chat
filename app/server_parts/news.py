@@ -101,8 +101,8 @@ def _article_title_from_url(url: str) -> str:
 
 
 # Quick Summary in the news list: one streamed summary per story, capped at
-# 150 words, written by the local Ornith model from the article body.
-NEWS_QUICK_SUMMARY_MODEL = "ornith-1.5:35b"
+# 150 words, written by the local Qwen4 model from the article body.
+NEWS_QUICK_SUMMARY_MODEL = "qwen4:35b-a3b"
 NEWS_QUICK_SUMMARY_WORDS = 150
 NEWS_QUICK_SUMMARY_NUM_PREDICT = 500
 NEWS_QUICK_SUMMARY_SOURCE_CHARS = 16_000

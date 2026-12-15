@@ -19,7 +19,7 @@ track is translated locally with Ollama.
 Optional environment variables:
     OLLAMA_HOST               Ollama address (default: http://localhost:11434)
     OLLAMA_YOUTUBE_MODEL      title-summary / translation model
-                              (default: ornith-1.5:35b)
+                              (default: qwen4:35b-a3b)
 """
 
 import argparse
@@ -50,7 +50,7 @@ def normalize_argv(argv):
 
 
 # The YouTube-learning pipeline always uses the large answer model.
-MODEL = os.environ.get("OLLAMA_YOUTUBE_MODEL", "ornith-1.5:35b")
+MODEL = os.environ.get("OLLAMA_YOUTUBE_MODEL", "qwen4:35b-a3b")
 OUTPUT_DIR = Path.cwd() / ".chat" / "articles_cache"
 YOUTUBE_PREFIX = "youtube_"
 

@@ -32,7 +32,7 @@ NEWS_SOURCE_USAGE = "|".join(NEWS_SOURCES)
 # runs "/research_with_the_news off"; every follow-up question is resolved
 # against the accumulated research context.
 RESEARCH_WITH_NEWS_MODEL = os.environ.get(
-    "OLLAMA_RESEARCH_WITH_NEWS_MODEL", "ornith-1.5:35b"
+    "OLLAMA_RESEARCH_WITH_NEWS_MODEL", "qwen4:35b-a3b"
 )
 
 RESEARCH_WITH_NEWS_QUESTIONS = 1
