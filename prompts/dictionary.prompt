@@ -1,4 +1,4 @@
-dictionary_llm: ollama local model ornith-1.5:35b with no thinking
+dictionary_llm: ollama local model qwen4:35b-a3b with no thinking
 
 dictionary_history_directory: {directory_of_this_prompt}/../.chat/dictionary_history
 

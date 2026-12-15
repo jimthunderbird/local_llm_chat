@@ -139,10 +139,10 @@ except ImportError as exc:  # pragma: no cover - dependency guard
 LFM_MODEL = os.environ.get(
     "OLLAMA_LFM_MODEL", "milodule3/LFM3-1.7B-aura-grounded:latest"
 )
-# The answer writer, the math tutor, code generation, and dictionary lookup
-# use the larger ornith-1.5:35b model. The small LFM3 artifact stays the helper
-# model (query expansion, candidate filtering, conversation, translation) so
-# those frequent short calls remain cheap.
+# The answer writer, the math tutor, code generation use the larger
+# ornith-1.5:35b model. The small LFM3 artifact stays the helper model (query
+# expansion, candidate filtering, conversation, translation) so those frequent
+# short calls remain cheap.
 ANSWER_MODEL = os.environ.get("OLLAMA_ANSWER_MODEL", "ornith-1.5:35b")
 EXPANSION_MODEL = LFM_MODEL
 # Model used to filter BM25 candidates before synthesis.
@@ -174,9 +174,9 @@ CHINESE_TRANSLATION_MODEL = os.environ.get(
     "OLLAMA_CHINESE_TRANSLATION_MODEL", "qwen3:8b"
 )
 # Local model used by /dict to generate definitions. The dictionary prompt
-# declares ornith-1.5:35b with thinking disabled; stream_answer defaults to
+# declares qwen4:35b-a3b with thinking disabled; stream_answer defaults to
 # think=False, and both dictionary call sites pass it explicitly.
-DICT_MODEL = ANSWER_MODEL
+DICT_MODEL = os.environ.get("OLLAMA_DICT_MODEL", "qwen4:35b-a3b")
 FALLBACK_TOP_N = 8
 # Default number of top BM25 trunk matches used as context. `/depth <n>`
 # changes it; `/depth auto` switches to adaptive retrieval (depth=None).
