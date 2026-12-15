@@ -26,10 +26,18 @@ spec {
   - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
     key events through Chrome DevTools, wait for the page animation, then
     capture and OCR the new page
+  - only opening the book brings the Chrome window to the front (needed for
+    sign-in and mobile verification); page turns and screenshots stay in the
+    background, with Chrome focus emulation enabled so the reader still
+    responds while another window is in front
   endpoints:
   - POST /api/kindle_open {asin}
   - POST /api/kindle_page {asin, direction: current|next|previous}
   - POST /api/kindle_close
+}
+
+task (completed) {
+  please take the screenshot in the background, currently when press on the next or previous button, the browser screen pop up, can we not have it pop up?
 }
 
 task (completed) {

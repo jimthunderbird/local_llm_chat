@@ -280,7 +280,6 @@ async function evaluate(send, expression) {
 
 async function navigate(send, url) {
   await send("Page.enable");
-  await send("Page.bringToFront");
   await send("Page.navigate", { url });
   for (let i = 0; i < 120; i += 1) {
     await sleep(250);
@@ -307,6 +306,11 @@ const PAGE_STATE_EXPRESSION = `(() => {
   )) || bigCanvas;
   const login = /\\/ap\\/signin|\\/ap\\/cvf|enter your mobile number|mobile number|verification code|two-step verification/i.test(
     location.href + "\\n" + text.slice(0, 5000)
+  ) || (
+    !reader &&
+    /\\bsign[ -]?in\\b|create (?:your )?amazon account|kindle sign-in/i.test(
+      text.slice(0, 5000)
+    )
   );
   return {
     url: location.href,
@@ -418,7 +422,18 @@ async function main() {
   const state = await ensureChrome();
   const { send } = await connect(Number(state.port));
   await send("Page.enable");
-  await send("Page.bringToFront");
+  // Only the initial open brings Chrome to the front so the user can complete
+  // Amazon sign-in / mobile verification. Page turns and captures stay in the
+  // background; focus emulation keeps the reader responsive while Chrome is
+  // behind other windows.
+  if (action === "open") {
+    await send("Page.bringToFront");
+  }
+  try {
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  } catch {
+    /* older Chrome builds may not expose focus emulation */
+  }
 
   const targetUrl = `https://read.amazon.com/?asin=${encodeURIComponent(asin)}`;
   const current = readState() || state;
