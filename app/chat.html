@@ -37091,6 +37091,25 @@ document.addEventListener(
   },
   true
 );
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (kindlePanelEl.hidden) return;
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+      return;
+    }
+    const key = event.key;
+    if (key !== "ArrowRight" && key !== "ArrowLeft") return;
+    // Consume the arrow so it cannot move the main composer's caret or the
+    // map/knowledge-graph navigators while the book modal is open.
+    event.preventDefault();
+    event.stopPropagation();
+    if (kindleBusy) return;
+    kindleCapturePage(key === "ArrowRight" ? "next" : "previous");
+  },
+  true
+);
 
 init();
 </script>

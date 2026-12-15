@@ -69,6 +69,10 @@ spec {
   - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
     key events through Chrome DevTools, wait for the page animation, then
     capture and OCR the new page
+  - while the book modal is open, plain ArrowRight behaves like the Next
+    button and plain ArrowLeft behaves like the Previous button; modified
+    arrows are ignored, and the keys are consumed so they cannot move the main
+    composer caret or other navigators
   - only opening the book brings the Chrome window to the front (needed for
     sign-in and mobile verification); page turns and screenshots stay in the
     background, with Chrome focus emulation enabled so the reader still
@@ -78,6 +82,12 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.shortcut_for_next_previous_page (completed) {
+  in the book modal:
+  - right arrow key will be the same as clicking on the next page button
+  - left arrow key will be the same as clicking on the previous page button
 }
 
 task.bug (completed) {
