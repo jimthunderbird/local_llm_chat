@@ -7280,6 +7280,112 @@
   }
   .start-recent-link:hover { border-color: var(--accent-2); color: #fff; }
 
+  #kindle-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 62;
+    background: rgba(2, 6, 10, .82);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  #kindle-panel[hidden] { display: none; }
+  .kindle-card {
+    width: min(1100px, 100%);
+    height: min(900px, 92vh);
+    display: flex;
+    flex-direction: column;
+    background: #0b131c;
+    border: 1px solid #2b4056;
+    border-radius: 10px;
+    box-shadow: 0 24px 80px rgba(0,0,0,.72);
+    overflow: hidden;
+  }
+  .kindle-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 11px 14px;
+    background: #101b26;
+    border-bottom: 1px solid #223344;
+    user-select: none;
+  }
+  .kindle-head-main { min-width: 0; flex: 1; }
+  .kindle-title {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .kindle-meta { color: var(--dim); font-size: 11px; margin-top: 4px; }
+  #kindle-close {
+    flex: 0 0 auto;
+    background: transparent;
+    border: 0;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 3px;
+  }
+  #kindle-close:hover { color: var(--text); }
+  .kindle-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid #1d2d3d;
+    background: #0d1721;
+    color: var(--dim);
+    font-size: 11.5px;
+  }
+  #kindle-status { flex: 1; min-width: 0; }
+  #kindle-continue {
+    flex: 0 0 auto;
+    border: 1px solid #3d6b8f;
+    background: #163247;
+    color: var(--text);
+    border-radius: 5px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  #kindle-continue:hover { border-color: var(--accent-2); }
+  #kindle-text {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin: 0;
+    padding: 20px 26px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: 15px/1.7 Georgia, "Times New Roman", serif;
+    color: #dbe6f2;
+    background: #0e1620;
+  }
+  .kindle-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-top: 1px solid #223344;
+    background: #101b26;
+    user-select: none;
+  }
+  .kindle-nav button {
+    border: 1px solid #2b4056;
+    background: #13202d;
+    color: var(--text);
+    border-radius: 5px;
+    padding: 6px 16px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .kindle-nav button:hover:not(:disabled) { border-color: var(--accent-2); }
+  .kindle-nav button:disabled { opacity: .45; cursor: default; }
+  #kindle-page-note { color: var(--dim); font-size: 11px; }
 </style>
 </head>
 <body>
@@ -7751,6 +7857,28 @@
     </div>
     <div id="system-design-topic-body" class="markdown"></div>
     <div id="system-design-topic-status" hidden></div>
+  </div>
+</div>
+
+<div id="kindle-panel" hidden>
+  <div class="kindle-card" role="dialog" aria-modal="true" aria-labelledby="kindle-title">
+    <div class="kindle-head">
+      <div class="kindle-head-main">
+        <div id="kindle-title" class="kindle-title">Kindle Reader</div>
+        <div id="kindle-meta" class="kindle-meta"></div>
+      </div>
+      <button id="kindle-close" type="button" title="Close (Esc)">×</button>
+    </div>
+    <div class="kindle-toolbar">
+      <span id="kindle-status"></span>
+      <button id="kindle-continue" type="button" hidden>Continue</button>
+    </div>
+    <pre id="kindle-text" tabindex="0">Loading Kindle page…</pre>
+    <div class="kindle-nav">
+      <button id="kindle-prev" type="button">Previous</button>
+      <span id="kindle-page-note">Kindle Cloud Reader</span>
+      <button id="kindle-next" type="button">Next</button>
+    </div>
   </div>
 </div>
 
@@ -33523,6 +33651,21 @@ function submitText(text, fromChoice = false) {
     setMode("insert", { moveCaret: false });
     return;
   }
+  // /kindle opens the Kindle Cloud Reader modal for an Amazon ASIN.
+  if (!fromChoice && /^\/kindle(?:\s|$)/i.test(question)) {
+    const asin = question.replace(/^\/kindle\b/i, "").trim();
+    openKindleModal(asin);
+    if (requestTab) requestTab.busy = false;
+    inputEl.value = "";
+    syncInputDisplay();
+    vim.lastValue = "";
+    vim.undo = [];
+    vim.anchor = null;
+    hideCompletion();
+    hideNewsSourcePicker();
+    setMode("insert", { moveCaret: false });
+    return;
+  }
   // /tutorial_finder_agent opens a modal that asks for the target tutorial.
   if (!fromChoice && /^\/tutorial_finder_agent(?:\s|$)/i.test(question)) {
     const target = question.replace(/^\/tutorial_finder_agent\b/i, "").trim();
@@ -36560,6 +36703,194 @@ async function init() {
   scrollToBottom();
   focusComposer();
 }
+
+
+/* ------------------------------------------------------------------ *
+ * Kindle Cloud Reader modal (/kindle)
+ *
+ * The backend drives a visible Chrome window. Amazon sign-in / mobile
+ * verification is completed by the user there; this modal reports the state,
+ * renders the OCR'd page text with clickable dictionary words, and sends
+ * previous/next page turns through the backend.
+ * ------------------------------------------------------------------ */
+const kindlePanelEl = $("#kindle-panel");
+const kindleTextEl = $("#kindle-text");
+const kindleTitleEl = $("#kindle-title");
+const kindleMetaEl = $("#kindle-meta");
+const kindleStatusEl = $("#kindle-status");
+const kindleContinueEl = $("#kindle-continue");
+const kindlePrevEl = $("#kindle-prev");
+const kindleNextEl = $("#kindle-next");
+let kindleAsin = "";
+let kindleBusy = false;
+let kindleGeneration = 0;
+
+function kindleSetStatus(text) {
+  if (kindleStatusEl) kindleStatusEl.textContent = String(text || "");
+}
+
+function kindleSetBusy(value) {
+  kindleBusy = Boolean(value);
+  if (kindlePrevEl) kindlePrevEl.disabled = kindleBusy;
+  if (kindleNextEl) kindleNextEl.disabled = kindleBusy;
+  if (kindleContinueEl) kindleContinueEl.disabled = kindleBusy;
+}
+
+async function kindleRequest(path, payload) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || {}),
+  });
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    throw new Error(data.error || `HTTP ${response.status}`);
+  }
+  if (data && data.ok === false) {
+    throw new Error(data.error || "The Kindle request failed");
+  }
+  return data || {};
+}
+
+async function openKindleModal(rawAsin) {
+  const asin = String(rawAsin || "").trim().split(/\s+/)[0].toUpperCase();
+  if (!/^[A-Za-z0-9]{10}$/.test(asin)) {
+    toast("Usage: /kindle <10-character Amazon ASIN>");
+    return;
+  }
+  kindleGeneration += 1;
+  const generation = kindleGeneration;
+  kindleAsin = asin;
+  kindlePanelEl.hidden = false;
+  kindleTitleEl.textContent = `Kindle · ${asin}`;
+  kindleMetaEl.textContent = "";
+  kindleTextEl.textContent = "Opening Kindle Cloud Reader in Chrome…";
+  kindleTextEl.dataset.dictContext = "";
+  kindleContinueEl.hidden = true;
+  kindleSetStatus("Opening read.amazon.com in Chrome…");
+  kindleSetBusy(true);
+  try {
+    const data = await kindleRequest("/api/kindle_open", { asin });
+    if (generation !== kindleGeneration) return;
+    if (data.status === "login_required") {
+      kindleTextEl.textContent =
+        "Complete Amazon sign-in in the Chrome window that just opened.\n\n"
+        + "Enter your mobile number and finish the verification there, then "
+        + "click Continue.";
+      kindleSetStatus(
+        "Waiting for Amazon sign-in / mobile verification in Chrome."
+      );
+      kindleContinueEl.hidden = false;
+      return;
+    }
+    kindleSetBusy(false);
+    await kindleCapturePage("current");
+  } catch (error) {
+    if (generation !== kindleGeneration) return;
+    kindleSetStatus(`Kindle error: ${error.message}`);
+    kindleTextEl.textContent =
+      `Could not open the Kindle reader.\n\n${error.message}`;
+  } finally {
+    if (generation === kindleGeneration) kindleSetBusy(false);
+  }
+}
+
+async function kindleCapturePage(direction) {
+  if (!kindleAsin || kindleBusy) return;
+  const generation = kindleGeneration;
+  kindleSetBusy(true);
+  kindleSetStatus(
+    direction === "next"
+      ? "Turning to the next page…"
+      : direction === "previous"
+        ? "Turning to the previous page…"
+        : "Reading the current page with OCR…"
+  );
+  try {
+    const data = await kindleRequest("/api/kindle_page", {
+      asin: kindleAsin,
+      direction: direction || "current",
+    });
+    if (generation !== kindleGeneration) return;
+    if (data.status === "login_required") {
+      kindleTextEl.textContent =
+        "Amazon still needs sign-in or verification.\n\n"
+        + "Finish it in the Chrome window, then click Continue.";
+      kindleSetStatus("Waiting for Amazon sign-in / mobile verification.");
+      kindleContinueEl.hidden = false;
+      return;
+    }
+    const text = String(data.text || "").trim();
+    if (!text) throw new Error("No text was recognized on the Kindle page.");
+    kindleTextEl.textContent = "";
+    kindleTextEl.dataset.dictContext = text;
+    kindleTextEl.appendChild(wordNodes(text, true));
+    kindleTextEl.scrollTop = 0;
+    kindleMetaEl.textContent = `ASIN ${data.asin || kindleAsin}`;
+    const words = Number(data.words) || text.split(/\s+/).length;
+    kindleSetStatus(`Page loaded · ${words.toLocaleString()} word(s)`);
+    kindleContinueEl.hidden = true;
+  } catch (error) {
+    if (generation !== kindleGeneration) return;
+    kindleSetStatus(`Kindle error: ${error.message}`);
+    toast(`Kindle: ${error.message}`);
+  } finally {
+    if (generation === kindleGeneration) kindleSetBusy(false);
+  }
+}
+
+function closeKindleModal() {
+  kindleGeneration += 1;
+  kindlePanelEl.hidden = true;
+  kindleTextEl.textContent = "";
+  kindleTextEl.dataset.dictContext = "";
+  kindleMetaEl.textContent = "";
+  kindleSetStatus("");
+  kindleContinueEl.hidden = true;
+  kindleSetBusy(false);
+  const closing = Boolean(kindleAsin);
+  kindleAsin = "";
+  if (closing) {
+    fetch("/api/kindle_close", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }).catch(() => { /* Chrome may already be closed */ });
+  }
+}
+
+kindleTextEl.addEventListener("click", (event) => {
+  const wordEl = event.target.closest(".word");
+  if (!wordEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    kindleTextEl.dataset.dictContext || kindleTextEl.textContent,
+    wordEl
+  );
+});
+kindleContinueEl.addEventListener("click", () => kindleCapturePage("current"));
+kindlePrevEl.addEventListener("click", () => kindleCapturePage("previous"));
+kindleNextEl.addEventListener("click", () => kindleCapturePage("next"));
+$("#kindle-close").addEventListener("click", closeKindleModal);
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key !== "Escape" || kindlePanelEl.hidden) return;
+    if (!popupEl.hidden) return;
+    event.preventDefault();
+    closeKindleModal();
+  },
+  true
+);
 
 init();
 </script>

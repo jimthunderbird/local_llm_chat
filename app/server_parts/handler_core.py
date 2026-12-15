@@ -2289,6 +2289,27 @@ class HandlerCoreMixin:
             target = str(payload.get("target") or "").strip()
             self._handle_tutorial_finder_agent(target)
             return
+        if parsed.path == "/api/kindle_open":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_kindle_open(str(payload.get("asin") or ""))
+            return
+        if parsed.path == "/api/kindle_page":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_kindle_page(
+                str(payload.get("asin") or ""),
+                str(payload.get("direction") or "current"),
+            )
+            return
+        if parsed.path == "/api/kindle_close":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_kindle_close()
+            return
         if parsed.path == "/api/news_quick_summary":
             payload = self._read_json()
             if payload is None:

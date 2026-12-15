@@ -1,0 +1,491 @@
+#!/usr/bin/env node
+/*
+ * Drive the Kindle Cloud Reader in a real (headful) Chrome window.
+ *
+ * Usage:
+ *   node kindle_reader.js open    <asin> current <screenshot-path>
+ *   node kindle_reader.js capture <asin> current|next|previous <screenshot-path>
+ *   node kindle_reader.js close   <asin> current <screenshot-path>
+ *
+ * The browser keeps a dedicated persistent profile under the screenshot
+ * directory, so an Amazon sign-in survives between commands. Login is done by
+ * the user in the visible Chrome window; this script only reports whether the
+ * reader is ready, captures the visible page as a PNG for OCR, and sends
+ * trusted ArrowRight / ArrowLeft key events for page turns.
+ */
+"use strict";
+
+const { spawn } = require("child_process");
+const fs = require("fs");
+const net = require("net");
+const path = require("path");
+
+const action = String(process.argv[2] || "capture").trim();
+const asin = String(process.argv[3] || "").trim();
+const direction = String(process.argv[4] || "current").trim();
+const screenshotPath = String(process.argv[5] || "").trim();
+
+const storageRoot = screenshotPath
+  ? path.dirname(screenshotPath)
+  : path.resolve(process.cwd(), ".chat", "kindle");
+const profileDir = path.join(storageRoot, "chrome-profile");
+const statePath = path.join(storageRoot, "chrome-state.json");
+const STATE_VERSION = 1;
+fs.mkdirSync(storageRoot, { recursive: true });
+
+const CHROME_CANDIDATES = [
+  process.env.KINDLE_CHROME,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+].filter(Boolean);
+const chromePath = CHROME_CANDIDATES.find((candidate) =>
+  fs.existsSync(candidate)
+);
+
+const userAgent =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function finish(payload) {
+  console.log(`RESULT ${JSON.stringify(payload)}`);
+  process.exit(0);
+}
+
+function fail(message) {
+  finish({ ok: false, error: String(message || "Unknown Kindle reader error") });
+}
+
+function readState() {
+  try {
+    const data = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return data && typeof data === "object" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeState(value) {
+  fs.writeFileSync(statePath, JSON.stringify(value, null, 2));
+}
+
+function removeState() {
+  try {
+    fs.unlinkSync(statePath);
+  } catch {
+    /* already gone */
+  }
+}
+
+function stopChrome(state) {
+  const pid = Number(state?.pid || 0);
+  if (!pid) return;
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    /* already exited */
+  }
+  setTimeout(() => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already exited */
+    }
+  }, 800).unref();
+  removeState();
+}
+
+async function cdpAlive(port) {
+  if (!port) return false;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      signal: AbortSignal.timeout(1200),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function startChrome() {
+  if (!chromePath) throw new Error("Google Chrome was not found");
+  const port = await findFreePort();
+  if (!port) throw new Error("Could not allocate a Chrome debugging port");
+  const child = spawn(
+    chromePath,
+    [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profileDir}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-blink-features=AutomationControlled",
+      "--exclude-switches=enable-automation",
+      "--disable-infobars",
+      "--disable-notifications",
+      "--disable-popup-blocking",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+      "--lang=en-US",
+      "--accept-lang=en-US,en",
+      `--user-agent=${userAgent}`,
+      "--window-size=1400,2000",
+      "--new-window",
+      "about:blank",
+    ],
+    { detached: true, stdio: "ignore" }
+  );
+  child.unref();
+  for (let i = 0; i < 150; i += 1) {
+    if (await cdpAlive(port)) break;
+    await sleep(100);
+  }
+  if (!(await cdpAlive(port))) {
+    try {
+      process.kill(child.pid, "SIGKILL");
+    } catch {
+      /* already exited */
+    }
+    throw new Error("Chrome did not start");
+  }
+  writeState({
+    version: STATE_VERSION,
+    port,
+    pid: child.pid,
+    profile: profileDir,
+    asin: "",
+    started_at: Date.now(),
+  });
+  return { port, pid: child.pid };
+}
+
+async function ensureChrome() {
+  const state = readState();
+  if (state && Number(state.version) === STATE_VERSION) {
+    if (state.port && (await cdpAlive(Number(state.port)))) {
+      return state;
+    }
+    removeState();
+  }
+  return startChrome();
+}
+
+async function connect(port) {
+  let listResponse;
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      listResponse = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (listResponse.ok) break;
+    } catch {
+      /* not ready yet */
+    }
+    await sleep(100);
+  }
+  if (!listResponse?.ok) throw new Error("Could not reach Chrome DevTools");
+  const targets = await listResponse.json();
+  const pages = targets.filter((target) => target.type === "page");
+  let page =
+    pages.find((target) => target.url === "about:blank") ||
+    pages[pages.length - 1];
+  if (!page) {
+    const created = await fetch(
+      `http://127.0.0.1:${port}/json/new?about:blank`,
+      { method: "PUT" }
+    );
+    page = await created.json();
+  }
+  if (!page?.webSocketDebuggerUrl) throw new Error("No Chrome page target");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  let nextId = 0;
+  const pending = new Map();
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (!message.id || !pending.has(message.id)) return;
+    const handler = pending.get(message.id);
+    pending.delete(message.id);
+    if (message.error) handler.reject(new Error(JSON.stringify(message.error)));
+    else handler.resolve(message.result);
+  });
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  const send = (method, params = {}, timeoutMs = 30000) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP timeout after ${timeoutMs}ms: ${method}`));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      try {
+        ws.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(error);
+      }
+    });
+  return { ws, send };
+}
+
+async function evaluate(send, expression) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const result = await send("Runtime.evaluate", {
+        expression,
+        returnByValue: true,
+        awaitPromise: true,
+      });
+      if (result?.exceptionDetails) {
+        throw new Error(
+          result.exceptionDetails.text || "Page evaluation failed"
+        );
+      }
+      return result?.result?.value;
+    } catch (error) {
+      lastError = error;
+      await sleep(1000);
+    }
+  }
+  throw lastError || new Error("Page evaluation failed");
+}
+
+async function navigate(send, url) {
+  await send("Page.enable");
+  await send("Page.bringToFront");
+  await send("Page.navigate", { url });
+  for (let i = 0; i < 120; i += 1) {
+    await sleep(250);
+    try {
+      const ready = await evaluate(send, "document.readyState");
+      if (ready === "complete") break;
+    } catch {
+      /* navigation may briefly destroy the context */
+    }
+  }
+  await sleep(2500);
+}
+
+const PAGE_STATE_EXPRESSION = `(() => {
+  const body = document.body;
+  const text = body ? (body.innerText || "") : "";
+  const canvases = Array.from(document.querySelectorAll("canvas"));
+  const bigCanvas = canvases.some((canvas) => {
+    const rect = canvas.getBoundingClientRect();
+    return rect.width > 300 && rect.height > 300;
+  });
+  const reader = Boolean(document.querySelector(
+    "#kindle-reader, .kr-renderer, [data-testid='kindle-reader'], #reader-container"
+  )) || bigCanvas;
+  const login = /\\/ap\\/signin|\\/ap\\/cvf|enter your mobile number|mobile number|verification code|two-step verification/i.test(
+    location.href + "\\n" + text.slice(0, 5000)
+  );
+  return {
+    url: location.href,
+    title: document.title,
+    text: text.slice(0, 3000),
+    reader,
+    login,
+  };
+})()`;
+
+const CLIP_EXPRESSION = `(() => {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const candidates = [
+    document.querySelector("#kindle-reader"),
+    document.querySelector(".kr-renderer"),
+    document.querySelector("#reader-container"),
+    ...document.querySelectorAll("canvas"),
+  ].filter(Boolean);
+  let best = null;
+  for (const element of candidates) {
+    const rect = element.getBoundingClientRect();
+    const left = Math.max(0, rect.left);
+    const top = Math.max(0, rect.top);
+    const right = Math.min(vw, rect.right);
+    const bottom = Math.min(vh, rect.bottom);
+    const width = Math.max(0, right - left);
+    const height = Math.max(0, bottom - top);
+    if (width < 200 || height < 200) continue;
+    const area = width * height;
+    if (!best || area > best.area) {
+      best = { x: left, y: top, width, height, area };
+    }
+  }
+  if (!best) best = { x: 0, y: 0, width: vw, height: vh, area: vw * vh };
+  return best;
+})()`;
+
+async function capturePage(send) {
+  const clip = await evaluate(send, CLIP_EXPRESSION);
+  const payload = {
+    format: "png",
+    fromSurface: true,
+    captureBeyondViewport: false,
+    clip: {
+      x: Math.max(0, clip.x),
+      y: Math.max(0, clip.y),
+      width: Math.max(1, clip.width),
+      height: Math.max(1, clip.height),
+      scale: 2,
+    },
+  };
+  const result = await send("Page.captureScreenshot", payload, 60000);
+  if (!result?.data) throw new Error("Chrome returned no screenshot");
+  fs.writeFileSync(screenshotPath, Buffer.from(result.data, "base64"));
+  return { clip };
+}
+
+async function pressArrow(send, key) {
+  const isNext = key === "ArrowRight";
+  const code = isNext ? 39 : 37;
+  const clip = await evaluate(send, CLIP_EXPRESSION);
+  await send("Input.dispatchMouseEvent", {
+    type: "mousePressed",
+    x: Math.round(clip.x + clip.width / 2),
+    y: Math.round(clip.y + clip.height / 2),
+    button: "left",
+    clickCount: 1,
+  });
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: Math.round(clip.x + clip.width / 2),
+    y: Math.round(clip.y + clip.height / 2),
+    button: "left",
+    clickCount: 1,
+  });
+  const base = {
+    key,
+    code: key,
+    windowsVirtualKeyCode: code,
+    nativeVirtualKeyCode: code,
+  };
+  await send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    ...base,
+  });
+  await send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    ...base,
+  });
+  await sleep(2600);
+}
+
+async function main() {
+  if (!asin && action !== "close") {
+    fail("Missing Kindle ASIN");
+    return;
+  }
+  if (action === "close") {
+    stopChrome(readState());
+    finish({ ok: true, status: "closed" });
+    return;
+  }
+  if (!screenshotPath) {
+    fail("Missing screenshot path");
+    return;
+  }
+
+  const state = await ensureChrome();
+  const { send } = await connect(Number(state.port));
+  await send("Page.enable");
+  await send("Page.bringToFront");
+
+  const targetUrl = `https://read.amazon.com/?asin=${encodeURIComponent(asin)}`;
+  const current = readState() || state;
+  const mustNavigate =
+    action === "open" ||
+    String(current.asin || "") !== asin ||
+    !/read\.amazon\.com/i.test(String(current.url || ""));
+
+  if (mustNavigate) {
+    await navigate(send, targetUrl);
+    writeState({ ...(readState() || state), asin, url: targetUrl });
+  } else {
+    await sleep(800);
+  }
+
+  let pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+  if (action === "open") {
+    finish({
+      ok: true,
+      status: pageState.login && !pageState.reader
+        ? "login_required"
+        : pageState.reader
+          ? "ready"
+          : "loading",
+      url: pageState.url,
+      title: pageState.title,
+    });
+    return;
+  }
+
+  if (pageState.login && !pageState.reader) {
+    finish({
+      ok: true,
+      status: "login_required",
+      url: pageState.url,
+      message:
+        "Amazon is waiting for sign-in or verification in the Chrome window.",
+    });
+    return;
+  }
+
+  if (direction === "next" || direction === "previous") {
+    await pressArrow(
+      send,
+      direction === "next" ? "ArrowRight" : "ArrowLeft"
+    );
+    pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+    if (pageState.login && !pageState.reader) {
+      finish({ ok: true, status: "login_required", url: pageState.url });
+      return;
+    }
+  }
+
+  const captured = await capturePage(send);
+  writeState({
+    ...(readState() || state),
+    asin,
+    url: pageState.url,
+    last_capture_at: Date.now(),
+  });
+  finish({
+    ok: true,
+    status: "ready",
+    screenshot: screenshotPath,
+    url: pageState.url,
+    clip: captured.clip,
+  });
+}
+
+main().catch((error) => fail(error?.message || error));

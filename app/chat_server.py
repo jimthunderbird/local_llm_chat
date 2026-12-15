@@ -261,6 +261,7 @@ from server_parts.handler_sat import HandlerSatMixin
 from server_parts.handler_system_design import HandlerSystemDesignMixin
 from server_parts.handler_learn_git_repo import HandlerLearnGitRepoMixin
 from server_parts.handler_tutorial_finder_agent import HandlerTutorialFinderAgentMixin
+from server_parts.handler_kindle import HandlerKindleMixin
 from server_parts.handler_windy_webcam import HandlerWindyWebcamMixin
 from server_parts.article import _iterative_paragraph_chunks
 from server_parts.tts import _keepalive_watchdog, _prewarm_tts
@@ -297,6 +298,7 @@ class ChatRequestHandler(
     HandlerSystemDesignMixin,
     HandlerLearnGitRepoMixin,
     HandlerTutorialFinderAgentMixin,
+    HandlerKindleMixin,
     HandlerWindyWebcamMixin,
     BaseHTTPRequestHandler,
 ):

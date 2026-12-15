@@ -1,0 +1,48 @@
+restriction: update spec once a non-research task is completed
+
+spec {
+  command: /kindle <asin_number>
+  ui:
+  - opens a centered book modal with the ASIN in the title, a status line,
+    a Continue button while sign-in is pending, the extracted page text, and
+    Previous / Next buttons at the bottom
+  - the page text is rendered as clickable dictionary words; clicking a word
+    opens the same streaming /dict popup as the main answer, using the page
+    text as context
+  - × or Escape closes the modal and stops the Chrome window; the Amazon
+    profile is retained so later opens usually skip sign-in
+  browser:
+  - a small Node/DevTools script drives a visible Chrome window with a
+    dedicated persistent profile under .chat/kindle/screens
+  - opening navigates to https://read.amazon.com/?asin=<asin_number>
+  - when Amazon redirects to sign-in, the modal asks the user to enter the
+    mobile number and complete verification in the Chrome window, then click
+    Continue; the reader is not captured until the signed-in reader appears
+  capture:
+  - the largest visible reader/canvas area is screenshotted at 2x scale
+  - Apple's Vision framework OCRs the PNG through app/server_parts/ocr_image.swift
+  - the screenshot is deleted immediately after OCR, even on failure
+  page_turns:
+  - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
+    key events through Chrome DevTools, wait for the page animation, then
+    capture and OCR the new page
+  endpoints:
+  - POST /api/kindle_open {asin}
+  - POST /api/kindle_page {asin, direction: current|next|previous}
+  - POST /api/kindle_close
+}
+
+task (completed) {
+  create command /kindle <asin_number> {
+    once enter, pop up a book modal {
+      - use browser simulation to navigate to https://read.amazon.com/?asin=<asin_number>
+      - prompt me to enter my mobile number and finish the verification
+      - once logged in, take a screenshot of the book and extract the text
+        delete the screenshot immediately
+      - each word in the text should be dictionary searchable
+      - present a "next" and "previous" button in the bottom of the book modal
+      - when the "next" button is clicked, simulate the right arrow click in the browser simulation, go to the next page of kindle book, take a screenshot, get its text and display the book modal
+      - when the "previous" button is clicked, simulate the left arrow click in the browser simulation, go to the next page of kindle book, take a screenshot, get its text and display the book modal
+    }
+  }
+}
