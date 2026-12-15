@@ -2310,6 +2310,12 @@ class HandlerCoreMixin:
                 return
             self._handle_kindle_close()
             return
+        if parsed.path == "/api/kindle_load_all":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_kindle_load_all(str(payload.get("asin") or ""))
+            return
         if parsed.path == "/api/news_quick_summary":
             payload = self._read_json()
             if payload is None:

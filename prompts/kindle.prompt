@@ -25,12 +25,22 @@ spec {
   cache:
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
-    tracking the current page cursor
-  - a cached page is returned without taking another screenshot; when
-    navigating, the browser is still turned with the arrow key so its position
-    stays in sync with the cached page cursor
+    tracking the current page cursor and Chrome's real page position
+  - a cached page is returned instantly without touching Chrome or taking
+    another screenshot; the browser is moved lazily only when an uncached page
+    is requested, using as many arrow-key steps as needed to catch up
   - the status line and modal metadata show the current page and whether it
     came from cache
+  load_all:
+  - the modal header has a "Load all contents" button
+  - it starts at the current page and walks forward until Kindle's
+    "Location N of M" indicator reaches the end or a page no longer advances
+  - each page goes through screenshot -> OCR -> cache, and the screenshot is
+    deleted immediately after OCR
+  - progress events stream from /api/kindle_load_all and drive a 0%..100%
+    progress bar; cached pages are reused without screenshots
+  - if the final arrow press does not advance the book, the duplicate page is
+    removed from the cache and the cursor returns to the real last page
   page_turns:
   - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
     key events through Chrome DevTools, wait for the page animation, then
@@ -43,6 +53,20 @@ spec {
   - POST /api/kindle_open {asin}
   - POST /api/kindle_page {asin, direction: current|next|previous}
   - POST /api/kindle_close
+  - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.feature.load_all_pages (completed) {
+  on top of the book modal, present a button "Load all contents" {
+    - when clicked {
+      go to the book page by page until it ends, for each page, go though the screeshot -> extract text -> cache cycle, also please present a progress bar from 0% to 100% showing the current progress
+      remember to delete the screenshot right after the text are extracted and cached
+    }
+  }
+}
+
+task.bug (completed) {
+  when clicking on the previous and next button, seems like even though the cached page content exist, it is not loading the cache content
 }
 
 task (completed) {

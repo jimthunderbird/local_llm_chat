@@ -7330,6 +7330,20 @@
     padding: 0 3px;
   }
   #kindle-close:hover { color: var(--text); }
+  .kindle-load-all {
+    flex: 0 0 auto;
+    border: 1px solid #3d6b8f;
+    background: #163247;
+    color: var(--text);
+    border-radius: 5px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    cursor: pointer;
+    margin-top: 1px;
+  }
+  .kindle-load-all:hover:not(:disabled) { border-color: var(--accent-2); }
+  .kindle-load-all:disabled { opacity: .5; cursor: default; }
   .kindle-toolbar {
     display: flex;
     align-items: center;
@@ -7341,6 +7355,34 @@
     font-size: 11.5px;
   }
   #kindle-status { flex: 1; min-width: 0; }
+  .kindle-progress-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 14px 8px;
+    background: #0d1721;
+    border-bottom: 1px solid #1d2d3d;
+  }
+  .kindle-progress-row[hidden] { display: none; }
+  .kindle-progress-track {
+    flex: 1;
+    height: 6px;
+    background: #1b2a38;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  #kindle-progress-fill {
+    width: 0%;
+    height: 100%;
+    background: linear-gradient(90deg, #2f7ab3, #57c1b0);
+    transition: width .18s ease-out;
+  }
+  #kindle-progress-label {
+    flex: 0 0 42px;
+    text-align: right;
+    color: var(--dim);
+    font-size: 11px;
+  }
   #kindle-continue {
     flex: 0 0 auto;
     border: 1px solid #3d6b8f;
@@ -7867,11 +7909,17 @@
         <div id="kindle-title" class="kindle-title">Kindle Reader</div>
         <div id="kindle-meta" class="kindle-meta"></div>
       </div>
+      <button id="kindle-load-all" class="kindle-load-all" type="button"
+              title="Step through the book and cache every page">Load all contents</button>
       <button id="kindle-close" type="button" title="Close (Esc)">×</button>
     </div>
     <div class="kindle-toolbar">
       <span id="kindle-status"></span>
       <button id="kindle-continue" type="button" hidden>Continue</button>
+    </div>
+    <div id="kindle-progress-row" class="kindle-progress-row" hidden>
+      <div class="kindle-progress-track"><div id="kindle-progress-fill"></div></div>
+      <span id="kindle-progress-label">0%</span>
     </div>
     <pre id="kindle-text" tabindex="0">Loading Kindle page…</pre>
     <div class="kindle-nav">
@@ -36721,9 +36769,14 @@ const kindleStatusEl = $("#kindle-status");
 const kindleContinueEl = $("#kindle-continue");
 const kindlePrevEl = $("#kindle-prev");
 const kindleNextEl = $("#kindle-next");
+const kindleLoadAllEl = $("#kindle-load-all");
+const kindleProgressRowEl = $("#kindle-progress-row");
+const kindleProgressFillEl = $("#kindle-progress-fill");
+const kindleProgressLabelEl = $("#kindle-progress-label");
 let kindleAsin = "";
 let kindleBusy = false;
 let kindleGeneration = 0;
+let kindleLoadController = null;
 
 function kindleSetStatus(text) {
   if (kindleStatusEl) kindleStatusEl.textContent = String(text || "");
@@ -36734,6 +36787,25 @@ function kindleSetBusy(value) {
   if (kindlePrevEl) kindlePrevEl.disabled = kindleBusy;
   if (kindleNextEl) kindleNextEl.disabled = kindleBusy;
   if (kindleContinueEl) kindleContinueEl.disabled = kindleBusy;
+  if (kindleLoadAllEl) kindleLoadAllEl.disabled = kindleBusy;
+}
+
+function kindleSetProgress(visible, percent = 0, label = "") {
+  if (!kindleProgressRowEl) return;
+  kindleProgressRowEl.hidden = !visible;
+  if (!visible) {
+    if (kindleProgressFillEl) kindleProgressFillEl.style.width = "0%";
+    if (kindleProgressLabelEl) kindleProgressLabelEl.textContent = "";
+    return;
+  }
+  const value = Number(percent);
+  const bounded = Number.isFinite(value)
+    ? Math.max(0, Math.min(100, value))
+    : 0;
+  if (kindleProgressFillEl) kindleProgressFillEl.style.width = `${bounded}%`;
+  if (kindleProgressLabelEl) {
+    kindleProgressLabelEl.textContent = label || `${Math.round(bounded)}%`;
+  }
 }
 
 async function kindleRequest(path, payload) {
@@ -36849,8 +36921,89 @@ async function kindleCapturePage(direction) {
   }
 }
 
+async function startKindleLoadAll() {
+  if (!kindleAsin || kindleBusy) return;
+  const generation = kindleGeneration;
+  const asin = kindleAsin;
+  const controller = new AbortController();
+  kindleLoadController = controller;
+  let failed = false;
+  let cachedPages = 0;
+  let lastPercent = 0;
+  kindleSetBusy(true);
+  kindleContinueEl.hidden = true;
+  kindleSetProgress(true, 0, "0%");
+  kindleSetStatus("Loading all contents from the current page…");
+  try {
+    await streamSSE(
+      "/api/kindle_load_all",
+      { asin },
+      {
+        progress: (data) => {
+          if (generation !== kindleGeneration) return;
+          const percent = Number(data?.percent);
+          if (Number.isFinite(percent)) {
+            lastPercent = Math.max(0, Math.min(100, percent));
+          }
+          cachedPages = Number(data?.cached_pages) || cachedPages;
+          kindleSetProgress(
+            true,
+            lastPercent,
+            `${Math.round(lastPercent)}%`
+          );
+          const page = Number(data?.page) || 0;
+          kindleSetStatus(
+            `Loading all contents · page ${page || "?"}`
+            + (cachedPages ? ` · ${cachedPages} cached` : "")
+          );
+        },
+        done: (data) => {
+          if (generation !== kindleGeneration) return;
+          cachedPages = Number(data?.cached_pages) || cachedPages;
+          lastPercent = 100;
+          kindleSetProgress(true, 100, "100%");
+        },
+        error: (data) => {
+          if (generation !== kindleGeneration) return;
+          failed = true;
+          const message = data?.message || "Could not load all contents.";
+          kindleSetStatus(`Kindle error: ${message}`);
+          toast(`Kindle: ${message}`);
+          if (data?.status === "login_required") {
+            kindleContinueEl.hidden = false;
+          }
+        },
+      },
+      controller.signal
+    );
+    if (generation !== kindleGeneration) return;
+    kindleLoadController = null;
+    kindleSetBusy(false);
+    if (failed) return;
+    await kindleCapturePage("current");
+    if (generation === kindleGeneration) {
+      kindleSetStatus(
+        `All contents loaded · ${cachedPages} page(s) cached`
+      );
+    }
+  } catch (error) {
+    if (error?.name === "AbortError") return;
+    if (generation !== kindleGeneration) return;
+    kindleSetStatus(`Kindle error: ${error.message}`);
+    toast(`Kindle: ${error.message}`);
+  } finally {
+    if (kindleLoadController === controller) kindleLoadController = null;
+    if (generation === kindleGeneration) kindleSetBusy(false);
+  }
+}
+
 function closeKindleModal() {
   kindleGeneration += 1;
+  if (kindleLoadController) {
+    kindleLoadController.abort();
+    kindleLoadController = null;
+  }
+  kindleSetProgress(false);
   kindlePanelEl.hidden = true;
   kindleTextEl.textContent = "";
   kindleTextEl.dataset.dictContext = "";
@@ -36885,6 +37038,7 @@ kindleTextEl.addEventListener("click", (event) => {
 kindleContinueEl.addEventListener("click", () => kindleCapturePage("current"));
 kindlePrevEl.addEventListener("click", () => kindleCapturePage("previous"));
 kindleNextEl.addEventListener("click", () => kindleCapturePage("next"));
+kindleLoadAllEl.addEventListener("click", startKindleLoadAll);
 $("#kindle-close").addEventListener("click", closeKindleModal);
 document.addEventListener(
   "keydown",

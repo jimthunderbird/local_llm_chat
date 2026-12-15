@@ -48,7 +48,9 @@ def _parse_node_result(stdout: str) -> dict:
     return {}
 
 
-def _run_kindle_reader(action: str, asin: str, direction: str) -> dict:
+def _run_kindle_reader(
+    action: str, asin: str, direction: str, steps: int = 0
+) -> dict:
     node = shutil.which("node")
     if not node:
         raise RuntimeError("Node.js is not installed")
@@ -63,6 +65,7 @@ def _run_kindle_reader(action: str, asin: str, direction: str) -> dict:
         asin,
         direction,
         str(screenshot),
+        str(int(steps)),
     ]
     try:
         process = subprocess.run(
@@ -210,7 +213,7 @@ def open_kindle_reader(asin: str) -> dict:
 
 
 def read_kindle_page(asin: str, direction: str = "current") -> dict:
-    """Return a cached Kindle page or capture/OCR it after turning the page."""
+    """Return a cached Kindle page or capture/OCR it after moving the browser."""
     clean = normalize_kindle_asin(asin)
     turn = str(direction or "current").strip().lower()
     if turn not in {"current", "next", "previous"}:
@@ -219,17 +222,19 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
     with _KINDLE_LOCK:
         state = _load_kindle_state(clean)
         current = int(state["current_page"])
+        browser = max(1, int(state.get("browser_page") or current))
         if turn == "next":
             target = current + 1
         elif turn == "previous":
             target = max(1, current - 1)
         else:
             target = current
-        changed = target != current
-        cached = _read_cached_kindle_page(clean, target)
 
-        if not changed and cached is not None:
-            state.update(current_page=target, browser_page=target)
+        cached = _read_cached_kindle_page(clean, target)
+        if cached is not None:
+            # Cache hits never touch Chrome. The browser is moved lazily only
+            # when an uncached page is requested.
+            state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
             return {
                 "ok": True,
@@ -241,27 +246,17 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                 "words": len(cached.split()),
             }
 
-        action = "turn" if (changed and cached is not None) else "capture"
+        # Move the browser from its real page to the requested uncached page
+        # in one CDP session, then capture it.
+        steps = target - browser
         try:
-            result = _run_kindle_reader(action, clean, turn)
+            result = _run_kindle_reader(
+                "capture", clean, "current", steps=steps
+            )
             screenshot = Path(str(result.pop("screenshot", "")))
             if result.get("status") == "login_required":
                 result["asin"] = clean
                 return result
-
-            if changed and cached is not None:
-                state.update(current_page=target, browser_page=target)
-                _save_kindle_state(clean, state)
-                return {
-                    "ok": True,
-                    "status": "ready",
-                    "asin": clean,
-                    "page": target,
-                    "cached": True,
-                    "text": cached,
-                    "words": len(cached.split()),
-                }
-
             if not screenshot.is_file():
                 raise RuntimeError("The Kindle screenshot was not created")
             text = _ocr_kindle_screenshot(screenshot)
@@ -286,6 +281,174 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
         finally:
             if screenshot is not None:
                 screenshot.unlink(missing_ok=True)
+
+
+KINDLE_LOCATION_RE = re.compile(
+    r"Location\s+([\d,]+)\s+of\s+([\d,]+)(?:\D{0,8}(\d{1,3})\s*%)?",
+    re.IGNORECASE,
+)
+KINDLE_LOAD_ALL_MAX_PAGES = 5_000
+
+
+def parse_kindle_location(text: str) -> dict:
+    """Extract Kindle's "Location N of M · P%" line from OCR text."""
+    match = KINDLE_LOCATION_RE.search(str(text or ""))
+    if not match:
+        return {"location": None, "total": None, "percent": None}
+    try:
+        location = int(match.group(1).replace(",", ""))
+        total = int(match.group(2).replace(",", ""))
+    except (TypeError, ValueError):
+        return {"location": None, "total": None, "percent": None}
+    displayed = None
+    if match.group(3) is not None:
+        try:
+            displayed = int(match.group(3))
+        except ValueError:
+            displayed = None
+    percent = None
+    if total > 0:
+        percent = round(min(100.0, max(0.0, location * 100.0 / total)), 2)
+    return {
+        "location": location,
+        "total": total,
+        "percent": percent if percent is not None else displayed,
+    }
+
+
+def _cached_kindle_page_count(asin: str) -> int:
+    try:
+        return len(list(_kindle_cache_dir(asin).glob("page-*.txt")))
+    except OSError:
+        return 0
+
+
+def load_all_kindle_pages(
+    asin: str, on_progress: Callable[[dict], None] | None = None
+) -> dict:
+    """Walk from the current Kindle page to the end, caching every page."""
+    clean = normalize_kindle_asin(asin)
+    progress = on_progress or (lambda _info: None)
+    last_location: int | None = None
+    last_text_hash = ""
+    previous_percent = 0.0
+    scanned = 0
+    last_page = 0
+
+    result = read_kindle_page(clean, "current")
+    if result.get("status") == "login_required":
+        return result
+    text = str(result.get("text") or "")
+    if not text:
+        raise RuntimeError("The current Kindle page could not be read")
+    loc = parse_kindle_location(text)
+    last_location = loc["location"]
+    last_text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    last_page = int(result.get("page") or 1)
+    if loc["percent"] is not None:
+        previous_percent = float(loc["percent"])
+    scanned = 1
+    progress(
+        {
+            "asin": clean,
+            "page": last_page,
+            "cached": bool(result.get("cached")),
+            "location": loc["location"],
+            "total": loc["total"],
+            "percent": previous_percent,
+            "pages": scanned,
+            "cached_pages": _cached_kindle_page_count(clean),
+        }
+    )
+    if (
+        loc["location"] is not None
+        and loc["total"] is not None
+        and loc["location"] >= loc["total"]
+    ):
+        return {
+            "ok": True,
+            "status": "done",
+            "asin": clean,
+            "page": last_page,
+            "pages": scanned,
+            "cached_pages": _cached_kindle_page_count(clean),
+            "location": loc["location"],
+            "total": loc["total"],
+            "percent": 100.0,
+        }
+
+    for _ in range(KINDLE_LOAD_ALL_MAX_PAGES):
+        step = read_kindle_page(clean, "next")
+        if step.get("status") == "login_required":
+            return step
+        text = str(step.get("text") or "")
+        if not text:
+            raise RuntimeError("A Kindle page could not be read")
+        page = int(step.get("page") or last_page + 1)
+        loc = parse_kindle_location(text)
+        text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+        duplicate = False
+        if loc["location"] is not None and last_location is not None:
+            duplicate = loc["location"] <= last_location
+        elif text_hash == last_text_hash:
+            duplicate = True
+        if duplicate:
+            # The reader was already on the final page and the next arrow did
+            # not advance. Remove an accidentally cached duplicate page and
+            # put the cursor back on the real last page.
+            if not step.get("cached"):
+                _kindle_page_path(clean, page).unlink(missing_ok=True)
+            state = _load_kindle_state(clean)
+            state.update(current_page=last_page, browser_page=last_page)
+            _save_kindle_state(clean, state)
+            break
+
+        last_page = page
+        last_location = loc["location"]
+        last_text_hash = text_hash
+        if loc["percent"] is not None:
+            previous_percent = float(loc["percent"])
+        scanned += 1
+        progress(
+            {
+                "asin": clean,
+                "page": page,
+                "cached": bool(step.get("cached")),
+                "location": loc["location"],
+                "total": loc["total"],
+                "percent": previous_percent,
+                "pages": scanned,
+                "cached_pages": _cached_kindle_page_count(clean),
+            }
+        )
+        if (
+            loc["location"] is not None
+            and loc["total"] is not None
+            and loc["location"] >= loc["total"]
+        ):
+            previous_percent = 100.0
+            break
+
+    progress(
+        {
+            "asin": clean,
+            "page": last_page,
+            "cached": True,
+            "percent": 100.0,
+            "pages": scanned,
+            "cached_pages": _cached_kindle_page_count(clean),
+            "done": True,
+        }
+    )
+    return {
+        "ok": True,
+        "status": "done",
+        "asin": clean,
+        "page": last_page,
+        "pages": scanned,
+        "cached_pages": _cached_kindle_page_count(clean),
+        "percent": 100.0,
+    }
 
 
 def close_kindle_reader() -> dict:

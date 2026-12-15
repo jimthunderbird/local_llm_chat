@@ -24,6 +24,7 @@ const action = String(process.argv[2] || "capture").trim();
 const asin = String(process.argv[3] || "").trim();
 const direction = String(process.argv[4] || "current").trim();
 const screenshotPath = String(process.argv[5] || "").trim();
+const steps = Math.trunc(Number(process.argv[6] || 0)) || 0;
 
 const storageRoot = screenshotPath
   ? path.dirname(screenshotPath)
@@ -369,7 +370,7 @@ async function capturePage(send) {
   return { clip };
 }
 
-async function pressArrow(send, key) {
+async function pressArrow(send, key, settleMs = 2600) {
   const isNext = key === "ArrowRight";
   const code = isNext ? 39 : 37;
   const clip = await evaluate(send, CLIP_EXPRESSION);
@@ -401,7 +402,16 @@ async function pressArrow(send, key) {
     type: "keyUp",
     ...base,
   });
-  await sleep(2600);
+  await sleep(settleMs);
+}
+
+async function turnPages(send, count) {
+  const total = Math.abs(Math.trunc(count));
+  if (!total) return;
+  const key = count > 0 ? "ArrowRight" : "ArrowLeft";
+  for (let index = 0; index < total; index += 1) {
+    await pressArrow(send, key, index === total - 1 ? 1800 : 900);
+  }
 }
 
 async function main() {
@@ -475,7 +485,14 @@ async function main() {
     return;
   }
 
-  if (direction === "next" || direction === "previous") {
+  if (steps) {
+    await turnPages(send, steps);
+    pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+    if (pageState.login && !pageState.reader) {
+      finish({ ok: true, status: "login_required", url: pageState.url });
+      return;
+    }
+  } else if (direction === "next" || direction === "previous") {
     await pressArrow(
       send,
       direction === "next" ? "ArrowRight" : "ArrowLeft"
