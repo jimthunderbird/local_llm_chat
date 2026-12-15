@@ -155,22 +155,50 @@ def _load_kindle_state(asin: str) -> dict:
         current = max(1, int(state.get("current_page") or 1))
     except (TypeError, ValueError):
         current = 1
+    try:
+        percent = float(state.get("percent") or 0)
+    except (TypeError, ValueError):
+        percent = 0.0
+    try:
+        location = int(state["location"]) if state.get("location") else None
+    except (TypeError, ValueError):
+        location = None
+    try:
+        total = int(state["total"]) if state.get("total") else None
+    except (TypeError, ValueError):
+        total = None
     return {
         "version": KINDLE_STATE_VERSION,
         "asin": asin,
         "current_page": current,
         "browser_page": max(1, int(state.get("browser_page") or current)),
+        "percent": max(0.0, min(100.0, percent)),
+        "location": location,
+        "total": total,
+        "complete": bool(state.get("complete")),
     }
 
 
 def _save_kindle_state(asin: str, state: dict) -> None:
     cache_dir = _kindle_cache_dir(asin)
     cache_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        percent = max(
+            0.0, min(100.0, float(state.get("percent") or 0))
+        )
+    except (TypeError, ValueError):
+        percent = 0.0
+    location = state.get("location")
+    total = state.get("total")
     payload = {
         "version": KINDLE_STATE_VERSION,
         "asin": asin,
         "current_page": max(1, int(state.get("current_page") or 1)),
         "browser_page": max(1, int(state.get("browser_page") or 1)),
+        "percent": round(percent, 2),
+        "location": int(location) if location is not None else None,
+        "total": int(total) if total is not None else None,
+        "complete": bool(state.get("complete")),
         "updated_at": int(time.time()),
     }
     _kindle_state_path(asin).write_text(
@@ -209,6 +237,8 @@ def open_kindle_reader(asin: str) -> dict:
     screenshot.unlink(missing_ok=True)
     result["asin"] = clean
     result["page"] = state["current_page"]
+    result["percent"] = state["percent"]
+    result["complete"] = bool(state.get("complete"))
     return result
 
 
@@ -234,6 +264,7 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
         if cached is not None:
             # Cache hits never touch Chrome. The browser is moved lazily only
             # when an uncached page is requested.
+            _record_kindle_progress(state, cached)
             state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
             return {
@@ -242,6 +273,8 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                 "asin": clean,
                 "page": target,
                 "cached": True,
+                "percent": state.get("percent", 0.0),
+                "complete": bool(state.get("complete")),
                 "text": cached,
                 "words": len(cached.split()),
             }
@@ -266,6 +299,7 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                     "the book is open in the Chrome window and try again."
                 )
             _write_cached_kindle_page(clean, target, text)
+            _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
             _save_kindle_state(clean, state)
             result.update(
@@ -274,6 +308,8 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
                 asin=clean,
                 page=target,
                 cached=False,
+                percent=state.get("percent", 0.0),
+                complete=bool(state.get("complete")),
                 text=text,
                 words=len(text.split()),
             )
@@ -316,6 +352,31 @@ def parse_kindle_location(text: str) -> dict:
     }
 
 
+def _record_kindle_progress(state: dict, text: str) -> dict:
+    """Keep the furthest loaded location/percentage in the state file."""
+    loc = parse_kindle_location(text)
+    if loc["percent"] is not None:
+        state["percent"] = max(
+            float(state.get("percent") or 0.0), float(loc["percent"])
+        )
+    if loc["location"] is not None:
+        state["location"] = max(
+            int(state.get("location") or 0), int(loc["location"])
+        )
+    if loc["total"] is not None:
+        state["total"] = max(
+            int(state.get("total") or 0), int(loc["total"])
+        )
+    if (
+        state.get("location") is not None
+        and state.get("total")
+        and int(state["location"]) >= int(state["total"])
+    ):
+        state["percent"] = 100.0
+        state["complete"] = True
+    return loc
+
+
 def _cached_kindle_page_count(asin: str) -> int:
     try:
         return len(list(_kindle_cache_dir(asin).glob("page-*.txt")))
@@ -334,6 +395,7 @@ def load_all_kindle_pages(
     previous_percent = 0.0
     scanned = 0
     last_page = 0
+    reached_end = False
 
     result = read_kindle_page(clean, "current")
     if result.get("status") == "login_required":
@@ -365,6 +427,12 @@ def load_all_kindle_pages(
         and loc["total"] is not None
         and loc["location"] >= loc["total"]
     ):
+        with _KINDLE_LOCK:
+            state = _load_kindle_state(clean)
+            _record_kindle_progress(state, text)
+            state["percent"] = 100.0
+            state["complete"] = True
+            _save_kindle_state(clean, state)
         return {
             "ok": True,
             "status": "done",
@@ -400,7 +468,10 @@ def load_all_kindle_pages(
                 _kindle_page_path(clean, page).unlink(missing_ok=True)
             state = _load_kindle_state(clean)
             state.update(current_page=last_page, browser_page=last_page)
+            state["percent"] = 100.0
+            state["complete"] = True
             _save_kindle_state(clean, state)
+            reached_end = True
             break
 
         last_page = page
@@ -427,14 +498,25 @@ def load_all_kindle_pages(
             and loc["location"] >= loc["total"]
         ):
             previous_percent = 100.0
+            reached_end = True
             break
 
+    final_percent = 100.0 if reached_end else previous_percent
+    with _KINDLE_LOCK:
+        state = _load_kindle_state(clean)
+        state["percent"] = max(
+            float(state.get("percent") or 0.0), final_percent
+        )
+        if reached_end:
+            state["percent"] = 100.0
+            state["complete"] = True
+        _save_kindle_state(clean, state)
     progress(
         {
             "asin": clean,
             "page": last_page,
             "cached": True,
-            "percent": 100.0,
+            "percent": state["percent"],
             "pages": scanned,
             "cached_pages": _cached_kindle_page_count(clean),
             "done": True,
@@ -447,7 +529,8 @@ def load_all_kindle_pages(
         "page": last_page,
         "pages": scanned,
         "cached_pages": _cached_kindle_page_count(clean),
-        "percent": 100.0,
+        "percent": state["percent"],
+        "complete": bool(state.get("complete")),
     }
 
 

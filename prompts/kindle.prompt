@@ -26,6 +26,10 @@ spec {
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
     tracking the current page cursor and Chrome's real page position
+  - state.json also stores the furthest loaded percentage (percent), the
+    Kindle location/total, and a complete flag; the percentage is updated
+    whenever a page is cached or Load all contents progresses and never
+    decreases when navigating back through cached pages
   - a cached page is returned instantly without touching Chrome or taking
     another screenshot; the browser is moved lazily only when an uncached page
     is requested, using as many arrow-key steps as needed to catch up
@@ -54,6 +58,10 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.percentage_in_cache (completed) {
+  the percentage of loading all the book content should be saved in .chat/kindle/<asin>/state.json
 }
 
 task.feature.load_all_pages (completed) {
