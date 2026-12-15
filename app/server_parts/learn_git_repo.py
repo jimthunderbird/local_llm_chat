@@ -4,7 +4,8 @@
 under ``.chat/git_repos`` (a local repository is used in place) and opens a
 dedicated chat modal. Every question is answered by running
 ``pi --model <selected-model>`` with the repository as its working directory;
-the local ornith-1.5:35b and cloud mimo-v2.6-flash:cloud models use identical
+the local qwen4:35b-a3b and ornith-1.5:35b and cloud mimo-v2.6-flash:cloud
+models use identical
 logic. Broad first questions are answered from the prepared overview without
 tools through the same pi flow. No trunks, BM25 index, or sqlite index are
 created for repository chats.
@@ -181,11 +182,18 @@ def list_recent_git_repos(
     return items[:capped]
 
 GIT_REPO_CLONE_TIMEOUT = 300
+GIT_REPO_PI_MODEL_QWEN4 = "qwen4:35b-a3b"
 GIT_REPO_PI_MODEL_35B = "ornith-1.5:35b"
 GIT_REPO_PI_MODEL_9B = "ornith-1.5:9b"
 GIT_REPO_PI_CLOUD_MODEL = "mimo-v2.6-flash:cloud"
-GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_35B
+GIT_REPO_PI_MODEL = GIT_REPO_PI_MODEL_QWEN4
+# The pi-backed local models share the senior-architect prompt variant.
+GIT_REPO_LOCAL_PI_MODELS = (
+    GIT_REPO_PI_MODEL_QWEN4,
+    GIT_REPO_PI_MODEL_35B,
+)
 GIT_REPO_PI_MODELS = (
+    GIT_REPO_PI_MODEL_QWEN4,
     GIT_REPO_PI_MODEL_35B,
     GIT_REPO_PI_MODEL_9B,
     GIT_REPO_PI_CLOUD_MODEL,
@@ -688,7 +696,8 @@ def build_git_repo_question_prompt(
     pi in a brand-new session together with the ending 300 words of the most
     recent answer (Gemini-style follow-up context). When the question is a
     follow-up to a saved history entry, that entry's answer provides the tail
-    instead of the rolling context. The local ornith-1.5:35b model uses the
+    instead of the rolling context. The local qwen4:35b-a3b and
+    ornith-1.5:35b models use the
     senior-architect prompt variant; the cloud model keeps the original
     research-only prompt.
     """
@@ -707,7 +716,9 @@ def build_git_repo_question_prompt(
         ][-GIT_REPO_ROLLING_CONTEXT_N:]
         if pairs:
             context = _answer_tail(pairs[-1].get("answer") or "")
-    local_model = str(model or "").strip() == GIT_REPO_PI_MODEL_35B
+    local_model = (
+        str(model or "").strip() or GIT_REPO_PI_MODEL
+    ) in GIT_REPO_LOCAL_PI_MODELS
     if not context:
         if local_model:
             return (
@@ -1190,6 +1201,19 @@ def _ensure_pi_agent_config() -> Path:
                 "baseUrl": "http://127.0.0.1:11434/v1",
                 "models": [
                     {
+                        "id": GIT_REPO_PI_MODEL_QWEN4,
+                        "name": "Qwen4 35B A3B (Local, repository chat)",
+                        "reasoning": True,
+                        "thinkingLevelMap": {"off": "none"},
+                        "input": ["text", "image"],
+                        "contextWindow": GIT_REPO_PI_CONTEXT_WINDOW,
+                        "maxTokens": GIT_REPO_PI_MAX_OUTPUT_TOKENS,
+                        "compat": {
+                            "supportsDeveloperRole": False,
+                            "supportsReasoningEffort": True,
+                        },
+                    },
+                    {
                         "id": GIT_REPO_PI_MODEL_35B,
                         "name": "Ornith 1.5 35B (Local, repository chat)",
                         "reasoning": True,
@@ -1458,7 +1482,7 @@ def stream_pi_git_repo_answer(
     """Stream a repository answer from the selected model via pi.
 
     ``model`` must be one of ``GIT_REPO_PI_MODELS``; the default
-    ornith-1.5:35b local model is used when it is empty.
+    qwen4:35b-a3b local model is used when it is empty.
 
     pi runs inside the local repository or shallow clone and emits
     newline-delimited JSON events. Text deltas are forwarded through
