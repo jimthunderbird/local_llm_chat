@@ -242,8 +242,15 @@ def open_kindle_reader(asin: str) -> dict:
     return result
 
 
-def read_kindle_page(asin: str, direction: str = "current") -> dict:
-    """Return a cached Kindle page or capture/OCR it after moving the browser."""
+def read_kindle_page(
+    asin: str, direction: str = "current", force_browser: bool = False
+) -> dict:
+    """Return a cached Kindle page or capture/OCR it after moving the browser.
+
+    ``force_browser`` bypasses the cache and always drives Chrome one page in
+    the requested direction. Load all contents uses it so every page is
+    produced by real browser simulation.
+    """
     clean = normalize_kindle_asin(asin)
     turn = str(direction or "current").strip().lower()
     if turn not in {"current", "next", "previous"}:
@@ -260,7 +267,9 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
         else:
             target = current
 
-        cached = _read_cached_kindle_page(clean, target)
+        cached = (
+            None if force_browser else _read_cached_kindle_page(clean, target)
+        )
         if cached is not None:
             # Cache hits never touch Chrome. The browser is moved lazily only
             # when an uncached page is requested.
@@ -283,8 +292,12 @@ def read_kindle_page(asin: str, direction: str = "current") -> dict:
             }
 
         # Move the browser from its real page to the requested uncached page
-        # in one CDP session, then capture it.
-        steps = target - browser
+        # in one CDP session, then capture it. Load-all always advances one
+        # real page in the requested direction.
+        if force_browser:
+            steps = 1 if turn == "next" else -1 if turn == "previous" else 0
+        else:
+            steps = target - browser
         try:
             result = _run_kindle_reader(
                 "capture", clean, "current", steps=steps
@@ -393,17 +406,36 @@ def _cached_kindle_page_count(asin: str) -> int:
 def load_all_kindle_pages(
     asin: str, on_progress: Callable[[dict], None] | None = None
 ) -> dict:
-    """Walk from the current Kindle page to the end, caching every page."""
+    """Walk from the current Kindle page to the end with real browser turns."""
     clean = normalize_kindle_asin(asin)
     progress = on_progress or (lambda _info: None)
+
+    # Load all contents always starts by navigating the real browser to the
+    # book URL, then every page is produced by a simulated arrow-key turn.
+    navigation = _run_kindle_reader("navigate", clean, "current")
+    nav_screenshot = Path(str(navigation.pop("screenshot", "")))
+    nav_screenshot.unlink(missing_ok=True)
+    if navigation.get("status") == "login_required":
+        return navigation
+    with _KINDLE_LOCK:
+        state = _load_kindle_state(clean)
+        # A new Load all run starts a fresh progress bar. Cached pages are
+        # still on disk, but every page in this run is produced by the real
+        # browser and the percentage again reflects this run's progress.
+        state["browser_page"] = state["current_page"]
+        state["percent"] = 0.0
+        state["location"] = 0
+        state["total"] = 0
+        state["complete"] = False
+        _save_kindle_state(clean, state)
+
     last_location: int | None = None
     last_text_hash = ""
-    previous_percent = 0.0
     scanned = 0
-    last_page = 0
+    last_page = int(state["current_page"])
     reached_end = False
 
-    result = read_kindle_page(clean, "current")
+    result = read_kindle_page(clean, "current", force_browser=True)
     if result.get("status") == "login_required":
         return result
     text = str(result.get("text") or "")
@@ -412,18 +444,18 @@ def load_all_kindle_pages(
     loc = parse_kindle_location(text)
     last_location = loc["location"]
     last_text_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
-    last_page = int(result.get("page") or 1)
-    if loc["percent"] is not None:
-        previous_percent = float(loc["percent"])
+    last_page = int(result.get("page") or last_page)
     scanned = 1
+    with _KINDLE_LOCK:
+        state = _load_kindle_state(clean)
     progress(
         {
             "asin": clean,
             "page": last_page,
-            "cached": bool(result.get("cached")),
+            "cached": False,
             "location": loc["location"],
             "total": loc["total"],
-            "percent": previous_percent,
+            "percent": state["percent"],
             "pages": scanned,
             "cached_pages": _cached_kindle_page_count(clean),
         }
@@ -435,7 +467,6 @@ def load_all_kindle_pages(
     ):
         with _KINDLE_LOCK:
             state = _load_kindle_state(clean)
-            _record_kindle_progress(state, text)
             state["percent"] = 100.0
             state["complete"] = True
             _save_kindle_state(clean, state)
@@ -446,13 +477,12 @@ def load_all_kindle_pages(
             "page": last_page,
             "pages": scanned,
             "cached_pages": _cached_kindle_page_count(clean),
-            "location": loc["location"],
-            "total": loc["total"],
-            "percent": 100.0,
+            "percent": state["percent"],
+            "complete": True,
         }
 
     for _ in range(KINDLE_LOAD_ALL_MAX_PAGES):
-        step = read_kindle_page(clean, "next")
+        step = read_kindle_page(clean, "next", force_browser=True)
         if step.get("status") == "login_required":
             return step
         text = str(step.get("text") or "")
@@ -467,50 +497,49 @@ def load_all_kindle_pages(
         elif text_hash == last_text_hash:
             duplicate = True
         if duplicate:
-            # A repeated page can mean the book ended, or it can mean the
-            # arrow key did not advance (for example because the reader is
-            # not open/focused). Only call it the end when Kindle's location
-            # is already at the end of the book.
-            near_end = previous_percent >= 98.0
+            near_end = False
             if (
                 loc["location"] is not None
                 and loc["total"] is not None
                 and loc["total"] > 0
             ):
-                near_end = near_end or (
-                    loc["location"] >= max(1, loc["total"] - 20)
-                )
-            if not step.get("cached"):
-                _kindle_page_path(clean, page).unlink(missing_ok=True)
-            state = _load_kindle_state(clean)
-            state.update(current_page=last_page, browser_page=last_page)
+                near_end = loc["location"] >= max(1, loc["total"] - 20)
             if not near_end:
-                _save_kindle_state(clean, state)
+                with _KINDLE_LOCK:
+                    state = _load_kindle_state(clean)
+                    state.update(
+                        current_page=last_page, browser_page=last_page
+                    )
+                    _save_kindle_state(clean, state)
                 raise RuntimeError(
                     "The Kindle page did not advance. Make sure the book is "
                     "open and signed in in Chrome, then try Load all "
                     "contents again."
                 )
-            state["percent"] = 100.0
-            state["complete"] = True
-            _save_kindle_state(clean, state)
+            _kindle_page_path(clean, page).unlink(missing_ok=True)
+            with _KINDLE_LOCK:
+                state = _load_kindle_state(clean)
+                state.update(current_page=last_page, browser_page=last_page)
+                state["percent"] = 100.0
+                state["complete"] = True
+                _save_kindle_state(clean, state)
             reached_end = True
             break
 
         last_page = page
         last_location = loc["location"]
         last_text_hash = text_hash
-        if loc["percent"] is not None:
-            previous_percent = float(loc["percent"])
         scanned += 1
+        with _KINDLE_LOCK:
+            state = _load_kindle_state(clean)
         progress(
             {
                 "asin": clean,
                 "page": page,
-                "cached": bool(step.get("cached")),
+                "cached": False,
                 "location": loc["location"],
                 "total": loc["total"],
-                "percent": previous_percent,
+                "percent": state["percent"],
                 "pages": scanned,
                 "cached_pages": _cached_kindle_page_count(clean),
             }
@@ -520,26 +549,23 @@ def load_all_kindle_pages(
             and loc["total"] is not None
             and loc["location"] >= loc["total"]
         ):
-            previous_percent = 100.0
             reached_end = True
             break
 
-    final_percent = 100.0 if reached_end else previous_percent
     with _KINDLE_LOCK:
         state = _load_kindle_state(clean)
-        state["percent"] = max(
-            float(state.get("percent") or 0.0), final_percent
-        )
         if reached_end:
             state["percent"] = 100.0
             state["complete"] = True
         _save_kindle_state(clean, state)
+        final_percent = float(state["percent"])
+        final_complete = bool(state.get("complete"))
     progress(
         {
             "asin": clean,
             "page": last_page,
-            "cached": True,
-            "percent": state["percent"],
+            "cached": False,
+            "percent": final_percent,
             "pages": scanned,
             "cached_pages": _cached_kindle_page_count(clean),
             "done": True,
@@ -552,8 +578,8 @@ def load_all_kindle_pages(
         "page": last_page,
         "pages": scanned,
         "cached_pages": _cached_kindle_page_count(clean),
-        "percent": state["percent"],
-        "complete": bool(state.get("complete")),
+        "percent": final_percent,
+        "complete": final_complete,
     }
 
 

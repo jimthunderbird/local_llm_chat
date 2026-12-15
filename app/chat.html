@@ -36907,12 +36907,12 @@ async function kindleCapturePage(direction) {
     kindleMetaEl.textContent =
       `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
     const words = Number(data.words) || text.split(/\s+/).length;
-    const pagePercent = Number(data.page_percent);
+    const loadedPercent = Number(data.percent);
     kindleSetStatus(
       `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
       + (data.cached ? " · cached" : "")
-      + (Number.isFinite(pagePercent)
-        ? ` · ${Math.round(pagePercent)}% of book`
+      + (Number.isFinite(loadedPercent)
+        ? ` · ${Math.round(loadedPercent)}% loaded`
         : "")
     );
     kindleContinueEl.hidden = true;
@@ -36964,8 +36964,15 @@ async function startKindleLoadAll() {
         done: (data) => {
           if (generation !== kindleGeneration) return;
           cachedPages = Number(data?.cached_pages) || cachedPages;
-          lastPercent = 100;
-          kindleSetProgress(true, 100, "100%");
+          const percent = Number(data?.percent);
+          if (Number.isFinite(percent)) {
+            lastPercent = Math.max(0, Math.min(100, percent));
+          }
+          kindleSetProgress(
+            true,
+            lastPercent,
+            `${Math.round(lastPercent)}%`
+          );
         },
         error: (data) => {
           if (generation !== kindleGeneration) return;

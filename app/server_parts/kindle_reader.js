@@ -424,7 +424,7 @@ async function main() {
     finish({ ok: true, status: "closed" });
     return;
   }
-  if (!screenshotPath && action !== "turn") {
+  if (!screenshotPath && action !== "turn" && action !== "navigate") {
     fail("Missing screenshot path");
     return;
   }
@@ -449,6 +449,7 @@ async function main() {
   const current = readState() || state;
   const mustNavigate =
     action === "open" ||
+    action === "navigate" ||
     String(current.asin || "") !== asin ||
     !/read\.amazon\.com/i.test(String(current.url || ""));
 
@@ -460,7 +461,7 @@ async function main() {
   }
 
   let pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
-  if (action === "open") {
+  if (action === "open" || action === "navigate") {
     finish({
       ok: true,
       status: pageState.login && !pageState.reader
