@@ -36775,6 +36775,7 @@ const kindleProgressFillEl = $("#kindle-progress-fill");
 const kindleProgressLabelEl = $("#kindle-progress-label");
 let kindleAsin = "";
 let kindleBusy = false;
+let kindleAtEnd = false;
 let kindleGeneration = 0;
 let kindleLoadController = null;
 
@@ -36782,12 +36783,16 @@ function kindleSetStatus(text) {
   if (kindleStatusEl) kindleStatusEl.textContent = String(text || "");
 }
 
-function kindleSetBusy(value) {
-  kindleBusy = Boolean(value);
+function kindleUpdateNavButtons() {
   if (kindlePrevEl) kindlePrevEl.disabled = kindleBusy;
-  if (kindleNextEl) kindleNextEl.disabled = kindleBusy;
+  if (kindleNextEl) kindleNextEl.disabled = kindleBusy || kindleAtEnd;
   if (kindleContinueEl) kindleContinueEl.disabled = kindleBusy;
   if (kindleLoadAllEl) kindleLoadAllEl.disabled = kindleBusy;
+}
+
+function kindleSetBusy(value) {
+  kindleBusy = Boolean(value);
+  kindleUpdateNavButtons();
 }
 
 function kindleSetProgress(visible, percent = 0, label = "") {
@@ -36841,6 +36846,8 @@ async function openKindleModal(rawAsin) {
   kindlePanelEl.hidden = false;
   kindleTitleEl.textContent = `Kindle · ${asin}`;
   kindleMetaEl.textContent = "";
+  kindleAtEnd = false;
+  kindleUpdateNavButtons();
   kindleTextEl.textContent = "Loading the cached Kindle page…";
   kindleTextEl.dataset.dictContext = "";
   kindleContinueEl.hidden = true;
@@ -36907,12 +36914,15 @@ function kindleRenderPage(data) {
     `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
   const words = Number(data.words) || text.split(/\s+/).length;
   const loadedPercent = Number(data.percent);
+  kindleAtEnd = Boolean(data.at_end);
+  kindleUpdateNavButtons();
   kindleSetStatus(
     `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
     + (data.cached ? " · cached" : "")
     + (Number.isFinite(loadedPercent)
       ? ` · ${Math.round(loadedPercent)}% loaded`
       : "")
+    + (kindleAtEnd ? " · end of book" : "")
   );
   kindleContinueEl.hidden = true;
   return true;
@@ -36920,6 +36930,10 @@ function kindleRenderPage(data) {
 
 async function kindleCapturePage(direction) {
   if (!kindleAsin || kindleBusy) return;
+  if (direction === "next" && kindleAtEnd) {
+    kindleSetStatus("End of book.");
+    return;
+  }
   const generation = kindleGeneration;
   kindleSetBusy(true);
   kindleSetStatus(
@@ -36941,6 +36955,14 @@ async function kindleCapturePage(direction) {
         + "Finish it in the Chrome window, then click Continue.";
       kindleSetStatus("Waiting for Amazon sign-in / mobile verification.");
       kindleContinueEl.hidden = false;
+      return;
+    }
+    if (data.status === "end") {
+      kindleAtEnd = true;
+      kindleUpdateNavButtons();
+      if (!kindleRenderPage(data)) {
+        kindleSetStatus("End of book.");
+      }
       return;
     }
     if (!kindleRenderPage(data)) {
@@ -37051,6 +37073,7 @@ function closeKindleModal() {
   kindleMetaEl.textContent = "";
   kindleSetStatus("");
   kindleContinueEl.hidden = true;
+  kindleAtEnd = false;
   kindleSetBusy(false);
   const closing = Boolean(kindleAsin);
   kindleAsin = "";

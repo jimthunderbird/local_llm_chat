@@ -53,8 +53,9 @@ spec {
     the persisted percentage to 0, and advances with real simulated
     Next-page (ArrowRight) clicks; cached pages are never used as a substitute
     for turning the browser
-  - the walk continues until Kindle's "Location N of M" indicator reaches the
-    end or a page no longer advances
+  - the walk stops as soon as the footer marks the last page (99% / near the
+    total location), before another next-page turn is attempted; a
+    non-advancing page far from the end still raises an error
   - each page goes through screenshot -> OCR -> cache, and the screenshot is
     deleted immediately after OCR
   - progress events stream from /api/kindle_load_all and drive a 0%..100%
@@ -65,6 +66,13 @@ spec {
     jumping to 100%; only a duplicate near the end is treated as completion
   - when the end is confirmed, the duplicate page is removed from the cache,
     the cursor returns to the real last page, and percent becomes 100%
+  end_of_book:
+  - the page footer's "Location N of M · P%" line is used for end detection;
+    a displayed percentage of 99% (or a location within 20 of the total, or a
+    computed percentage >= 98.5%) marks the last page
+  - on the last page the Next button and plain ArrowRight are disabled; the
+    backend also returns status "end" for a next-page request without turning
+    Chrome, and the modal says "End of book"
   page_turns:
   - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
     key events through Chrome DevTools, wait for the page animation, then
@@ -82,6 +90,12 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.detect_end_of_book (completed) {
+  when the footer text of the book had something like:
+  99% that means this page is the last page of the book, we should not let user go to the next page
+  apply this also to "Load all contents"
 }
 
 task.shortcut_for_scroll_up_and_down (completed) {
