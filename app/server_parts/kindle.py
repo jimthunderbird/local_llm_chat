@@ -243,7 +243,10 @@ def open_kindle_reader(asin: str) -> dict:
 
 
 def read_kindle_page(
-    asin: str, direction: str = "current", force_browser: bool = False
+    asin: str,
+    direction: str = "current",
+    force_browser: bool = False,
+    cached_only: bool = False,
 ) -> dict:
     """Return a cached Kindle page or capture/OCR it after moving the browser.
 
@@ -289,6 +292,17 @@ def read_kindle_page(
                 "total": page_loc["total"],
                 "text": cached,
                 "words": len(cached.split()),
+            }
+
+        if cached_only:
+            return {
+                "ok": True,
+                "status": "miss",
+                "asin": clean,
+                "page": target,
+                "cached": False,
+                "percent": state.get("percent", 0.0),
+                "complete": bool(state.get("complete")),
             }
 
         # Move the browser from its real page to the requested uncached page

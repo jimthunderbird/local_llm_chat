@@ -2302,6 +2302,7 @@ class HandlerCoreMixin:
             self._handle_kindle_page(
                 str(payload.get("asin") or ""),
                 str(payload.get("direction") or "current"),
+                cached_only=bool(payload.get("cached_only")),
             )
             return
         if parsed.path == "/api/kindle_close":

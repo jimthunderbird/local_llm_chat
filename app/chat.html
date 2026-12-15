@@ -36841,11 +36841,34 @@ async function openKindleModal(rawAsin) {
   kindlePanelEl.hidden = false;
   kindleTitleEl.textContent = `Kindle · ${asin}`;
   kindleMetaEl.textContent = "";
-  kindleTextEl.textContent = "Opening Kindle Cloud Reader in Chrome…";
+  kindleTextEl.textContent = "Loading the cached Kindle page…";
   kindleTextEl.dataset.dictContext = "";
   kindleContinueEl.hidden = true;
-  kindleSetStatus("Opening read.amazon.com in Chrome…");
+  kindleSetStatus("Reading the Kindle page cache…");
   kindleSetBusy(true);
+
+  // Cache first: show saved content immediately, even if Chrome is closed or
+  // Amazon is asking for sign-in again. No browser is touched on a cache hit.
+  try {
+    const cached = await kindleRequest("/api/kindle_page", {
+      asin,
+      direction: "current",
+      cached_only: true,
+    });
+    if (generation !== kindleGeneration) return;
+    if (cached.status === "ready" && kindleRenderPage(cached)) {
+      kindleSetBusy(false);
+      return;
+    }
+  } catch {
+    /* No usable cache; fall through to the browser path. */
+  } finally {
+    if (generation === kindleGeneration) kindleSetBusy(false);
+  }
+
+  kindleSetBusy(true);
+  kindleTextEl.textContent = "Opening Kindle Cloud Reader in Chrome…";
+  kindleSetStatus("Opening read.amazon.com in Chrome…");
   try {
     const data = await kindleRequest("/api/kindle_open", { asin });
     if (generation !== kindleGeneration) return;
@@ -36870,6 +36893,29 @@ async function openKindleModal(rawAsin) {
   } finally {
     if (generation === kindleGeneration) kindleSetBusy(false);
   }
+}
+
+function kindleRenderPage(data) {
+  const text = String(data?.text || "").trim();
+  if (!text) return false;
+  kindleTextEl.textContent = "";
+  kindleTextEl.dataset.dictContext = text;
+  kindleTextEl.appendChild(wordNodes(text, true));
+  kindleTextEl.scrollTop = 0;
+  const page = Number(data.page) || 0;
+  kindleMetaEl.textContent =
+    `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
+  const words = Number(data.words) || text.split(/\s+/).length;
+  const loadedPercent = Number(data.percent);
+  kindleSetStatus(
+    `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
+    + (data.cached ? " · cached" : "")
+    + (Number.isFinite(loadedPercent)
+      ? ` · ${Math.round(loadedPercent)}% loaded`
+      : "")
+  );
+  kindleContinueEl.hidden = true;
+  return true;
 }
 
 async function kindleCapturePage(direction) {
@@ -36897,25 +36943,9 @@ async function kindleCapturePage(direction) {
       kindleContinueEl.hidden = false;
       return;
     }
-    const text = String(data.text || "").trim();
-    if (!text) throw new Error("No text was recognized on the Kindle page.");
-    kindleTextEl.textContent = "";
-    kindleTextEl.dataset.dictContext = text;
-    kindleTextEl.appendChild(wordNodes(text, true));
-    kindleTextEl.scrollTop = 0;
-    const page = Number(data.page) || 0;
-    kindleMetaEl.textContent =
-      `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
-    const words = Number(data.words) || text.split(/\s+/).length;
-    const loadedPercent = Number(data.percent);
-    kindleSetStatus(
-      `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
-      + (data.cached ? " · cached" : "")
-      + (Number.isFinite(loadedPercent)
-        ? ` · ${Math.round(loadedPercent)}% loaded`
-        : "")
-    );
-    kindleContinueEl.hidden = true;
+    if (!kindleRenderPage(data)) {
+      throw new Error("No text was recognized on the Kindle page.");
+    }
   } catch (error) {
     if (generation !== kindleGeneration) return;
     kindleSetStatus(`Kindle error: ${error.message}`);

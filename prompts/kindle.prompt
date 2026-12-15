@@ -36,6 +36,10 @@ spec {
   - a cached page is returned instantly without touching Chrome or taking
     another screenshot; the browser is moved lazily only when an uncached page
     is requested, using as many arrow-key steps as needed to catch up
+  - opening the book modal first requests the current page with
+    cached_only=true and renders any saved page immediately, even when Chrome
+    is closed or Amazon wants sign-in again; the browser is only used when no
+    cache exists or an uncached page is requested
   - the status line and modal metadata show the current page and whether it
     came from cache
   load_all:
@@ -71,9 +75,13 @@ spec {
     responds while another window is in front
   endpoints:
   - POST /api/kindle_open {asin}
-  - POST /api/kindle_page {asin, direction: current|next|previous}
+  - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.bug (completed) {
+  currenlty for the book B0GBZ34PTG, it already has 86 pages of content, but the book modal does not seem to be loading the content from cache!  
 }
 
 task.bug.percentage_bug (completed) {

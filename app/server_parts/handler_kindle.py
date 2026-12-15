@@ -25,9 +25,13 @@ class HandlerKindleMixin:
             return
         self._send_json(result)
 
-    def _handle_kindle_page(self, asin: str, direction: str) -> None:
+    def _handle_kindle_page(
+        self, asin: str, direction: str, cached_only: bool = False
+    ) -> None:
         try:
-            result = read_kindle_page(asin, direction)
+            result = read_kindle_page(
+                asin, direction, cached_only=cached_only
+            )
         except ValueError as exc:
             self._send_error_json(str(exc), 400)
             return
