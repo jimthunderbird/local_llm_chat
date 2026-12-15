@@ -36831,9 +36831,14 @@ async function kindleCapturePage(direction) {
     kindleTextEl.dataset.dictContext = text;
     kindleTextEl.appendChild(wordNodes(text, true));
     kindleTextEl.scrollTop = 0;
-    kindleMetaEl.textContent = `ASIN ${data.asin || kindleAsin}`;
+    const page = Number(data.page) || 0;
+    kindleMetaEl.textContent =
+      `ASIN ${data.asin || kindleAsin}` + (page ? ` · page ${page}` : "");
     const words = Number(data.words) || text.split(/\s+/).length;
-    kindleSetStatus(`Page loaded · ${words.toLocaleString()} word(s)`);
+    kindleSetStatus(
+      `${page ? `Page ${page} · ` : ""}${words.toLocaleString()} word(s)`
+      + (data.cached ? " · cached" : "")
+    );
     kindleContinueEl.hidden = true;
   } catch (error) {
     if (generation !== kindleGeneration) return;

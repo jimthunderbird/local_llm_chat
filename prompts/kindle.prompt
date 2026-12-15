@@ -22,6 +22,15 @@ spec {
   - the largest visible reader/canvas area is screenshotted at 2x scale
   - Apple's Vision framework OCRs the PNG through app/server_parts/ocr_image.swift
   - the screenshot is deleted immediately after OCR, even on failure
+  cache:
+  - each fully loaded page is cached as text in
+    .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
+    tracking the current page cursor
+  - a cached page is returned without taking another screenshot; when
+    navigating, the browser is still turned with the arrow key so its position
+    stays in sync with the cached page cursor
+  - the status line and modal metadata show the current page and whether it
+    came from cache
   page_turns:
   - Previous / Next focus the reader and send trusted ArrowLeft / ArrowRight
     key events through Chrome DevTools, wait for the page animation, then
@@ -34,6 +43,11 @@ spec {
   - POST /api/kindle_open {asin}
   - POST /api/kindle_page {asin, direction: current|next|previous}
   - POST /api/kindle_close
+}
+
+task (completed) {
+  after one page is fully loaded, cache it in .chat/kindle/{asin}/ directory
+  if a page is already cached, load it from cache instead of doing another screenshot
 }
 
 task (completed) {

@@ -414,7 +414,7 @@ async function main() {
     finish({ ok: true, status: "closed" });
     return;
   }
-  if (!screenshotPath) {
+  if (!screenshotPath && action !== "turn") {
     fail("Missing screenshot path");
     return;
   }
@@ -485,6 +485,17 @@ async function main() {
       finish({ ok: true, status: "login_required", url: pageState.url });
       return;
     }
+  }
+
+  if (action === "turn") {
+    writeState({
+      ...(readState() || state),
+      asin,
+      url: pageState.url,
+      last_turn_at: Date.now(),
+    });
+    finish({ ok: true, status: "turned", url: pageState.url });
+    return;
   }
 
   const captured = await capturePage(send);
