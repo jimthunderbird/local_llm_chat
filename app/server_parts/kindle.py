@@ -406,27 +406,34 @@ def _cached_kindle_page_count(asin: str) -> int:
 def load_all_kindle_pages(
     asin: str, on_progress: Callable[[dict], None] | None = None
 ) -> dict:
-    """Walk from the current Kindle page to the end with real browser turns."""
+    """Reload the book from the beginning and walk to the end with real turns."""
     clean = normalize_kindle_asin(asin)
     progress = on_progress or (lambda _info: None)
 
     # Load all contents always starts by navigating the real browser to the
-    # book URL, then every page is produced by a simulated arrow-key turn.
-    navigation = _run_kindle_reader("navigate", clean, "current")
+    # book URL and jumping to the beginning through the table of contents.
+    # Every page is then produced by a simulated arrow-key turn.
+    navigation = _run_kindle_reader("restart", clean, "current")
     nav_screenshot = Path(str(navigation.pop("screenshot", "")))
     nav_screenshot.unlink(missing_ok=True)
     if navigation.get("status") == "login_required":
         return navigation
     with _KINDLE_LOCK:
+        # Reload from scratch: drop the previous page cache and reset the page
+        # cursor to the beginning reached through the table of contents.
+        cache_dir = _kindle_cache_dir(clean)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        for path in cache_dir.glob("page-*.txt"):
+            path.unlink(missing_ok=True)
         state = _load_kindle_state(clean)
-        # A new Load all run starts a fresh progress bar. Cached pages are
-        # still on disk, but every page in this run is produced by the real
-        # browser and the percentage again reflects this run's progress.
-        state["browser_page"] = state["current_page"]
-        state["percent"] = 0.0
-        state["location"] = 0
-        state["total"] = 0
-        state["complete"] = False
+        state.update(
+            current_page=1,
+            browser_page=1,
+            percent=0.0,
+            location=0,
+            total=0,
+            complete=False,
+        )
         _save_kindle_state(clean, state)
 
     last_location: int | None = None

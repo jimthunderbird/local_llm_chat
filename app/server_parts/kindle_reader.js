@@ -414,6 +414,65 @@ async function turnPages(send, count) {
   }
 }
 
+async function waitForTocItems(send, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ready = await evaluate(
+      send,
+      `Boolean(document.querySelector("button.toc-item-button"))`
+    );
+    if (ready) return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+async function goToBeginning(send) {
+  const hasTocItems = await evaluate(
+    send,
+    `Boolean(document.querySelector("button.toc-item-button"))`
+  );
+  if (!hasTocItems) {
+    const opened = await evaluate(
+      send,
+      `(() => {
+        const button = Array.from(document.querySelectorAll("ion-button"))
+          .find((element) => element.getAttribute("aria-label") === "Table of Contents");
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`
+    );
+    if (!opened) throw new Error("Could not open the Kindle table of contents");
+    if (!(await waitForTocItems(send))) {
+      throw new Error("The Kindle table of contents did not appear");
+    }
+  }
+  const clicked = await evaluate(
+    send,
+    `(() => {
+      const buttons = Array.from(document.querySelectorAll("button.toc-item-button"));
+      const target = buttons.find(
+        (button) => (button.getAttribute("aria-label") || "").trim() === "Title Page"
+      ) || buttons[0];
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`
+  );
+  if (!clicked) throw new Error("The Kindle table of contents has no entries");
+  await sleep(2800);
+  const escape = {
+    key: "Escape",
+    code: "Escape",
+    windowsVirtualKeyCode: 27,
+    nativeVirtualKeyCode: 27,
+  };
+  await send("Input.dispatchKeyEvent", { type: "keyDown", ...escape });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...escape });
+  await sleep(1200);
+}
+
 async function main() {
   if (!asin && action !== "close") {
     fail("Missing Kindle ASIN");
@@ -450,6 +509,7 @@ async function main() {
   const mustNavigate =
     action === "open" ||
     action === "navigate" ||
+    action === "restart" ||
     String(current.asin || "") !== asin ||
     !/read\.amazon\.com/i.test(String(current.url || ""));
 
@@ -461,7 +521,20 @@ async function main() {
   }
 
   let pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
-  if (action === "open" || action === "navigate") {
+  if (action === "open" || action === "navigate" || action === "restart") {
+    if (action === "restart") {
+      if (pageState.login && !pageState.reader) {
+        finish({
+          ok: true,
+          status: "login_required",
+          url: pageState.url,
+          title: pageState.title,
+        });
+        return;
+      }
+      await goToBeginning(send);
+      pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+    }
     finish({
       ok: true,
       status: pageState.login && !pageState.reader

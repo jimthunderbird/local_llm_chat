@@ -40,13 +40,17 @@ spec {
     came from cache
   load_all:
   - the modal header has a "Load all contents" button
-  - every run first uses browser simulation to navigate to
-    https://read.amazon.com/?asin=<asin_number>, then advances with real
-    simulated Next-page (ArrowRight) clicks; cached pages are never used as a
-    substitute for turning the browser
-  - the run resets the persisted percentage to 0, starts at the page shown
-    after navigation, and walks forward until Kindle's "Location N of M"
-    indicator reaches the end or a page no longer advances
+  - every run reloads from scratch regardless of cached content: it uses
+    browser simulation to navigate to
+    https://read.amazon.com/?asin=<asin_number>, opens the table of contents,
+    clicks the first entry (Title Page / beginning), and presses Escape to
+    close the table of contents
+  - it then deletes the old page-*.txt cache, resets the page cursor to 1 and
+    the persisted percentage to 0, and advances with real simulated
+    Next-page (ArrowRight) clicks; cached pages are never used as a substitute
+    for turning the browser
+  - the walk continues until Kindle's "Location N of M" indicator reaches the
+    end or a page no longer advances
   - each page goes through screenshot -> OCR -> cache, and the screenshot is
     deleted immediately after OCR
   - progress events stream from /api/kindle_load_all and drive a 0%..100%
@@ -70,6 +74,12 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.bug.percentage_bug (completed) {
+  when clicking on "Load all content":
+  - always assume that we need to reload the book from scratch, regardless of the content that's cached!!!
+  - right now it quickly jump to 100% even though only one page is loaded
 }
 
 task.bug.percentage_tracking (completed) {
