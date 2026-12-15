@@ -1,4 +1,8 @@
-simple_answer_model: ollama local model ornith-1.5:35b
+simple_answer_model: ollama local model qwen4:35b-a3b
+
+task (completed) {
+  update {simple_answer_model}
+}
 
 task (completed) {
   - please remove the word "OUTPUT" before the actual answer

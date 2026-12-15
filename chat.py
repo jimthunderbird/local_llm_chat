@@ -161,9 +161,9 @@ RESIDENT_MODELS = tuple(dict.fromkeys((CHAT_MODEL, ANSWER_MODEL)))
 CODING_MODEL = ANSWER_MODEL
 # Local model used by /ask for quick questions that do not use retrieval.
 # prompts/ask_command.prompt requires the declared simple_answer_model
-# (ornith-1.5:35b), so keep this separate from the smaller helper model.
+# (qwen4:35b-a3b), so keep this separate from the smaller helper model.
 SIMPLE_ANSWER_MODEL = os.environ.get(
-    "OLLAMA_SIMPLE_ANSWER_MODEL", "ornith-1.5:35b"
+    "OLLAMA_SIMPLE_ANSWER_MODEL", "qwen4:35b-a3b"
 )
 # Local model used to translate Simplified Chinese questions for retrieval.
 TRANSLATION_MODEL = LFM_MODEL
