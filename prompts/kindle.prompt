@@ -84,6 +84,12 @@ spec {
   - POST /api/kindle_load_all (server-sent progress events)
 }
 
+task.shortcut_for_scroll_up_and_down (completed) {
+  in the book modal:
+  - up arrow key should scroll the page up 
+  - down arrow key should scroll the page down 
+}
+
 task.shortcut_for_next_previous_page (completed) {
   in the book modal:
   - right arrow key will be the same as clicking on the next page button
