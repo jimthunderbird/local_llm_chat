@@ -223,6 +223,74 @@ def _write_cached_kindle_page(asin: str, page: int, text: str) -> None:
     )
 
 
+# OCR frequently mistakes Kindle's reader icons for CJK glyphs (贝, 仄, 悠, 〉,
+# ...) and renders ASCII punctuation as full-width forms. The raw cache keeps
+# exactly what OCR produced; this cleanup is applied only when page text is
+# served to the UI.
+KINDLE_CJK_RE = re.compile(
+    r"[\u2e80-\u2eff\u2f00-\u2fdf\u3000-\u303f\u3040-\u30ff"
+    r"\u3100-\u312f\u31a0-\u31bf\u3400-\u4dbf\u4e00-\u9fff"
+    r"\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]"
+)
+KINDLE_FULLWIDTH_TRANSLATION = str.maketrans(
+    {
+        **{chr(0xFF10 + i): chr(ord("0") + i) for i in range(10)},
+        **{chr(0xFF21 + i): chr(ord("A") + i) for i in range(26)},
+        **{chr(0xFF41 + i): chr(ord("a") + i) for i in range(26)},
+        "\uff08": "(",
+        "\uff09": ")",
+        "\uff1a": ":",
+        "\uff0c": ",",
+        "\uff0e": ".",
+        "\uff01": "!",
+        "\uff1f": "?",
+        "\uff1b": ";",
+        "\uff02": '"',
+        "\uff07": "'",
+        "\uff0d": "-",
+        "\uff0f": "/",
+        "\u3002": ".",
+    }
+)
+KINDLE_UI_LINE_RES = (
+    re.compile(r"kindle\s+library", re.IGNORECASE),
+    re.compile(r"^\s*learning\s+reading\s+speed\b", re.IGNORECASE),
+    re.compile(r"^\s*location\s+[\d,]+\s+of\s+[\d,]+\b", re.IGNORECASE),
+)
+
+
+def clean_kindle_page_text(text: str) -> str:
+    """Remove Kindle reader chrome and OCR'd CJK noise from page text.
+
+    The cached ``page-*.txt`` files are never modified; callers apply this to
+    the raw text they read from the cache before returning it to the UI.
+    """
+    lines: list[str] = []
+    after_back_to = False
+    for raw_line in str(text or "").splitlines():
+        line = (
+            raw_line.translate(KINDLE_FULLWIDTH_TRANSLATION)
+            .replace("\u3000", " ")
+        )
+        line = KINDLE_CJK_RE.sub("", line).strip()
+        if not line:
+            after_back_to = False
+            continue
+        if after_back_to and re.fullmatch(r"[\d,]+", line):
+            after_back_to = False
+            continue
+        after_back_to = False
+        if line.casefold() == "back to":
+            after_back_to = True
+            continue
+        if any(pattern.search(line) for pattern in KINDLE_UI_LINE_RES):
+            continue
+        if re.fullmatch(r"[\W_]+", line):
+            continue
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
 def open_kindle_reader(asin: str) -> dict:
     """Open/navigate Kindle Cloud Reader and report whether sign-in is needed."""
     clean = normalize_kindle_asin(asin)
@@ -280,6 +348,7 @@ def read_kindle_page(
                     state["percent"] = 100.0
                     state["complete"] = True
                     _save_kindle_state(clean, state)
+                    clean_text = clean_kindle_page_text(current_text)
                     return {
                         "ok": True,
                         "status": "end",
@@ -293,8 +362,8 @@ def read_kindle_page(
                         "page_percent": page_loc["percent"],
                         "location": page_loc["location"],
                         "total": page_loc["total"],
-                        "text": current_text,
-                        "words": len(current_text.split()),
+                        "text": clean_text,
+                        "words": len(clean_text.split()),
                     }
 
         cached = (
@@ -306,6 +375,7 @@ def read_kindle_page(
             page_loc = _record_kindle_progress(state, cached)
             state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
+            clean_text = clean_kindle_page_text(cached)
             return {
                 "ok": True,
                 "status": "ready",
@@ -319,8 +389,8 @@ def read_kindle_page(
                 "total": page_loc["total"],
                 "at_end": page_loc["at_end"],
                 "next_allowed": not page_loc["at_end"],
-                "text": cached,
-                "words": len(cached.split()),
+                "text": clean_text,
+                "words": len(clean_text.split()),
             }
 
         if cached_only:
@@ -361,6 +431,7 @@ def read_kindle_page(
             page_loc = _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
             _save_kindle_state(clean, state)
+            clean_text = clean_kindle_page_text(text)
             result.update(
                 ok=True,
                 status="ready",
@@ -374,8 +445,8 @@ def read_kindle_page(
                 total=page_loc["total"],
                 at_end=page_loc["at_end"],
                 next_allowed=not page_loc["at_end"],
-                text=text,
-                words=len(text.split()),
+                text=clean_text,
+                words=len(clean_text.split()),
             )
             return result
         finally:
@@ -670,6 +741,7 @@ __all__ = [
     "KINDLE_ASIN_RE",
     "KINDLE_DIR",
     "KINDLE_SCREENSHOT_DIR",
+    "clean_kindle_page_text",
     "close_kindle_reader",
     "normalize_kindle_asin",
     "open_kindle_reader",

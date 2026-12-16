@@ -22,6 +22,10 @@ spec {
   - the largest visible reader/canvas area is screenshotted at 2x scale
   - Apple's Vision framework OCRs the PNG through app/server_parts/ocr_image.swift
   - the screenshot is deleted immediately after OCR, even on failure
+  - before page text is returned to the modal it is cleaned without modifying
+    the raw cache: OCR'd CJK glyph noise and full-width punctuation are
+    removed/normalized, and Kindle chrome lines ("Back to", its trailing page
+    number, "Learning reading speed…", "Location N of M · P%") are dropped
   cache:
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
@@ -90,6 +94,19 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.bug.special_characters_detected (completed) {
+  before loading the book content:
+  - please filter out special chinese characters 
+  - please filter out patterns like:
+  ```
+  Back to
+  198
+  Learning reading speed...
+  Location 6 of 1229 • 0%
+  ```
+  - remember, DO NOT modify the raw cached content, the filter should happen after loading the raw cached content
 }
 
 task.detect_end_of_book (completed) {
