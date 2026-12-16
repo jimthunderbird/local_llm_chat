@@ -2,14 +2,18 @@
 
 The reader is driven in a real Chrome window through a small Node/DevTools
 script. Amazon's sign-in and mobile verification are completed by the user in
-that window; the server only opens the page, reports whether the reader is
-ready, screenshots the visible book page, OCRs it with Apple's Vision
-framework, and deletes the screenshot immediately afterwards. ArrowRight and
-ArrowLeft are sent through Chrome's trusted input events for page turns.
+that window; the server opens the page, copies the visible page text by
+simulating a top-left to bottom-right selection followed by Cmd+C, and caches
+that text. When the reader exposes no selectable text (for example a
+canvas-only renderer), it falls back to screenshotting the page, OCRing it
+with Apple's Vision framework, and deleting the screenshot immediately.
+ArrowRight and ArrowLeft are sent through Chrome's trusted input events for
+page turns.
 
-Each OCR'd page is cached as text under ``.chat/kindle/<ASIN>/``. A page that is
-already cached is returned without taking another screenshot; the browser is
-still turned so its position stays in sync with the cached page cursor.
+Each copied (or OCR-fallback) page is cached as text under
+``.chat/kindle/<ASIN>/``. A page that is already cached is returned without
+contacting Chrome; the browser is still turned so its position stays in sync
+with the cached page cursor.
 """
 
 from __future__ import annotations
@@ -375,7 +379,7 @@ def read_kindle_page(
     force_browser: bool = False,
     cached_only: bool = False,
 ) -> dict:
-    """Return a cached Kindle page or capture/OCR it after moving the browser.
+    """Return a cached Kindle page or copy/capture it from the browser.
 
     ``force_browser`` bypasses the cache and always drives Chrome one page in
     the requested direction. Load all contents uses it so every page is
@@ -474,17 +478,26 @@ def read_kindle_page(
             result = _run_kindle_reader(
                 "capture", clean, "current", steps=steps
             )
-            screenshot = Path(str(result.pop("screenshot", "")))
+            screenshot_value = str(result.pop("screenshot", "") or "")
+            screenshot = Path(screenshot_value) if screenshot_value else None
             if result.get("status") == "login_required":
                 result["asin"] = clean
                 return result
-            if not screenshot.is_file():
-                raise RuntimeError("The Kindle screenshot was not created")
-            text = _ocr_kindle_screenshot(screenshot)
+            text = str(result.pop("text", "") or "").strip()
+            if not text:
+                # Canvas-only readers expose no selectable text; keep the
+                # screenshot/OCR fallback for them.
+                if screenshot is None or not screenshot.is_file():
+                    raise RuntimeError(
+                        "The Kindle page text could not be copied and no "
+                        "screenshot was created"
+                    )
+                text = _ocr_kindle_screenshot(screenshot)
             if not text:
                 raise RuntimeError(
-                    "No text was recognized on the Kindle page. Make sure "
-                    "the book is open in the Chrome window and try again."
+                    "No text was copied or recognized on the Kindle page. "
+                    "Make sure the book is open in the Chrome window and try "
+                    "again."
                 )
             _write_cached_kindle_page(clean, target, text)
             page_loc = _record_kindle_progress(state, text)

@@ -19,18 +19,22 @@ spec {
     mobile number and complete verification in the Chrome window, then click
     Continue; the reader is not captured until the signed-in reader appears
   capture:
-  - the largest visible reader/canvas area is screenshotted at 2x scale
-  - Apple's Vision framework OCRs the PNG through app/server_parts/ocr_image.swift
-  - the screenshot is deleted immediately after OCR, even on failure
-  - Vision has no math model, so OCR text goes through a best-effort math
-    restoration on lines with a math signal: flattened superscripts become
-    ²/³, √, π, ±, natural log (logₑ) and ≈ are restored, and full-width
+  - primary path: for every page, simulate a mouse drag from the reader's top
+    left to its bottom right, copy the selection with Cmd+C, read the clipped
+    text, and paste it into the page cache
+  - fallback path for canvas-only readers with no selectable text: the largest
+    visible reader/canvas area is screenshotted at 2x scale, Apple's Vision
+    framework OCRs the PNG through app/server_parts/ocr_image.swift, and the
+    screenshot is deleted immediately after OCR, even on failure
+  - Vision has no math model, so OCR fallback text goes through a best-effort
+    math restoration on lines with a math signal: flattened superscripts
+    become ²/³, √, π, ±, natural log (logₑ) and ≈ are restored, and full-width
     operators are normalized so math notation survives
-  - before page text is returned to the modal it is cleaned without modifying
-    the raw cache: OCR'd CJK glyph noise and full-width punctuation are
-    removed/normalized, and Kindle chrome lines ("Back to"/"Backto", its
-    trailing page number, "Learning reading speed…", "Location N of M · P%",
-    and reader-toolbar OCR such as "=: Q Aa 0") are dropped
+  - before page text is returned to the modal it is cleaned: OCR'd CJK glyph
+    noise and full-width punctuation are removed/normalized, and Kindle chrome
+    lines ("Back to"/"Backto", its trailing page number, "Learning reading
+    speed…", "Location N of M · P%", and reader-toolbar OCR such as
+    "=: Q Aa 0") are dropped
   cache:
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
@@ -99,6 +103,14 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.refactor.copy_and_paste (completed) {
+  major refactor:
+  - for every single page, in the browser, simulate the following action:
+    - select the page content from top left to bottom right
+    - copy the text
+    - paste the copied text to the correspondingy cache
 }
 
 task.feature.preserve_math_symbols (completed) {
