@@ -125,7 +125,8 @@ spec {
   - POST /api/kindle_load_all (server-sent progress events)
   - GET /api/kindle_status?asin=<asin>
   - POST /api/kindle_learn {asin} (server-sent progress events)
-  - POST /api/kindle_chat {asin, question, reset}
+  - POST /api/kindle_chat {asin, question, reset, thread_id}
+  - GET /api/kindle_chat_history?asin=<asin>
   learn_chat:
   - the modal header has a Learn button that turns cached Kindle pages into
     paragraph trunks under .chat/kindle/trunks; progress is shown in the
@@ -136,6 +137,19 @@ spec {
   - Chat opens a scoped modal chat whose answers use only this learned book;
     the conversation is isolated from the main chat and questions/answers are
     saved under .chat/kindle/chat_history
+  - the chat modal has a left Questions column: each live conversation is one
+    thread, clicking a saved thread shows its question and answer turns, and
+    New Question clears the thread and starts a fresh one
+  - follow-up questions are appended to the current thread's follow_ups list
+    instead of creating a new question-list entry; selecting a saved thread
+    and asking a question continues that thread's conversation context
+}
+
+task.question_history (completed) {
+  learn from ./learn_git_repo.prompt spec:
+  - for each book modal, we should have the following features:
+    - question history
+    - follow up questions
 }
 
 task (completed) {

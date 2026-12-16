@@ -379,59 +379,103 @@ def kindle_chat_history_path(asin: str) -> Path:
     return KINDLE_CHAT_HISTORY_DIR / f"{book_id}.json"
 
 
-def load_kindle_chat_history(asin: str) -> list[dict]:
+def _new_kindle_thread_id() -> str:
+    return f"kthread_{uuid.uuid4().hex[:12]}"
+
+
+def _normalize_kindle_thread(raw: dict) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    question = " ".join(str(raw.get("question") or "").split())
+    answer = str(raw.get("answer") or "").strip()
+    if not question:
+        return None
+    timestamp = str(raw.get("timestamp") or "")
+    thread_id = str(raw.get("id") or "").strip()
+    if not thread_id:
+        digest = hashlib.sha1(
+            f"{timestamp}\n{question}".encode("utf-8")
+        ).hexdigest()[:12]
+        thread_id = f"kthread_{digest}"
+    follow_ups: list[dict] = []
+    for item in raw.get("follow_ups") or []:
+        if not isinstance(item, dict):
+            continue
+        follow_question = " ".join(
+            str(item.get("question") or "").split()
+        )
+        if not follow_question:
+            continue
+        follow_ups.append(
+            {
+                "question": follow_question,
+                "answer": str(item.get("answer") or "").strip(),
+                "timestamp": str(item.get("timestamp") or ""),
+            }
+        )
+    return {
+        "id": thread_id,
+        "question": question,
+        "answer": answer,
+        "timestamp": timestamp,
+        "updated_at": str(raw.get("updated_at") or timestamp),
+        "follow_ups": follow_ups,
+    }
+
+
+def load_kindle_chat_threads(asin: str) -> list[dict]:
+    """Return one book's saved question threads, newest first."""
     path = kindle_chat_history_path(asin)
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, json.JSONDecodeError):
         return []
-    entries = raw.get("entries") if isinstance(raw, dict) else raw
-    if not isinstance(entries, list):
-        return []
-    items: list[dict] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        question = " ".join(str(entry.get("question") or "").split())
-        answer = str(entry.get("answer") or "").strip()
-        if not question:
-            continue
-        items.append(
-            {
-                "question": question,
-                "answer": answer,
-                "timestamp": str(entry.get("timestamp") or ""),
-            }
-        )
-    items.sort(key=lambda item: item["timestamp"], reverse=True)
-    return items
-
-
-def append_kindle_chat_history(
-    asin: str, question: str, answer: str
-) -> list[dict]:
-    question = " ".join(str(question or "").split())
-    answer = str(answer or "").strip()
-    if not question or not answer:
-        return load_kindle_chat_history(asin)
-    clean_asin = normalize_kindle_asin(asin)
-    items = load_kindle_chat_history(clean_asin)
-    items.append(
-        {
-            "question": question,
-            "answer": answer,
-            "timestamp": datetime.now(timezone.utc).isoformat(
-                timespec="seconds"
-            ),
-        }
+    raw_threads = None
+    raw_entries = None
+    if isinstance(raw, dict):
+        raw_threads = raw.get("threads")
+        raw_entries = raw.get("entries")
+    elif isinstance(raw, list):
+        raw_entries = raw
+    threads: list[dict] = []
+    if isinstance(raw_threads, list):
+        for item in raw_threads:
+            thread = _normalize_kindle_thread(item)
+            if thread is not None:
+                threads.append(thread)
+    elif isinstance(raw_entries, list):
+        # Migrate the original flat question/answer entries into threads.
+        for item in raw_entries:
+            thread = _normalize_kindle_thread(item)
+            if thread is not None:
+                threads.append(thread)
+    threads.sort(
+        key=lambda item: item.get("updated_at") or item.get("timestamp") or "",
+        reverse=True,
     )
-    items.sort(key=lambda item: item["timestamp"], reverse=True)
-    items = items[:KINDLE_CHAT_HISTORY_LIMIT]
-    path = kindle_chat_history_path(clean_asin)
+    return threads
+
+
+def load_kindle_chat_history(asin: str) -> list[dict]:
+    return load_kindle_chat_threads(asin)
+
+
+def get_kindle_chat_thread(asin: str, thread_id: str) -> dict | None:
+    thread_id = str(thread_id or "").strip()
+    if not thread_id:
+        return None
+    for thread in load_kindle_chat_threads(asin):
+        if thread.get("id") == thread_id:
+            return thread
+    return None
+
+
+def _save_kindle_chat_threads(asin: str, threads: list[dict]) -> None:
+    path = kindle_chat_history_path(asin)
     payload = {
-        "id": kindle_book_id(clean_asin),
-        "asin": clean_asin,
-        "entries": items,
+        "id": kindle_book_id(asin),
+        "asin": normalize_kindle_asin(asin),
+        "threads": threads,
     }
     temporary = path.with_name(path.name + ".tmp")
     try:
@@ -442,7 +486,95 @@ def append_kindle_chat_history(
         temporary.replace(path)
     except OSError:
         pass
-    return items
+
+
+def append_kindle_chat_turn(
+    asin: str, question: str, answer: str, thread_id: str = ""
+) -> tuple[list[dict], str]:
+    """Append a first question or a follow-up to one Kindle chat thread."""
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    clean_asin = normalize_kindle_asin(asin)
+    threads = load_kindle_chat_threads(clean_asin)
+    if not question or not answer:
+        active = str(thread_id or "").strip()
+        return threads, active
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    target = None
+    for thread in threads:
+        if thread.get("id") == thread_id:
+            target = thread
+            break
+    if target is not None:
+        target.setdefault("follow_ups", []).append(
+            {"question": question, "answer": answer, "timestamp": now}
+        )
+        target["updated_at"] = now
+        active_id = str(target.get("id") or "")
+    else:
+        active_id = _new_kindle_thread_id()
+        threads.append(
+            {
+                "id": active_id,
+                "question": question,
+                "answer": answer,
+                "timestamp": now,
+                "updated_at": now,
+                "follow_ups": [],
+            }
+        )
+    threads.sort(
+        key=lambda item: item.get("updated_at") or item.get("timestamp") or "",
+        reverse=True,
+    )
+    threads = threads[:KINDLE_CHAT_HISTORY_LIMIT]
+    _save_kindle_chat_threads(clean_asin, threads)
+    return threads, active_id
+
+
+def append_kindle_chat_history(
+    asin: str, question: str, answer: str
+) -> list[dict]:
+    threads, _thread_id = append_kindle_chat_turn(asin, question, answer)
+    return threads
+
+
+def seed_kindle_chat_thread(session: ChatState, thread: dict) -> None:
+    """Load a saved thread's turns into a Kindle chat session."""
+    session.reset_conversation()
+    session.cache.clear()
+    session.latest_answer = None
+    session.latest_sources = []
+    session.latest_benchmark = None
+    turns: list[tuple[str, str]] = [
+        (str(thread.get("question") or ""), str(thread.get("answer") or ""))
+    ]
+    for follow_up in thread.get("follow_ups") or []:
+        if isinstance(follow_up, dict):
+            turns.append(
+                (
+                    str(follow_up.get("question") or ""),
+                    str(follow_up.get("answer") or ""),
+                )
+            )
+    for index, (question, answer) in enumerate(turns):
+        if not question:
+            continue
+        session.conversation.append(
+            {
+                "turn_id": index,
+                "question": question,
+                "resolved_question": question,
+                "answer": answer,
+                "engine": "",
+                "topic_entity": "",
+                "attempts": [],
+                "rewrite": {},
+            }
+        )
+    session.turn_seq = len(session.conversation)
+    session.conversation_revision += 1
+    session.kindle_thread_id = str(thread.get("id") or "")
 
 
 def forget_kindle_chat_state(asin: str) -> None:

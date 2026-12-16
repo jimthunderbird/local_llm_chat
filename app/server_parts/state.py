@@ -83,6 +83,7 @@ class ChatState:
         # Set on an isolated in-modal session for one learned Kindle book.
         self.kindle_asin: str | None = None
         self.kindle_title: str = ""
+        self.kindle_thread_id: str = ""
         self.pdf_name: str | None = None
         # Set on an isolated in-modal session for one learned git repository.
         self.git_repo_url: str | None = None

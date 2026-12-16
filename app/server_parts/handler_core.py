@@ -209,6 +209,11 @@ class HandlerCoreMixin:
             asin = (params.get("asin") or [""])[0]
             self._handle_kindle_status(asin)
             return
+        if path == "/api/kindle_chat_history":
+            params = parse_qs(parsed.query)
+            asin = (params.get("asin") or [""])[0]
+            self._handle_kindle_chat_history(asin)
+            return
         if path == "/api/learn_git_repo_context":
             params = parse_qs(parsed.query)
             url = (params.get("url") or [""])[0].strip()
@@ -2344,7 +2349,10 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing question", 400)
                 return
             self._handle_kindle_chat(
-                asin, question, reset=bool(payload.get("reset"))
+                asin,
+                question,
+                reset=bool(payload.get("reset")),
+                thread_id=str(payload.get("thread_id") or ""),
             )
             return
         if parsed.path == "/api/news_quick_summary":

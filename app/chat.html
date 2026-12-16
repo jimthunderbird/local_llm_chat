@@ -7461,7 +7461,7 @@
   }
   #kindle-chat-panel[hidden] { display: none; }
   .kindle-chat-card {
-    width: min(900px, 100%);
+    width: min(1120px, 100%);
     height: min(780px, 90vh);
     display: flex;
     flex-direction: column;
@@ -7471,7 +7471,62 @@
     box-shadow: 0 24px 80px rgba(0,0,0,.72);
     background: #0b131c;
   }
-  .kindle-chat-card .video-chat { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+  .kindle-chat-layout {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .kindle-chat-history {
+    flex: 0 0 250px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid #223344;
+    background: #0a121a;
+  }
+  .kindle-chat-history-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px;
+    border-bottom: 1px solid #223344;
+    color: var(--dim);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+  }
+  .kindle-chat-history-head span { flex: 1; }
+  #kindle-chat-new {
+    border: 1px solid #30465d;
+    background: #142334;
+    color: var(--accent-2);
+    border-radius: 5px;
+    padding: 3px 7px;
+    font-size: 10px;
+    cursor: pointer;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  #kindle-chat-new:hover { border-color: var(--accent-2); }
+  .kindle-chat-history-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px;
+  }
+  .kindle-chat-history-list .chat-history-item {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .kindle-chat-history-list .chat-history-question {
+    white-space: normal;
+    text-align: left;
+  }
+  .kindle-chat-card .video-chat { flex: 1; min-width: 0; min-height: 0; border: 0; border-radius: 0; }
   .kindle-chat-card .video-chat-messages {
     flex: 1;
     max-height: none;
@@ -7985,18 +8040,29 @@
 
 <div id="kindle-chat-panel" hidden>
   <div class="kindle-chat-card" role="dialog" aria-modal="true" aria-labelledby="kindle-chat-title">
-    <div class="video-chat">
-      <div class="video-chat-head">
-        <span id="kindle-chat-title" class="video-action-title">Chat about this Kindle book</span>
-        <button id="kindle-chat-close" type="button" title="Close chat">×</button>
-      </div>
-      <div id="kindle-chat-messages" class="video-chat-messages">
-        <div class="video-chat-empty">Ask a question and the answer will use only this learned Kindle book.</div>
-      </div>
-      <div class="video-chat-compose">
-        <textarea id="kindle-chat-input" rows="2"
-                  placeholder="Ask about this Kindle book… (Enter to send, Shift+Enter for a new line)"></textarea>
-        <button id="kindle-chat-send" type="button">Send</button>
+    <div class="kindle-chat-layout">
+      <aside id="kindle-chat-history" class="kindle-chat-history">
+        <div class="kindle-chat-history-head">
+          <span>Questions</span>
+          <button id="kindle-chat-new" type="button" title="Start a new thread">New Question</button>
+        </div>
+        <div id="kindle-chat-history-list" class="kindle-chat-history-list">
+          <div class="chat-history-empty">No saved questions yet.</div>
+        </div>
+      </aside>
+      <div class="video-chat">
+        <div class="video-chat-head">
+          <span id="kindle-chat-title" class="video-action-title">Chat about this Kindle book</span>
+          <button id="kindle-chat-close" type="button" title="Close chat">×</button>
+        </div>
+        <div id="kindle-chat-messages" class="video-chat-messages">
+          <div class="video-chat-empty">Ask a question and the answer will use only this learned Kindle book.</div>
+        </div>
+        <div class="video-chat-compose">
+          <textarea id="kindle-chat-input" rows="2"
+                    placeholder="Ask about this Kindle book… (Enter to send, Shift+Enter for a new line)"></textarea>
+          <button id="kindle-chat-send" type="button">Send</button>
+        </div>
       </div>
     </div>
   </div>
@@ -36860,6 +36926,8 @@ const kindleChatTitleEl = $("#kindle-chat-title");
 const kindleChatMessagesEl = $("#kindle-chat-messages");
 const kindleChatInputEl = $("#kindle-chat-input");
 const kindleChatSendEl = $("#kindle-chat-send");
+const kindleChatHistoryListEl = $("#kindle-chat-history-list");
+const kindleChatNewEl = $("#kindle-chat-new");
 let kindleAsin = "";
 let kindleTitleText = "";
 let kindleBusy = false;
@@ -36874,6 +36942,9 @@ let kindleChatController = null;
 let kindleChatBusy = false;
 let kindleChatGeneration = 0;
 let kindleChatFresh = true;
+let kindleChatThreadId = "";
+let kindleChatPreviewThreadId = "";
+let kindleChatHistoryItems = [];
 
 function kindleSetStatus(text) {
   if (kindleStatusEl) kindleStatusEl.textContent = String(text || "");
@@ -36997,6 +37068,116 @@ function kindleChatScrollToBottom() {
   }
 }
 
+function kindleChatRenderHistory() {
+  if (!kindleChatHistoryListEl) return;
+  kindleChatHistoryListEl.textContent = "";
+  if (!kindleChatHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent = "No saved questions yet.";
+    kindleChatHistoryListEl.appendChild(empty);
+    return;
+  }
+  for (const thread of kindleChatHistoryItems) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chat-history-item";
+    if (
+      thread.id === kindleChatThreadId
+      || thread.id === kindleChatPreviewThreadId
+    ) {
+      button.classList.add("is-active");
+    }
+    const question = document.createElement("span");
+    question.className = "chat-history-question";
+    question.textContent = String(thread.question || "(untitled question)");
+    button.appendChild(question);
+    const meta = document.createElement("span");
+    meta.className = "chat-history-time";
+    const followUps = Array.isArray(thread.follow_ups)
+      ? thread.follow_ups.length
+      : 0;
+    const stamp = formatPdfHistoryTime(thread.updated_at || thread.timestamp);
+    meta.textContent = [
+      stamp,
+      followUps ? `${followUps} follow-up${followUps === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" · ");
+    button.appendChild(meta);
+    button.addEventListener("click", () => showKindleChatThread(thread));
+    kindleChatHistoryListEl.appendChild(button);
+  }
+}
+
+async function loadKindleChatHistory() {
+  if (!kindleAsin) return;
+  try {
+    const response = await fetch(
+      `/api/kindle_chat_history?asin=${encodeURIComponent(kindleAsin)}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    kindleChatHistoryItems = Array.isArray(data?.items) ? data.items : [];
+    kindleChatRenderHistory();
+  } catch {
+    kindleChatHistoryItems = [];
+    kindleChatRenderHistory();
+  }
+}
+
+function kindleChatAppendSavedAnswer(text) {
+  const message = kindleChatAppendAssistant();
+  if (!message) return;
+  message.text = String(text || "");
+  message.thinking = false;
+  message.streaming = false;
+  message.renderPending = false;
+  kindleChatRenderMessage(message);
+}
+
+function showKindleChatThread(thread) {
+  if (!thread || kindleChatBusy) {
+    if (kindleChatBusy) toast("Wait for the current answer to finish.");
+    return;
+  }
+  kindleChatGeneration += 1;
+  if (kindleChatController) {
+    kindleChatController.abort();
+    kindleChatController = null;
+  }
+  kindleChatThreadId = String(thread.id || "");
+  kindleChatPreviewThreadId = kindleChatThreadId;
+  kindleChatFresh = false;
+  kindleChatClearMessages();
+  kindleChatAppendUser(String(thread.question || ""));
+  kindleChatAppendSavedAnswer(String(thread.answer || ""));
+  for (const followUp of thread.follow_ups || []) {
+    if (!followUp || typeof followUp !== "object") continue;
+    kindleChatAppendUser(String(followUp.question || ""));
+    kindleChatAppendSavedAnswer(String(followUp.answer || ""));
+  }
+  kindleChatRenderHistory();
+  kindleChatMessagesEl.scrollTop = 0;
+}
+
+function startNewKindleQuestion() {
+  if (kindleChatBusy) {
+    toast("Wait for the current answer to finish.");
+    return;
+  }
+  kindleChatGeneration += 1;
+  if (kindleChatController) {
+    kindleChatController.abort();
+    kindleChatController = null;
+  }
+  kindleChatThreadId = "";
+  kindleChatPreviewThreadId = "";
+  kindleChatFresh = true;
+  kindleChatClearMessages();
+  kindleChatRenderHistory();
+  kindleChatInputEl?.focus({ preventScroll: true });
+}
+
 function kindleChatResetMessages() {
   kindleChatGeneration += 1;
   if (kindleChatController) {
@@ -37005,9 +37186,13 @@ function kindleChatResetMessages() {
   }
   kindleChatBusy = false;
   kindleChatFresh = true;
+  kindleChatThreadId = "";
+  kindleChatPreviewThreadId = "";
+  kindleChatHistoryItems = [];
   if (kindleChatSendEl) kindleChatSendEl.disabled = false;
   if (kindleChatInputEl) kindleChatInputEl.value = "";
   kindleChatClearMessages();
+  kindleChatRenderHistory();
 }
 
 function kindleChatAppendUser(text) {
@@ -37081,6 +37266,7 @@ function openKindleChat() {
     kindleChatTitleEl.textContent =
       `Chat about ${kindleTitleText || kindleAsin}`;
   }
+  loadKindleChatHistory();
   kindleChatScrollToBottom();
   kindleChatInputEl?.focus({ preventScroll: true });
 }
@@ -37195,7 +37381,12 @@ function sendKindleChatMessage() {
   const isCurrent = () => generation === kindleChatGeneration;
   streamSSE(
     "/api/kindle_chat",
-    { asin: kindleAsin, question, reset },
+    {
+      asin: kindleAsin,
+      question,
+      reset,
+      thread_id: kindleChatThreadId,
+    },
     {
       delta: (data) => {
         if (!isCurrent()) return;
@@ -37208,6 +37399,18 @@ function sendKindleChatMessage() {
         message.text = "";
         message.error = "";
         scheduleKindleChatRender(message);
+      },
+      kindle_history: (data) => {
+        if (!isCurrent()) return;
+        kindleChatHistoryItems = Array.isArray(data?.items)
+          ? data.items
+          : kindleChatHistoryItems;
+        const activeThreadId = String(data?.thread_id || "");
+        if (activeThreadId) {
+          kindleChatThreadId = activeThreadId;
+          kindleChatPreviewThreadId = activeThreadId;
+        }
+        kindleChatRenderHistory();
       },
       error: (data) => {
         if (!isCurrent()) return;
@@ -37681,6 +37884,25 @@ kindlePrevEl.addEventListener("click", () => kindleCapturePage("previous"));
 kindleNextEl.addEventListener("click", () => kindleCapturePage("next"));
 kindleLoadAllEl.addEventListener("click", startKindleLoadAll);
 kindleLearnEl.addEventListener("click", startKindleLearn);
+kindleChatNewEl.addEventListener("click", startNewKindleQuestion);
+kindleChatHistoryListEl.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const buttons = Array.from(
+    kindleChatHistoryListEl.querySelectorAll(".chat-history-item")
+  );
+  if (!buttons.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  let index = buttons.indexOf(document.activeElement);
+  if (index < 0) {
+    index = 0;
+  } else {
+    const delta = event.key === "ArrowUp" ? -1 : 1;
+    index = Math.max(0, Math.min(buttons.length - 1, index + delta));
+  }
+  buttons[index].focus({ preventScroll: true });
+  buttons[index].click();
+});
 kindleChatInputEl.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();

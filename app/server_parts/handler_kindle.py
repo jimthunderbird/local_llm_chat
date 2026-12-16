@@ -13,10 +13,13 @@ from .kindle import (
     read_kindle_page,
 )
 from .kindlebook import (
-    append_kindle_chat_history,
+    append_kindle_chat_turn,
     get_kindle_chat_state,
+    get_kindle_chat_thread,
     kindle_book_status,
     learn_kindle_book,
+    load_kindle_chat_threads,
+    seed_kindle_chat_thread,
 )
 
 
@@ -84,8 +87,23 @@ class HandlerKindleMixin:
             except ClientDisconnected:
                 pass
 
+    def _handle_kindle_chat_history(self, asin: str) -> None:
+        try:
+            items = load_kindle_chat_threads(asin)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        except Exception as exc:
+            self._send_error_json(str(exc), 500)
+            return
+        self._send_json({"items": items})
+
     def _handle_kindle_chat(
-        self, asin: str, question: str, reset: bool = False
+        self,
+        asin: str,
+        question: str,
+        reset: bool = False,
+        thread_id: str = "",
     ) -> None:
         try:
             session = get_kindle_chat_state(asin)
@@ -102,12 +120,24 @@ class HandlerKindleMixin:
         self.state = session
         try:
             with session.lock:
-                if reset:
+                thread_id = str(thread_id or "").strip()
+                thread = (
+                    get_kindle_chat_thread(asin, thread_id)
+                    if thread_id
+                    else None
+                )
+                if thread_id and thread is None:
+                    thread_id = ""
+                if thread is not None:
+                    if session.kindle_thread_id != thread_id:
+                        seed_kindle_chat_thread(session, thread)
+                elif reset:
                     session.reset_conversation()
                     session.cache.clear()
                     session.latest_answer = None
                     session.latest_sources = []
                     session.latest_benchmark = None
+                    session.kindle_thread_id = ""
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
@@ -115,8 +145,16 @@ class HandlerKindleMixin:
                     answer = session.latest_answer
                     if answer:
                         try:
-                            append_kindle_chat_history(
-                                asin, question, answer
+                            items, active_thread_id = append_kindle_chat_turn(
+                                asin, question, answer, thread_id
+                            )
+                            session.kindle_thread_id = active_thread_id
+                            self._sse(
+                                "kindle_history",
+                                {
+                                    "items": items,
+                                    "thread_id": active_thread_id,
+                                },
                             )
                         except Exception:
                             pass
