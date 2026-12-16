@@ -123,6 +123,20 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+  - GET /api/kindle_status?asin=<asin>
+  - POST /api/kindle_learn {asin} (server-sent progress events)
+  - POST /api/kindle_chat {asin, question, reset}
+  learn_chat:
+  - the modal header has a Learn button that turns cached Kindle pages into
+    paragraph trunks under .chat/kindle/trunks; progress is shown in the
+    status line and the button becomes Chat when learning completes
+  - Chat opens a scoped modal chat whose answers use only this learned book;
+    the conversation is isolated from the main chat and questions/answers are
+    saved under .chat/kindle/chat_history
+}
+
+task (completed) {
+  learn from ./pdf_books.prompt, add a learn button allowing user to learn and chat about the book
 }
 
 task.beautify_content (completed) {

@@ -12,9 +12,138 @@ from .kindle import (
     open_kindle_reader,
     read_kindle_page,
 )
+from .kindlebook import (
+    append_kindle_chat_history,
+    get_kindle_chat_state,
+    kindle_book_status,
+    learn_kindle_book,
+)
 
 
 class HandlerKindleMixin:
+    def _handle_kindle_status(self, asin: str) -> None:
+        try:
+            self._send_json(kindle_book_status(asin))
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        except Exception as exc:
+            self._send_error_json(str(exc), 500)
+            return
+
+    def _handle_kindle_learn(self, asin: str) -> None:
+        try:
+            clean = normalize_kindle_asin(asin)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        self._begin_sse()
+        try:
+            status = kindle_book_status(clean)
+            self._sse(
+                "start",
+                {
+                    "asin": clean,
+                    "title": status.get("title") or clean,
+                    "pages": status.get("pages") or 0,
+                },
+            )
+
+            def progress(page: int, pages: int, paragraphs: int) -> None:
+                percent = round(100.0 * page / max(1, pages), 1)
+                self._sse(
+                    "progress",
+                    {
+                        "page": page,
+                        "pages": pages,
+                        "paragraphs": paragraphs,
+                        "percent": percent,
+                    },
+                )
+
+            meta = learn_kindle_book(clean, progress=progress)
+            self._sse(
+                "done",
+                {
+                    "asin": clean,
+                    "id": meta["id"],
+                    "title": meta["title"],
+                    "pages": meta["pages"],
+                    "paragraphs": meta["paragraphs"],
+                    "learned": True,
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse(
+                    "error", {"message": f"Kindle learning failed: {exc}"}
+                )
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
+    def _handle_kindle_chat(
+        self, asin: str, question: str, reset: bool = False
+    ) -> None:
+        try:
+            session = get_kindle_chat_state(asin)
+        except (RuntimeError, ValueError) as exc:
+            self._begin_sse()
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+            return
+
+        previous_state = self.state
+        self.state = session
+        try:
+            with session.lock:
+                if reset:
+                    session.reset_conversation()
+                    session.cache.clear()
+                    session.latest_answer = None
+                    session.latest_sources = []
+                    session.latest_benchmark = None
+                self._begin_sse()
+                try:
+                    self._sse("meta", session.snapshot())
+                    self._run_question(question)
+                    answer = session.latest_answer
+                    if answer:
+                        try:
+                            append_kindle_chat_history(
+                                asin, question, answer
+                            )
+                        except Exception:
+                            pass
+                    self._sse(
+                        "done",
+                        {
+                            "state": session.snapshot(),
+                            "benchmark": (
+                                chat.format_benchmark_line(
+                                    session.latest_benchmark
+                                )
+                                if session.latest_benchmark is not None
+                                else ""
+                            ),
+                        },
+                    )
+                except ClientDisconnected:
+                    pass
+                except Exception as exc:
+                    try:
+                        self._sse("error", {"message": str(exc)})
+                        self._sse("done", {"state": session.snapshot()})
+                    except ClientDisconnected:
+                        pass
+        finally:
+            self.state = previous_state
+
     def _handle_kindle_books(self) -> None:
         try:
             books = list_kindle_books()

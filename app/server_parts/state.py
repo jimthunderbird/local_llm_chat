@@ -80,6 +80,9 @@ class ChatState:
         self.transcript: str | None = None
         # Set on an isolated in-modal session for one learned news story.
         self.news_id: str | None = None
+        # Set on an isolated in-modal session for one learned Kindle book.
+        self.kindle_asin: str | None = None
+        self.kindle_title: str = ""
         self.pdf_name: str | None = None
         # Set on an isolated in-modal session for one learned git repository.
         self.git_repo_url: str | None = None
@@ -232,6 +235,7 @@ class ChatState:
             self.article_path is not None
             or self.transcript is not None
             or self.news_id is not None
+            or self.kindle_asin is not None
             or self.pdf_name is not None
             or self.git_repo_url is not None
         ):
@@ -892,6 +896,9 @@ class ChatState:
                     f"news {self.news_id!r}"
                     if self.news_id is not None
                     else (
+                        f"Kindle book {self.kindle_title or self.kindle_asin!r}"
+                        if self.kindle_asin is not None
+                        else (
                         f"PDF book {self.pdf_name!r}"
                         if self.pdf_name is not None
                         else (
@@ -903,11 +910,14 @@ class ChatState:
                                 else "global corpus (all learned trunks)"
                             )
                         )
+                        )
                     )
                     )
                 )
                 )
             ),
+            "kindle_asin": self.kindle_asin,
+            "kindle_title": self.kindle_title,
             "pdf_name": self.pdf_name,
             "git_repo": self.git_repo_url,
             "git_repo_title": self.git_repo_title,

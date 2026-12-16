@@ -1130,6 +1130,7 @@ class HandlerAskMixin:
                         )
                     elif (
                         state.news_id is not None
+                        or state.kindle_asin is not None
                         or state.transcript is not None
                         or state.pdf_name is not None
                         or state.git_repo_url is not None
@@ -1254,12 +1255,16 @@ class HandlerAskMixin:
                 f"git repository {state.git_repo_title or state.git_repo_url!r}"
                 if state.git_repo_url is not None
                 else (
+                f"Kindle book {state.kindle_title or state.kindle_asin!r}"
+                if state.kindle_asin is not None
+                else (
                 f"PDF book {state.pdf_name!r}"
                 if state.pdf_name is not None
                 else (
                     f"transcript {state.transcript!r}"
                     if state.transcript is not None
                     else "global corpus"
+                )
                 )
                 )
             )

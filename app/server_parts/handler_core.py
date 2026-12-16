@@ -204,6 +204,11 @@ class HandlerCoreMixin:
         if path == "/api/kindle_books":
             self._handle_kindle_books()
             return
+        if path == "/api/kindle_status":
+            params = parse_qs(parsed.query)
+            asin = (params.get("asin") or [""])[0]
+            self._handle_kindle_status(asin)
+            return
         if path == "/api/learn_git_repo_context":
             params = parse_qs(parsed.query)
             url = (params.get("url") or [""])[0].strip()
@@ -2319,6 +2324,28 @@ class HandlerCoreMixin:
             if payload is None:
                 return
             self._handle_kindle_load_all(str(payload.get("asin") or ""))
+            return
+        if parsed.path == "/api/kindle_learn":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_kindle_learn(str(payload.get("asin") or ""))
+            return
+        if parsed.path == "/api/kindle_chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            asin = str(payload.get("asin") or "").strip()
+            question = str(payload.get("question") or "").strip()
+            if not asin:
+                self._send_error_json("Missing Kindle ASIN", 400)
+                return
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_kindle_chat(
+                asin, question, reset=bool(payload.get("reset"))
+            )
             return
         if parsed.path == "/api/news_quick_summary":
             payload = self._read_json()

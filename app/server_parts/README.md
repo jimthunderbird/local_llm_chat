@@ -21,6 +21,8 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `podcast.py` | `/ai_news_podcast` planning | `ai_cohosted_podcast.prompt` |
 | `books.py` | `/write_a_book`, PDF books, Manning ebooks, PDF graphs | `write_a_book.prompt`, `pdf_books.prompt` |
 | `pdfbook.py` | PDF book trunk learning and scoped chat sessions | `pdf_books.prompt` |
+| `kindle.py` | Kindle Cloud Reader cache, OCR, page turns, and book list | `kindle.prompt` |
+| `kindlebook.py` | Kindle book trunk learning and scoped chat sessions | `kindle.prompt` |
 | `retrieval.py` | Corpus loading, news/article learning, chunk helpers | `chat_common.prompt`, `news.prompt` |
 | `tts.py` | Local text-to-speech cache and engines | `news.prompt` |
 | `stackoverflow.py` | Stack Overflow search and answers | `stackoverflow.prompt` |
@@ -61,6 +63,7 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `handler_directory.py` | Anthem and UnitedHealthcare requests | `anthem_bluecross.prompt`, `united_healthcare.prompt` |
 | `handler_research.py` | Deep research and news research requests | `deep_research_mode.prompt`, `research_with_the_news.prompt` |
 | `handler_books.py` | Book and PDF requests | `write_a_book.prompt`, `pdf_books.prompt` |
+| `handler_kindle.py` | Kindle open/page/learn/chat requests | `kindle.prompt` |
 | `handler_youtube.py` | YouTube, transcript, and learn requests | `youtube.prompt` |
 | `handler_commands_a.py` | News, docs, travel, map commands | `news.prompt`, `map.prompt`, `game.prompt`, `stackoverflow.prompt`, `wikivoyage.prompt` |
 | `handler_commands_b.py` | Reddit, finance, library, podcast commands | `reddit.prompt`, `stock.prompt`, `robinhood.prompt`, `zillow.prompt`, `project_gutenberg.prompt`, `openlibrary.prompt`, `internet_archive.prompt`, `ai_cohosted_podcast.prompt` |
