@@ -14,6 +14,8 @@ from .kindle import (
 )
 from .kindlebook import (
     append_kindle_chat_turn,
+    delete_kindle_chat_threads,
+    forget_kindle_chat_threads,
     get_kindle_chat_state,
     get_kindle_chat_thread,
     kindle_book_status,
@@ -97,6 +99,20 @@ class HandlerKindleMixin:
             self._send_error_json(str(exc), 500)
             return
         self._send_json({"items": items})
+
+    def _handle_kindle_chat_history_delete(
+        self, asin: str, thread_ids: list[str]
+    ) -> None:
+        try:
+            removed = delete_kindle_chat_threads(asin, thread_ids)
+            forget_kindle_chat_threads(asin, thread_ids)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 400)
+            return
+        except Exception as exc:
+            self._send_error_json(str(exc), 500)
+            return
+        self._send_json({"removed": removed})
 
     def _handle_kindle_chat(
         self,

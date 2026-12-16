@@ -539,6 +539,54 @@ def append_kindle_chat_history(
     return threads
 
 
+def delete_kindle_chat_threads(asin: str, thread_ids) -> int:
+    """Delete saved Kindle question threads by id and return the count."""
+    clean_asin = normalize_kindle_asin(asin)
+    selected = {
+        str(value or "").strip()
+        for value in (thread_ids or [])
+        if str(value or "").strip()
+    }
+    if not selected:
+        return 0
+    threads = load_kindle_chat_threads(clean_asin)
+    remaining = [
+        thread for thread in threads if str(thread.get("id") or "") not in selected
+    ]
+    removed = len(threads) - len(remaining)
+    if removed:
+        _save_kindle_chat_threads(clean_asin, remaining)
+    return removed
+
+
+def forget_kindle_chat_threads(asin: str, thread_ids) -> None:
+    """Drop the active Kindle conversation when its thread was deleted."""
+    selected = {
+        str(value or "").strip()
+        for value in (thread_ids or [])
+        if str(value or "").strip()
+    }
+    if not selected:
+        return
+    try:
+        book_id = kindle_book_id(asin)
+    except ValueError:
+        return
+    with KINDLE_CHAT_LOCK:
+        session = KINDLE_CHAT_STATES.get(book_id)
+        if session is None:
+            return
+        with session.lock:
+            if str(getattr(session, "kindle_thread_id", "")) not in selected:
+                return
+            session.reset_conversation()
+            session.cache.clear()
+            session.latest_answer = None
+            session.latest_sources = []
+            session.latest_benchmark = None
+            session.kindle_thread_id = ""
+
+
 def seed_kindle_chat_thread(session: ChatState, thread: dict) -> None:
     """Load a saved thread's turns into a Kindle chat session."""
     session.reset_conversation()

@@ -7516,10 +7516,6 @@
   }
   .kindle-chat-history-list .chat-history-item {
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
     margin-bottom: 6px;
   }
   .kindle-chat-history-list .chat-history-question {
@@ -36945,6 +36941,7 @@ let kindleChatFresh = true;
 let kindleChatThreadId = "";
 let kindleChatPreviewThreadId = "";
 let kindleChatHistoryItems = [];
+let kindleChatSelectedIds = new Set();
 
 function kindleSetStatus(text) {
   if (kindleStatusEl) kindleStatusEl.textContent = String(text || "");
@@ -37071,6 +37068,14 @@ function kindleChatScrollToBottom() {
 function kindleChatRenderHistory() {
   if (!kindleChatHistoryListEl) return;
   kindleChatHistoryListEl.textContent = "";
+  const selectableIds = new Set(
+    kindleChatHistoryItems
+      .map((thread) => String(thread?.id || ""))
+      .filter(Boolean)
+  );
+  for (const id of Array.from(kindleChatSelectedIds)) {
+    if (!selectableIds.has(id)) kindleChatSelectedIds.delete(id);
+  }
   if (!kindleChatHistoryItems.length) {
     const empty = document.createElement("div");
     empty.className = "chat-history-empty";
@@ -37078,20 +37083,78 @@ function kindleChatRenderHistory() {
     kindleChatHistoryListEl.appendChild(empty);
     return;
   }
-  for (const thread of kindleChatHistoryItems) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "chat-history-item";
-    if (
-      thread.id === kindleChatThreadId
-      || thread.id === kindleChatPreviewThreadId
-    ) {
-      button.classList.add("is-active");
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      kindleChatSelectedIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    kindleChatSelectedIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0 || kindleChatBusy;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) kindleChatSelectedIds.add(id);
+      else kindleChatSelectedIds.delete(id);
     }
+    kindleChatRenderHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = kindleChatBusy || kindleChatSelectedIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeKindleChatHistoryItems(
+      Array.from(kindleChatSelectedIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  kindleChatHistoryListEl.appendChild(toolbar);
+
+  for (const thread of kindleChatHistoryItems) {
+    const id = String(thread.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = kindleChatSelectedIds.has(id);
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${thread.question || "saved question"}`
+      );
+      checkbox.disabled = kindleChatBusy;
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) kindleChatSelectedIds.add(id);
+        else kindleChatSelectedIds.delete(id);
+        kindleChatRenderHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
     const question = document.createElement("span");
     question.className = "chat-history-question";
     question.textContent = String(thread.question || "(untitled question)");
-    button.appendChild(question);
+    open.appendChild(question);
     const meta = document.createElement("span");
     meta.className = "chat-history-time";
     const followUps = Array.isArray(thread.follow_ups)
@@ -37102,9 +37165,76 @@ function kindleChatRenderHistory() {
       stamp,
       followUps ? `${followUps} follow-up${followUps === 1 ? "" : "s"}` : "",
     ].filter(Boolean).join(" · ");
-    button.appendChild(meta);
-    button.addEventListener("click", () => showKindleChatThread(thread));
-    kindleChatHistoryListEl.appendChild(button);
+    open.appendChild(meta);
+    open.addEventListener("click", () => showKindleChatThread(thread));
+    main.appendChild(open);
+    if (id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved question";
+      deleteBtn.disabled = kindleChatBusy;
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeKindleChatHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
+    if (
+      id === kindleChatThreadId
+      || id === kindleChatPreviewThreadId
+    ) {
+      row.classList.add("is-active");
+    }
+    kindleChatHistoryListEl.appendChild(row);
+  }
+}
+
+async function removeKindleChatHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length || !kindleAsin || kindleChatBusy) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved question${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/kindle_chat_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asin: kindleAsin, ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    const removedActive = selected.includes(kindleChatThreadId)
+      || selected.includes(kindleChatPreviewThreadId);
+    if (removedActive) {
+      kindleChatThreadId = "";
+      kindleChatPreviewThreadId = "";
+      kindleChatFresh = true;
+      kindleChatClearMessages();
+    }
+    for (const id of selected) kindleChatSelectedIds.delete(id);
+    await loadKindleChatHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(
+      `Removed ${removed} saved question${removed === 1 ? "" : "s"}.`
+    );
+  } catch (error) {
+    toast(`Could not remove history: ${error?.message || String(error)}`);
+    kindleChatRenderHistory();
   }
 }
 
@@ -37189,6 +37319,7 @@ function kindleChatResetMessages() {
   kindleChatThreadId = "";
   kindleChatPreviewThreadId = "";
   kindleChatHistoryItems = [];
+  kindleChatSelectedIds.clear();
   if (kindleChatSendEl) kindleChatSendEl.disabled = false;
   if (kindleChatInputEl) kindleChatInputEl.value = "";
   kindleChatClearMessages();
@@ -37888,7 +38019,7 @@ kindleChatNewEl.addEventListener("click", startNewKindleQuestion);
 kindleChatHistoryListEl.addEventListener("keydown", (event) => {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   const buttons = Array.from(
-    kindleChatHistoryListEl.querySelectorAll(".chat-history-item")
+    kindleChatHistoryListEl.querySelectorAll(".rust-history-open")
   );
   if (!buttons.length) return;
   event.preventDefault();

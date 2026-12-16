@@ -2355,6 +2355,22 @@ class HandlerCoreMixin:
                 thread_id=str(payload.get("thread_id") or ""),
             )
             return
+        if parsed.path == "/api/kindle_chat_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            asin = str(payload.get("asin") or "").strip()
+            ids = payload.get("ids")
+            if not asin:
+                self._send_error_json("Missing Kindle ASIN", 400)
+                return
+            if not isinstance(ids, list):
+                self._send_error_json("Missing thread ids", 400)
+                return
+            self._handle_kindle_chat_history_delete(
+                asin, [str(value) for value in ids]
+            )
+            return
         if parsed.path == "/api/news_quick_summary":
             payload = self._read_json()
             if payload is None:
