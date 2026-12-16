@@ -14,6 +14,10 @@ spec {
   browser:
   - a small Node/DevTools script drives a visible Chrome window with a
     dedicated persistent profile under .chat/kindle/screens
+  - before every launch and close, any Chrome/Helper process using that
+    profile is terminated and stale SingletonLock/SingletonSocket/
+    SingletonCookie files are removed, so a crashed or interrupted run cannot
+    leave the profile locked and crash the next launch
   - opening navigates to https://read.amazon.com/?asin=<asin_number>
   - when Amazon redirects to sign-in, the modal asks the user to enter the
     mobile number and complete verification in the Chrome window, then click
@@ -108,6 +112,10 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.bug.chrome_crash (completed) {
+  when loading /kindle B0GBZ34PTG, chrome seems to be crashing
 }
 
 task.refactor.all_pages_in_word_doc (completed) {

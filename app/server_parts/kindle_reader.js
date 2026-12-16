@@ -15,7 +15,7 @@
  */
 "use strict";
 
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
@@ -27,7 +27,7 @@ const screenshotPath = String(process.argv[5] || "").trim();
 const steps = Math.trunc(Number(process.argv[6] || 0)) || 0;
 
 const storageRoot = screenshotPath
-  ? path.dirname(screenshotPath)
+  ? path.resolve(path.dirname(screenshotPath))
   : path.resolve(process.cwd(), ".chat", "kindle");
 const profileDir = path.join(storageRoot, "chrome-profile");
 const statePath = path.join(storageRoot, "chrome-state.json");
@@ -81,21 +81,80 @@ function removeState() {
   }
 }
 
+function chromePidsForProfile() {
+  try {
+    const output = execFileSync("ps", ["-axo", "pid=,command="], {
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    const needle = `--user-data-dir=${profileDir}`;
+    const pids = new Set();
+    for (const line of output.split("\n")) {
+      const match = line.trim().match(/^(\d+)\s+(.*)$/);
+      if (!match) continue;
+      if (!match[2].includes(needle)) continue;
+      pids.add(Number(match[1]));
+    }
+    return [...pids];
+  } catch {
+    return [];
+  }
+}
+
+function killProfileChrome() {
+  // A previous run can leave its Chrome process (or helpers) alive while the
+  // state file is gone. Starting another Chrome against the same profile then
+  // fails or crashes, so clean up every process using this profile first.
+  const pids = chromePidsForProfile();
+  if (pids.length) {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGTERM");
+      } catch {
+        /* already exited */
+      }
+    }
+    try {
+      execFileSync("sleep", ["0.6"]);
+    } catch {
+      /* best effort */
+    }
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already exited */
+      }
+    }
+  }
+  // Chrome can leave these behind even after its process exits; a stale lock
+  // makes the next launch fail. Remove them whether or not a process matched.
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    try {
+      fs.unlinkSync(path.join(profileDir, name));
+    } catch {
+      /* not present */
+    }
+  }
+}
+
 function stopChrome(state) {
   const pid = Number(state?.pid || 0);
-  if (!pid) return;
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    /* already exited */
-  }
-  setTimeout(() => {
+  if (pid) {
     try {
-      process.kill(pid, "SIGKILL");
+      process.kill(pid, "SIGTERM");
     } catch {
       /* already exited */
     }
-  }, 800).unref();
+    setTimeout(() => {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already exited */
+      }
+    }, 800).unref();
+  }
+  killProfileChrome();
   removeState();
 }
 
@@ -125,6 +184,7 @@ async function findFreePort() {
 
 async function startChrome() {
   if (!chromePath) throw new Error("Google Chrome was not found");
+  killProfileChrome();
   const port = await findFreePort();
   if (!port) throw new Error("Could not allocate a Chrome debugging port");
   const child = spawn(
