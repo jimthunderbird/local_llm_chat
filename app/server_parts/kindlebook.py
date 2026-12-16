@@ -18,6 +18,20 @@ KINDLE_CHAT_HISTORY_DIR = KINDLE_DIR / "chat_history"
 KINDLE_CHAT_HISTORY_LIMIT = 500
 KINDLE_LEARN_VERSION = 1
 KINDLE_BOOK_STATE_LIMIT = 3
+KINDLE_BACK_MATTER_HEADINGS = {
+    "about the author",
+    "acknowledgments",
+    "appendix",
+    "bibliography",
+    "copyright",
+    "copyright page",
+    "glossary",
+    "index",
+    "notes",
+    "references",
+    "table of contents",
+    "title page",
+}
 
 _KINDLE_LEARN_LOCKS: dict[str, threading.Lock] = {}
 _KINDLE_LEARN_LOCKS_LOCK = threading.Lock()
@@ -69,6 +83,25 @@ def _join_kindle_lines(lines: list[str]) -> str:
         else:
             result += " " + line
     return result
+
+
+def _is_kindle_back_matter_page(text: str, title: str) -> bool:
+    """Whether a page starts a notes/bibliography/index-style section."""
+    title_key = " ".join(str(title or "").split()).casefold().rstrip(":.")
+    checked = 0
+    for raw_line in str(text or "").splitlines():
+        line = " ".join(raw_line.split()).strip()
+        if not line:
+            continue
+        key = line.casefold().rstrip(":.").strip()
+        if title_key and key == title_key:
+            continue
+        checked += 1
+        if key in KINDLE_BACK_MATTER_HEADINGS:
+            return True
+        if checked >= 6:
+            break
+    return False
 
 
 def _kindle_page_paragraphs(text: str, title: str) -> list[str]:
@@ -200,6 +233,15 @@ def learn_kindle_book(asin: str, progress=None) -> dict:
         index = 0
         total = len(pages)
         for ordinal, (page_number, text) in enumerate(pages, start=1):
+            if (
+                ordinal > max(3, total * 0.5)
+                and _is_kindle_back_matter_page(text, title)
+            ):
+                # Notes/bibliography/index at the end of a book are not part
+                # of the book's argument. Keeping them makes a generic
+                # question such as "what is this book about?" retrieve other
+                # books' titles from the bibliography instead of this book.
+                break
             for paragraph in _kindle_page_paragraphs(text, title):
                 paragraph = " ".join(str(paragraph).split())
                 if len(paragraph) < 20:

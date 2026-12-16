@@ -130,9 +130,19 @@ spec {
   - the modal header has a Learn button that turns cached Kindle pages into
     paragraph trunks under .chat/kindle/trunks; progress is shown in the
     status line and the button becomes Chat when learning completes
+  - trailing notes, bibliography, index, and other back-matter pages are
+    skipped during learning so a generic question such as "what is this book
+    about?" retrieves this book's argument instead of citations to other books
   - Chat opens a scoped modal chat whose answers use only this learned book;
     the conversation is isolated from the main chat and questions/answers are
     saved under .chat/kindle/chat_history
+}
+
+task (completed) {
+  when chatting on the book B0GBZ34PTG:
+  question: what is this book about?
+  the answer shows unexpected results from other books?
+  please fix it! the answer should be produced strictly from the current books that open!
 }
 
 task (completed) {
