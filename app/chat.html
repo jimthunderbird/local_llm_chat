@@ -7399,12 +7399,28 @@
     min-height: 0;
     overflow: auto;
     margin: 0;
-    padding: 20px 26px;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font: 15px/1.7 Georgia, "Times New Roman", serif;
+    padding: 20px;
+    width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    font: 16px/1.75 Georgia, "Times New Roman", serif;
     color: #dbe6f2;
     background: #0e1620;
+    text-align: justify;
+  }
+  #kindle-text .kindle-paragraph {
+    width: 100%;
+    max-width: none;
+    margin: 0 0 1em;
+  }
+  #kindle-text .kindle-paragraph:last-child { margin-bottom: 0; }
+  #kindle-text .kindle-heading {
+    margin: 0 0 .8em;
+    font-weight: 700;
+    letter-spacing: .02em;
+    text-align: left;
   }
   .kindle-nav {
     display: flex;
@@ -7921,7 +7937,7 @@
       <div class="kindle-progress-track"><div id="kindle-progress-fill"></div></div>
       <span id="kindle-progress-label">0%</span>
     </div>
-    <pre id="kindle-text" tabindex="0">Loading Kindle page…</pre>
+    <div id="kindle-text" tabindex="0">Loading Kindle page…</div>
     <div class="kindle-nav">
       <button id="kindle-prev" type="button">Previous</button>
       <span id="kindle-page-note">Kindle Cloud Reader</span>
@@ -36958,12 +36974,114 @@ async function openKindleModal(rawAsin) {
   }
 }
 
+function kindleIsHeadingLine(line) {
+  const value = String(line || "").trim();
+  if (!value) return false;
+  const letters = value.replace(/[^A-Za-z]/g, "");
+  if (!letters) return false;
+  if (/^[0-9]{1,4}$/.test(value)) return true;
+  return value.length <= 60 && letters === letters.toUpperCase();
+}
+
+function kindleJoinLines(lines) {
+  let result = "";
+  for (const line of lines) {
+    if (!result) {
+      result = line;
+    } else if (/[-–—]$/.test(result)) {
+      result += line;
+    } else {
+      result += ` ${line}`;
+    }
+  }
+  return result;
+}
+
+/*
+ * Reflow a Kindle page into readable, full-width paragraphs. OCR page text
+ * has hard line breaks but no paragraph marks, so use the page's own line
+ * widths: a sentence-ending line that is noticeably shorter than the body's
+ * normal line length ends a paragraph. Blank lines, when present, are always
+ * respected, and short all-caps lines are kept as headings.
+ */
+function kindlePageParagraphs(text) {
+  const rawLines = String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trim());
+  const paragraphs = [];
+  const push = (lines, heading = false) => {
+    if (!lines.length) return;
+    paragraphs.push({ text: kindleJoinLines(lines), heading });
+  };
+
+  if (rawLines.some((line) => !line)) {
+    let current = [];
+    for (const line of rawLines) {
+      if (!line) {
+        push(current);
+        current = [];
+        continue;
+      }
+      current.push(line);
+    }
+    push(current);
+    return paragraphs;
+  }
+
+  const lines = rawLines.filter(Boolean);
+  if (!lines.length) return paragraphs;
+  const headings = lines.map(kindleIsHeadingLine);
+  const bodyLengths = lines
+    .filter((_, index) => !headings[index])
+    .map((line) => line.length)
+    .sort((a, b) => a - b);
+  const fullWidth = bodyLengths.length
+    ? bodyLengths[Math.floor(bodyLengths.length * 0.75)]
+    : 0;
+
+  let current = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (headings[index]) {
+      push(current);
+      current = [];
+      push([line], true);
+      continue;
+    }
+    current.push(line);
+    const next = lines[index + 1];
+    if (!next) break;
+    if (headings[index + 1]) {
+      push(current);
+      current = [];
+      continue;
+    }
+    const endsSentence = /[.!?…]["'”’)\]]?$/.test(line);
+    const shortLine = fullWidth > 0 && line.length < fullWidth - 5;
+    if (endsSentence && shortLine) {
+      push(current);
+      current = [];
+    }
+  }
+  push(current);
+  return paragraphs;
+}
+
 function kindleRenderPage(data) {
   const text = String(data?.text || "").trim();
   if (!text) return false;
   kindleTextEl.textContent = "";
   kindleTextEl.dataset.dictContext = text;
-  kindleTextEl.appendChild(wordNodes(text, true));
+  const paragraphs = kindlePageParagraphs(text);
+  for (const paragraph of paragraphs) {
+    const paragraphEl = document.createElement("p");
+    paragraphEl.className = paragraph.heading
+      ? "kindle-paragraph kindle-heading"
+      : "kindle-paragraph";
+    paragraphEl.appendChild(wordNodes(paragraph.text, true));
+    kindleTextEl.appendChild(paragraphEl);
+  }
   kindleTextEl.scrollTop = 0;
   const page = Number(data.page) || 0;
   kindleMetaEl.textContent =

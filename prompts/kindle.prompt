@@ -11,6 +11,9 @@ spec {
   - the page text is rendered as clickable dictionary words; clicking a word
     opens the same streaming /dict popup as the main answer, using the page
     text as context
+  - page text is reflowed into full-width paragraphs with a 20px inset: OCR
+    line wraps are joined, short all-caps lines remain headings, and paragraph
+    breaks are inferred from short sentence-ending lines
   - × or Escape closes the modal and stops the Chrome window; the Amazon
     profile is retained so later opens usually skip sign-in
   browser:
@@ -120,6 +123,12 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.beautify_content (completed) {
+  for each page's content in the book modal:
+  - make the content fit the entire modal width with a 20px margin
+  - maintain paragraph format
 }
 
 task.list_books_by_default (completed) {
