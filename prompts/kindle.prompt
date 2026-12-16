@@ -19,32 +19,31 @@ spec {
     mobile number and complete verification in the Chrome window, then click
     Continue; the reader is not captured until the signed-in reader appears
   capture:
-  - primary path: for every page, simulate a mouse drag from the reader's top
-    left to its bottom right, copy the selection with Cmd+C, read the clipped
-    text, and paste it into the page cache
-  - fallback path for canvas-only readers with no selectable text: the largest
-    visible reader/canvas area is screenshotted at 2x scale, Apple's Vision
-    framework OCRs the PNG through app/server_parts/ocr_image.swift, and the
-    screenshot is deleted immediately after OCR, even on failure
-  - Vision has no math model, so OCR fallback text goes through a best-effort
-    math restoration on lines with a math signal: flattened superscripts
-    become ²/³, √, π, ±, natural log (logₑ) and ≈ are restored, and full-width
+  - for every page N, the largest visible reader/canvas area is screenshotted
+    at 2x scale
+  - Apple's Vision framework OCRs the PNG through app/server_parts/ocr_image.swift
+  - the screenshot is deleted immediately after OCR, even on failure
+  - Vision has no math model, so OCR text goes through a best-effort math
+    restoration on lines with a math signal: flattened superscripts become
+    ²/³, √, π, ±, natural log (logₑ) and ≈ are restored, and full-width
     operators are normalized so math notation survives
   - before page text is returned to the modal it is cleaned: OCR'd CJK glyph
     noise and full-width punctuation are removed/normalized, and Kindle chrome
     lines ("Back to"/"Backto", its trailing page number, "Learning reading
     speed…", "Location N of M · P%", and reader-toolbar OCR such as
     "=: Q Aa 0") are dropped
+  - the extracted page text is pasted into
+    .chat/kindle/<asin>/page-<N>.docx
   cache:
-  - each fully loaded page is cached as text in
+  - each fully loaded page's raw OCR text is cached in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
     tracking the current page cursor and Chrome's real page position
-  - every copied page is also pasted into its own Word document,
-    .chat/kindle/<asin>/page-NNNNNN.docx, and the full cache is mirrored into
+  - each page is also saved as its own Word document,
+    .chat/kindle/<asin>/page-<N>.docx, and the full cache is mirrored into
     .chat/kindle/<asin>/book.docx with a "Page N" heading and page breaks
-  - the Word documents are generated from cleaned page text; the .txt cache
-    remains the source for location parsing and instant display, and both are
-    cleared and rebuilt by Load all contents
+  - when a page is displayed, the backend reads its text from
+    page-<N>.docx; the .txt cache is used only for location parsing and
+    progress, and both caches are cleared and rebuilt by Load all contents
   - state.json also stores the furthest loaded percentage (percent), the
     Kindle location/total, and a complete flag; outside a new Load all run the
     percentage is updated whenever a page is cached and never decreases when
@@ -109,6 +108,16 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.refactor.all_pages_in_word_doc (completed) {
+  learn from task.test.sample_content:
+  - for very single page {N} of the book:
+    - take a screenshot {screenshot}
+    - output_doc: .chat/kindle/<asin>/page-{N}.docx
+    - extract all text from {screenshot}, save the text to {output_doc}, remember to preserve all math symbols!
+  - apply the process above to "Load all contents" as well
+  - when displaying the page content, display the content of .chat/kindle/<asin>/page-{N}.docx
 }
 
 task.test.sample_content (completed) {

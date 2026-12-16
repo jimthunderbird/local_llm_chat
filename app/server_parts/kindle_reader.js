@@ -9,15 +9,13 @@
  *
  * The browser keeps a dedicated persistent profile under the screenshot
  * directory, so an Amazon sign-in survives between commands. Login is done by
- * the user in the visible Chrome window; this script reports whether the
- * reader is ready, copies the visible page text by simulating a top-left to
- * bottom-right selection followed by Cmd+C (falling back to a PNG capture for
- * canvas-only readers), and sends trusted ArrowRight / ArrowLeft key events
- * for page turns.
+ * the user in the visible Chrome window; this script only reports whether the
+ * reader is ready, captures the visible page as a PNG for OCR, and sends
+ * trusted ArrowRight / ArrowLeft key events for page turns.
  */
 "use strict";
 
-const { spawn, execFileSync } = require("child_process");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
@@ -372,127 +370,6 @@ async function capturePage(send) {
   return { clip };
 }
 
-function readSystemClipboard() {
-  if (process.platform !== "darwin") return "";
-  try {
-    return execFileSync("pbpaste", [], { encoding: "utf8" });
-  } catch {
-    return "";
-  }
-}
-
-function writeSystemClipboard(text) {
-  if (process.platform !== "darwin") return;
-  try {
-    execFileSync("pbcopy", [], { input: String(text ?? "") });
-  } catch {
-    /* clipboard unavailable; selection fallback still works */
-  }
-}
-
-async function selectPageContent(send, clip) {
-  // Simulate a real drag from the reader's top-left to its bottom-right.
-  const left = Math.round(clip.x + 2);
-  const top = Math.round(clip.y + 2);
-  const right = Math.round(clip.x + clip.width - 2);
-  const bottom = Math.round(clip.y + clip.height - 2);
-  if (right - left < 20 || bottom - top < 20) return false;
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseMoved",
-    x: left,
-    y: top,
-  });
-  await send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    x: left,
-    y: top,
-    button: "left",
-    buttons: 1,
-    clickCount: 1,
-  });
-  const steps = 16;
-  for (let step = 1; step <= steps; step += 1) {
-    await send("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      x: Math.round(left + ((right - left) * step) / steps),
-      y: Math.round(top + ((bottom - top) * step) / steps),
-      button: "left",
-      buttons: 1,
-    });
-  }
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    x: right,
-    y: bottom,
-    button: "left",
-    buttons: 0,
-    clickCount: 1,
-  });
-  await sleep(350);
-  return true;
-}
-
-async function copySelection(send) {
-  const isMac = process.platform === "darwin";
-  const modifiers = isMac ? 4 : 2;
-  const modifierKey = isMac ? "Meta" : "Control";
-  const modifierCode = isMac ? "MetaLeft" : "ControlLeft";
-  const modifierVk = isMac ? 91 : 17;
-  const modifierBase = {
-    key: modifierKey,
-    code: modifierCode,
-    windowsVirtualKeyCode: modifierVk,
-    nativeVirtualKeyCode: modifierVk,
-  };
-  await send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    ...modifierBase,
-    modifiers,
-  });
-  const copyBase = {
-    key: "c",
-    code: "KeyC",
-    windowsVirtualKeyCode: 67,
-    nativeVirtualKeyCode: 67,
-  };
-  await send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    ...copyBase,
-    modifiers,
-  });
-  await send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    ...copyBase,
-    modifiers,
-  });
-  await send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    ...modifierBase,
-  });
-}
-
-async function readPageText(send) {
-  const clip = await evaluate(send, CLIP_EXPRESSION);
-  const previousClipboard = readSystemClipboard();
-  const selected = await selectPageContent(send, clip);
-  if (!selected) return { text: "", clip, source: "none" };
-  const selectionText = String(
-    (await evaluate(send, "window.getSelection().toString()")) || ""
-  ).trim();
-  await copySelection(send);
-  await sleep(300);
-  const copiedText = readSystemClipboard().trim();
-  // Restore what the user had before the synthetic copy.
-  writeSystemClipboard(previousClipboard);
-  const changed = copiedText && copiedText !== previousClipboard.trim();
-  const text = changed ? copiedText : selectionText;
-  return {
-    text,
-    clip,
-    source: changed ? "clipboard" : selectionText ? "selection" : "none",
-  };
-}
-
 async function pressArrow(send, key, settleMs = 2600) {
   const isNext = key === "ArrowRight";
   const code = isNext ? 39 : 37;
@@ -709,26 +586,6 @@ async function main() {
       last_turn_at: Date.now(),
     });
     finish({ ok: true, status: "turned", url: pageState.url });
-    return;
-  }
-
-  const copied = await readPageText(send);
-  const letterCount = (copied.text.match(/[A-Za-z]/g) || []).length;
-  if (copied.text.length >= 40 && letterCount >= 20) {
-    writeState({
-      ...(readState() || state),
-      asin,
-      url: pageState.url,
-      last_copy_at: Date.now(),
-    });
-    finish({
-      ok: true,
-      status: "ready",
-      text: copied.text,
-      text_source: copied.source,
-      url: pageState.url,
-      clip: copied.clip,
-    });
     return;
   }
 

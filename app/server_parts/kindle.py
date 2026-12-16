@@ -2,18 +2,15 @@
 
 The reader is driven in a real Chrome window through a small Node/DevTools
 script. Amazon's sign-in and mobile verification are completed by the user in
-that window; the server opens the page, copies the visible page text by
-simulating a top-left to bottom-right selection followed by Cmd+C, and caches
-that text. When the reader exposes no selectable text (for example a
-canvas-only renderer), it falls back to screenshotting the page, OCRing it
-with Apple's Vision framework, and deleting the screenshot immediately.
-ArrowRight and ArrowLeft are sent through Chrome's trusted input events for
-page turns.
+that window; the server opens the page, screenshots every visible book page,
+OCRs it with Apple's Vision framework, pastes the text into a Word document,
+and deletes the screenshot immediately afterwards. ArrowRight and ArrowLeft
+are sent through Chrome's trusted input events for page turns.
 
-Each copied (or OCR-fallback) page is cached as text under
-``.chat/kindle/<ASIN>/``. A page that is already cached is returned without
-contacting Chrome; the browser is still turned so its position stays in sync
-with the cached page cursor.
+Each OCR'd page is cached as text under ``.chat/kindle/<ASIN>/`` and as a Word
+document at ``page-<N>.docx``. A page that is already cached is returned from
+its Word document without contacting Chrome; the browser is still turned so
+its position stays in sync with the cached page cursor.
 """
 
 from __future__ import annotations
@@ -406,14 +403,17 @@ def _kindle_docx_paragraph(
     )
 
 
-def _kindle_docx_document(pages: list[tuple[int, str]]) -> str:
+def _kindle_docx_document(
+    pages: list[tuple[int, str]], *, headings: bool = True
+) -> str:
     body: list[str] = []
     for index, (page, text) in enumerate(pages):
-        body.append(
-            _kindle_docx_paragraph(
-                f"Page {page}", heading=True, page_break=index > 0
+        if headings:
+            body.append(
+                _kindle_docx_paragraph(
+                    f"Page {page}", heading=True, page_break=index > 0
+                )
             )
-        )
         for line in text.splitlines() or [""]:
             body.append(_kindle_docx_paragraph(line))
     return (
@@ -425,7 +425,9 @@ def _kindle_docx_document(pages: list[tuple[int, str]]) -> str:
     )
 
 
-def _write_kindle_docx(path: Path, pages: list[tuple[int, str]]) -> None:
+def _write_kindle_docx(
+    path: Path, pages: list[tuple[int, str]], *, headings: bool = True
+) -> None:
     """Write a minimal Word document containing one or more cached pages."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
@@ -438,7 +440,8 @@ def _write_kindle_docx(path: Path, pages: list[tuple[int, str]]) -> None:
             )
             archive.writestr("_rels/.rels", KINDLE_DOCX_RELS)
             archive.writestr(
-                "word/document.xml", _kindle_docx_document(pages)
+                "word/document.xml",
+                _kindle_docx_document(pages, headings=headings),
             )
         temporary.replace(path)
     finally:
@@ -446,7 +449,7 @@ def _write_kindle_docx(path: Path, pages: list[tuple[int, str]]) -> None:
 
 
 def _kindle_page_docx_path(asin: str, page: int) -> Path:
-    return _kindle_cache_dir(asin) / f"page-{max(1, int(page)):06d}.docx"
+    return _kindle_cache_dir(asin) / f"page-{max(1, int(page))}.docx"
 
 
 def _kindle_book_docx_path(asin: str) -> Path:
@@ -484,7 +487,9 @@ def _refresh_kindle_docx_cache(
     """Paste one page into its own Word doc and optionally refresh the book."""
     clean_text = clean_kindle_page_text(text)
     _write_kindle_docx(
-        _kindle_page_docx_path(asin, page), [(page, clean_text)]
+        _kindle_page_docx_path(asin, page),
+        [(page, clean_text)],
+        headings=False,
     )
     if update_book:
         _rebuild_kindle_book_docx(asin)
@@ -495,10 +500,48 @@ def _ensure_kindle_docx_cache(asin: str, page: int, text: str) -> None:
     page_docx = _kindle_page_docx_path(asin, page)
     if not page_docx.is_file():
         _write_kindle_docx(
-            page_docx, [(page, clean_kindle_page_text(text))]
+            page_docx,
+            [(page, clean_kindle_page_text(text))],
+            headings=False,
         )
     if not _kindle_book_docx_path(asin).is_file():
         _rebuild_kindle_book_docx(asin)
+
+
+def _read_kindle_docx_text(path: Path) -> str:
+    """Read the paragraph text back out of one of the generated DOCX files."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            document = archive.read("word/document.xml")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return ""
+    try:
+        root = ElementTree.fromstring(document)
+    except ElementTree.ParseError:
+        return ""
+    namespace = (
+        "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    )
+    paragraphs: list[str] = []
+    for paragraph in root.iter(namespace + "p"):
+        paragraphs.append(
+            "".join(
+                node.text or ""
+                for node in paragraph.iter(namespace + "t")
+            )
+        )
+    return "\n".join(paragraphs).strip()
+
+
+def _cached_kindle_display_text(
+    asin: str, page: int, raw_text: str
+) -> str:
+    """Return the page text from its Word cache, creating it if needed."""
+    _ensure_kindle_docx_cache(asin, page, raw_text)
+    text = _read_kindle_docx_text(_kindle_page_docx_path(asin, page))
+    if text:
+        return text
+    return clean_kindle_page_text(raw_text)
 
 
 def open_kindle_reader(asin: str) -> dict:
@@ -526,7 +569,7 @@ def read_kindle_page(
     force_browser: bool = False,
     cached_only: bool = False,
 ) -> dict:
-    """Return a cached Kindle page or copy/capture it from the browser.
+    """Return a cached Kindle page or screenshot/OCR it from the browser.
 
     ``force_browser`` bypasses the cache and always drives Chrome one page in
     the requested direction. Load all contents uses it so every page is
@@ -558,8 +601,9 @@ def read_kindle_page(
                     state["percent"] = 100.0
                     state["complete"] = True
                     _save_kindle_state(clean, state)
-                    _ensure_kindle_docx_cache(clean, current, current_text)
-                    clean_text = clean_kindle_page_text(current_text)
+                    clean_text = _cached_kindle_display_text(
+                        clean, current, current_text
+                    )
                     return {
                         "ok": True,
                         "status": "end",
@@ -586,8 +630,9 @@ def read_kindle_page(
             page_loc = _record_kindle_progress(state, cached)
             state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
-            _ensure_kindle_docx_cache(clean, target, cached)
-            clean_text = clean_kindle_page_text(cached)
+            clean_text = _cached_kindle_display_text(
+                clean, target, cached
+            )
             return {
                 "ok": True,
                 "status": "ready",
@@ -632,21 +677,13 @@ def read_kindle_page(
             if result.get("status") == "login_required":
                 result["asin"] = clean
                 return result
-            text = str(result.pop("text", "") or "").strip()
-            if not text:
-                # Canvas-only readers expose no selectable text; keep the
-                # screenshot/OCR fallback for them.
-                if screenshot is None or not screenshot.is_file():
-                    raise RuntimeError(
-                        "The Kindle page text could not be copied and no "
-                        "screenshot was created"
-                    )
-                text = _ocr_kindle_screenshot(screenshot)
+            if screenshot is None or not screenshot.is_file():
+                raise RuntimeError("The Kindle screenshot was not created")
+            text = _ocr_kindle_screenshot(screenshot)
             if not text:
                 raise RuntimeError(
-                    "No text was copied or recognized on the Kindle page. "
-                    "Make sure the book is open in the Chrome window and try "
-                    "again."
+                    "No text was recognized on the Kindle page. Make sure "
+                    "the book is open in the Chrome window and try again."
                 )
             _write_cached_kindle_page(
                 clean, target, text, update_book=not force_browser
@@ -654,7 +691,7 @@ def read_kindle_page(
             page_loc = _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
             _save_kindle_state(clean, state)
-            clean_text = clean_kindle_page_text(text)
+            clean_text = _cached_kindle_display_text(clean, target, text)
             result.update(
                 ok=True,
                 status="ready",
