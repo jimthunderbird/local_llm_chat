@@ -219,12 +219,15 @@ def _read_cached_kindle_page(asin: str, page: int) -> str | None:
     return text or None
 
 
-def _write_cached_kindle_page(asin: str, page: int, text: str) -> None:
+def _write_cached_kindle_page(
+    asin: str, page: int, text: str, *, update_book: bool = True
+) -> None:
     cache_dir = _kindle_cache_dir(asin)
     cache_dir.mkdir(parents=True, exist_ok=True)
     _kindle_page_path(asin, page).write_text(
         text.strip() + "\n", encoding="utf-8"
     )
+    _refresh_kindle_docx_cache(asin, page, text, update_book=update_book)
 
 
 # OCR frequently mistakes Kindle's reader icons for CJK glyphs (贝, 仄, 悠, 〉,
@@ -354,6 +357,150 @@ def clean_kindle_page_text(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+KINDLE_DOCX_CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" '
+    'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Override PartName="/word/document.xml" ContentType="application/'
+    'vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    "</Types>"
+)
+KINDLE_DOCX_RELS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+    'relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats'
+    '.org/officeDocument/2006/relationships/officeDocument" '
+    'Target="word/document.xml"/></Relationships>'
+)
+KINDLE_DOCX_INVALID_XML_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _kindle_docx_paragraph(
+    text: str, *, heading: bool = False, page_break: bool = False
+) -> str:
+    value = KINDLE_DOCX_INVALID_XML_RE.sub("", str(text or ""))
+    value = value.replace("\t", "    ")
+    properties = (
+        '<w:rPr><w:b/><w:sz w:val="32"/></w:rPr>' if heading else ""
+    )
+    paragraph_parts: list[str] = []
+    if page_break:
+        paragraph_parts.append("<w:pageBreakBefore/>")
+    if heading:
+        paragraph_parts.append("<w:keepNext/>")
+    paragraph_properties = (
+        f"<w:pPr>{''.join(paragraph_parts)}</w:pPr>"
+        if paragraph_parts
+        else ""
+    )
+    return (
+        "<w:p>"
+        + paragraph_properties
+        + "<w:r>"
+        + properties
+        + '<w:t xml:space="preserve">'
+        + xml_escape(value)
+        + "</w:t></w:r></w:p>"
+    )
+
+
+def _kindle_docx_document(pages: list[tuple[int, str]]) -> str:
+    body: list[str] = []
+    for index, (page, text) in enumerate(pages):
+        body.append(
+            _kindle_docx_paragraph(
+                f"Page {page}", heading=True, page_break=index > 0
+            )
+        )
+        for line in text.splitlines() or [""]:
+            body.append(_kindle_docx_paragraph(line))
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+        'wordprocessingml/2006/main"><w:body>'
+        + "".join(body)
+        + "<w:sectPr/></w:body></w:document>"
+    )
+
+
+def _write_kindle_docx(path: Path, pages: list[tuple[int, str]]) -> None:
+    """Write a minimal Word document containing one or more cached pages."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        with zipfile.ZipFile(
+            temporary, "w", compression=zipfile.ZIP_DEFLATED
+        ) as archive:
+            archive.writestr(
+                "[Content_Types].xml", KINDLE_DOCX_CONTENT_TYPES
+            )
+            archive.writestr("_rels/.rels", KINDLE_DOCX_RELS)
+            archive.writestr(
+                "word/document.xml", _kindle_docx_document(pages)
+            )
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _kindle_page_docx_path(asin: str, page: int) -> Path:
+    return _kindle_cache_dir(asin) / f"page-{max(1, int(page)):06d}.docx"
+
+
+def _kindle_book_docx_path(asin: str) -> Path:
+    return _kindle_cache_dir(asin) / "book.docx"
+
+
+def _cached_kindle_pages(asin: str) -> list[tuple[int, str]]:
+    pages: list[tuple[int, str]] = []
+    for path in _kindle_cache_dir(asin).glob("page-*.txt"):
+        match = re.fullmatch(r"page-(\d+)\.txt", path.name)
+        if not match:
+            continue
+        try:
+            page = int(match.group(1))
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        pages.append((page, clean_kindle_page_text(text)))
+    pages.sort(key=lambda item: item[0])
+    return pages
+
+
+def _rebuild_kindle_book_docx(asin: str) -> None:
+    pages = _cached_kindle_pages(asin)
+    path = _kindle_book_docx_path(asin)
+    if not pages:
+        path.unlink(missing_ok=True)
+        return
+    _write_kindle_docx(path, pages)
+
+
+def _refresh_kindle_docx_cache(
+    asin: str, page: int, text: str, *, update_book: bool = True
+) -> None:
+    """Paste one page into its own Word doc and optionally refresh the book."""
+    clean_text = clean_kindle_page_text(text)
+    _write_kindle_docx(
+        _kindle_page_docx_path(asin, page), [(page, clean_text)]
+    )
+    if update_book:
+        _rebuild_kindle_book_docx(asin)
+
+
+def _ensure_kindle_docx_cache(asin: str, page: int, text: str) -> None:
+    """Backfill Word documents for page caches written before this feature."""
+    page_docx = _kindle_page_docx_path(asin, page)
+    if not page_docx.is_file():
+        _write_kindle_docx(
+            page_docx, [(page, clean_kindle_page_text(text))]
+        )
+    if not _kindle_book_docx_path(asin).is_file():
+        _rebuild_kindle_book_docx(asin)
+
+
 def open_kindle_reader(asin: str) -> dict:
     """Open/navigate Kindle Cloud Reader and report whether sign-in is needed."""
     clean = normalize_kindle_asin(asin)
@@ -411,6 +558,7 @@ def read_kindle_page(
                     state["percent"] = 100.0
                     state["complete"] = True
                     _save_kindle_state(clean, state)
+                    _ensure_kindle_docx_cache(clean, current, current_text)
                     clean_text = clean_kindle_page_text(current_text)
                     return {
                         "ok": True,
@@ -438,6 +586,7 @@ def read_kindle_page(
             page_loc = _record_kindle_progress(state, cached)
             state.update(current_page=target, browser_page=browser)
             _save_kindle_state(clean, state)
+            _ensure_kindle_docx_cache(clean, target, cached)
             clean_text = clean_kindle_page_text(cached)
             return {
                 "ok": True,
@@ -499,7 +648,9 @@ def read_kindle_page(
                     "Make sure the book is open in the Chrome window and try "
                     "again."
                 )
-            _write_cached_kindle_page(clean, target, text)
+            _write_cached_kindle_page(
+                clean, target, text, update_book=not force_browser
+            )
             page_loc = _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
             _save_kindle_state(clean, state)
@@ -634,6 +785,9 @@ def load_all_kindle_pages(
         cache_dir.mkdir(parents=True, exist_ok=True)
         for path in cache_dir.glob("page-*.txt"):
             path.unlink(missing_ok=True)
+        for path in cache_dir.glob("page-*.docx"):
+            path.unlink(missing_ok=True)
+        _kindle_book_docx_path(clean).unlink(missing_ok=True)
         state = _load_kindle_state(clean)
         state.update(
             current_page=1,
@@ -682,6 +836,7 @@ def load_all_kindle_pages(
             state["percent"] = 100.0
             state["complete"] = True
             _save_kindle_state(clean, state)
+        _rebuild_kindle_book_docx(clean)
         return {
             "ok": True,
             "status": "done",
@@ -743,6 +898,8 @@ def load_all_kindle_pages(
         if duplicate:
             if not step.get("cached"):
                 _kindle_page_path(clean, page).unlink(missing_ok=True)
+                _kindle_page_docx_path(clean, page).unlink(missing_ok=True)
+                _rebuild_kindle_book_docx(clean)
             with _KINDLE_LOCK:
                 state = _load_kindle_state(clean)
                 state.update(current_page=last_page, browser_page=last_page)
@@ -791,6 +948,7 @@ def load_all_kindle_pages(
             "done": True,
         }
     )
+    _rebuild_kindle_book_docx(clean)
     return {
         "ok": True,
         "status": "done",

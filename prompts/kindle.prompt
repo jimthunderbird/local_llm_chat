@@ -39,6 +39,12 @@ spec {
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
     tracking the current page cursor and Chrome's real page position
+  - every copied page is also pasted into its own Word document,
+    .chat/kindle/<asin>/page-NNNNNN.docx, and the full cache is mirrored into
+    .chat/kindle/<asin>/book.docx with a "Page N" heading and page breaks
+  - the Word documents are generated from cleaned page text; the .txt cache
+    remains the source for location parsing and instant display, and both are
+    cleared and rebuilt by Load all contents
   - state.json also stores the furthest loaded percentage (percent), the
     Kindle location/total, and a complete flag; outside a new Load all run the
     percentage is updated whenever a page is cached and never decreases when
@@ -110,7 +116,7 @@ task.refactor.copy_and_paste (completed) {
   - for every single page, in the browser, simulate the following action:
     - select the page content from top left to bottom right
     - copy the text
-    - paste the copied text to the correspondingy cache
+    - paste the copied text to the correspondingy cache in a word document!
 }
 
 task.feature.preserve_math_symbols (completed) {
