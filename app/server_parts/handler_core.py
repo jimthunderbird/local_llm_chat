@@ -201,6 +201,9 @@ class HandlerCoreMixin:
         if path == "/api/learn_git_repo_recent":
             self._handle_learn_git_repo_recent()
             return
+        if path == "/api/kindle_books":
+            self._handle_kindle_books()
+            return
         if path == "/api/learn_git_repo_context":
             params = parse_qs(parsed.query)
             url = (params.get("url") or [""])[0].strip()

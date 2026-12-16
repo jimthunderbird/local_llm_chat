@@ -1,8 +1,10 @@
 restriction: update spec once a non-research task is completed
 
 spec {
-  command: /kindle <asin_number>
+  command: /kindle [asin_number]
   ui:
+  - /kindle with no ASIN lists the cached books as ASIN/title/read.amazon.com
+    URL entries; clicking an entry opens that book's modal
   - opens a centered book modal with the ASIN in the title, a status line,
     a Continue button while sign-in is pending, the extracted page text, and
     Previous / Next buttons at the bottom
@@ -33,15 +35,21 @@ spec {
     operators are normalized so math notation survives
   - before page text is returned to the modal it is cleaned: OCR'd CJK glyph
     noise and full-width punctuation are removed/normalized, and Kindle chrome
-    lines ("Back to"/"Backto", its trailing page number, "Learning reading
-    speed…", "Location N of M · P%", and reader-toolbar OCR such as
-    "=: Q Aa 0") are dropped
+    lines ("Back to"/"Backto", optionally with its trailing page number on the
+    same or the next line, "Learning reading speed…" including OCR-misread
+    variants such as "Learninq readinq speed…", "Location N of M · P%", and
+    reader-toolbar OCR such as "=: Q Aa 0") are dropped; Word-cached pages are
+    re-filtered on display so older caches written before a filter improvement
+    are cleaned without rewriting the raw page-*.txt files
   - the extracted page text is pasted into
     .chat/kindle/<asin>/page-<N>.docx
   cache:
   - each fully loaded page's raw OCR text is cached in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
-    tracking the current page cursor and Chrome's real page position
+    tracking the current page cursor and Chrome's real page position; state.json
+    also stores the book title when the browser or a cached page provides it
+  - /kindle with no ASIN reads only state.json and cached pages, so the book
+    list is available without launching Chrome
   - each page is also saved as its own Word document,
     .chat/kindle/<asin>/page-<N>.docx, and the full cache is mirrored into
     .chat/kindle/<asin>/book.docx with a "Page N" heading and page breaks
@@ -112,6 +120,17 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.list_books_by_default (completed) {
+  when typing {spec.command}:
+  - list exiting kindle books asin and title that are already in the cache as urls
+  - when clicking on the url, open up book modal of the corresponding {asin}
+}
+
+task.remove_noise_characters (completed) {
+  remove noise chracters "Back to 6
+Learninq reading speed..", do not modify the cached content, just filter them out before displaying
 }
 
 task.bug.chrome_crash (completed) {

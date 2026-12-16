@@ -6,6 +6,7 @@ from .core import *
 from .retrieval import ClientDisconnected
 from .kindle import (
     close_kindle_reader,
+    list_kindle_books,
     load_all_kindle_pages,
     normalize_kindle_asin,
     open_kindle_reader,
@@ -14,6 +15,14 @@ from .kindle import (
 
 
 class HandlerKindleMixin:
+    def _handle_kindle_books(self) -> None:
+        try:
+            books = list_kindle_books()
+        except Exception as exc:
+            self._send_error_json(str(exc), 500)
+            return
+        self._send_json({"ok": True, "items": books})
+
     def _handle_kindle_open(self, asin: str) -> None:
         try:
             result = open_kindle_reader(asin)

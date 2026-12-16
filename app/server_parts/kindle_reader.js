@@ -661,6 +661,7 @@ async function main() {
     status: "ready",
     screenshot: screenshotPath,
     url: pageState.url,
+    title: pageState.title,
     clip: captured.clip,
   });
 }

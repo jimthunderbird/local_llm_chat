@@ -12034,6 +12034,10 @@ function renderEntry(entry) {
         openLearnGitRepoModal(String(choice.value || ""));
         return;
       }
+      if (entry.choicesKind === "kindle_books") {
+        openKindleModal(String(choice.value || ""));
+        return;
+      }
       submitText(`/youtube transcript ${choice.value}`, true);
     });
     entry.choicesEl.appendChild(button);
@@ -33699,10 +33703,15 @@ function submitText(text, fromChoice = false) {
     setMode("insert", { moveCaret: false });
     return;
   }
-  // /kindle opens the Kindle Cloud Reader modal for an Amazon ASIN.
+  // /kindle opens the Kindle Cloud Reader modal for an Amazon ASIN. With no
+  // ASIN it lists the books that already have a local cache.
   if (!fromChoice && /^\/kindle(?:\s|$)/i.test(question)) {
     const asin = question.replace(/^\/kindle\b/i, "").trim();
-    openKindleModal(asin);
+    if (asin) {
+      openKindleModal(asin);
+    } else {
+      showKindleBooks();
+    }
     if (requestTab) requestTab.busy = false;
     inputEl.value = "";
     syncInputDisplay();
@@ -36832,6 +36841,53 @@ async function kindleRequest(path, payload) {
     throw new Error(data.error || "The Kindle request failed");
   }
   return data || {};
+}
+
+async function showKindleBooks() {
+  const entry = makeEntry("command", { label: "Kindle Books" });
+  appendEntry(entry);
+  entry.thinking = true;
+  entry.text = "Loading cached Kindle books…";
+  renderEntry(entry);
+  try {
+    const response = await fetch("/api/kindle_books");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const items = Array.isArray(data?.items) ? data.items : [];
+    entry.choices = items
+      .map((item) => {
+        const asin = String(item?.asin || "").trim().toUpperCase();
+        const title = String(item?.title || asin).trim();
+        const url = String(
+          item?.url || `https://read.amazon.com/?asin=${asin}`
+        ).trim();
+        const page = Number(item?.page) || 0;
+        const percent = Number(item?.percent);
+        const meta = [
+          `ASIN ${asin}`,
+          page ? `page ${page}` : "",
+          Number.isFinite(percent) ? `${Math.round(percent)}% loaded` : "",
+        ].filter(Boolean).join(" · ");
+        return {
+          value: asin,
+          title,
+          description: `${url} · ${meta}`,
+        };
+      })
+      .filter((item) => item.value);
+    entry.choicesKind = "kindle_books";
+    entry.text = entry.choices.length
+      ? "Cached Kindle books — click a book URL to open it:"
+      : "No cached Kindle books yet. Use /kindle <ASIN> to open one.";
+    entry.thinking = false;
+    entry.complete = true;
+    renderEntry(entry);
+  } catch (error) {
+    entry.thinking = false;
+    entry.complete = true;
+    entry.error = error?.message || String(error);
+    renderEntry(entry);
+  }
 }
 
 async function openKindleModal(rawAsin) {

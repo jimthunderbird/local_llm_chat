@@ -15,6 +15,8 @@ its position stays in sync with the cached page cursor.
 
 from __future__ import annotations
 
+from collections import Counter
+
 from .core import *
 
 KINDLE_DIR = chat.CHAT_DIR / "kindle"
@@ -22,6 +24,26 @@ KINDLE_SCREENSHOT_DIR = KINDLE_DIR / "screens"
 KINDLE_SCRIPT = Path(__file__).with_name("kindle_reader.js")
 KINDLE_OCR_SCRIPT = Path(__file__).with_name("ocr_image.swift")
 KINDLE_ASIN_RE = re.compile(r"^[A-Za-z0-9]{10}$")
+KINDLE_GENERIC_TITLES = {
+    "",
+    "amazon",
+    "amazon.com",
+    "amazon kindle",
+    "kindle",
+    "kindle cloud reader",
+    "read.amazon.com",
+}
+KINDLE_FRONT_MATTER_TITLES = {
+    "about the author",
+    "begin reading",
+    "contents",
+    "copyright",
+    "copyright page",
+    "cover",
+    "kindle library",
+    "table of contents",
+    "title page",
+}
 KINDLE_STATE_VERSION = 1
 KINDLE_NODE_TIMEOUT = 240
 KINDLE_OCR_TIMEOUT = 180
@@ -35,6 +57,130 @@ def normalize_kindle_asin(value: str) -> str:
             "Expected a 10-character Amazon ASIN, for example /kindle B08N5WRWNW"
         )
     return asin
+
+
+def _clean_kindle_book_title(value: str) -> str:
+    """Normalize a browser title into a readable Kindle book title."""
+    title = re.sub(r"\s+", " ", str(value or "")).strip()
+    if title.casefold() in KINDLE_GENERIC_TITLES:
+        return ""
+    title = re.sub(
+        r"^(?:amazon(?:\.com)?|kindle)\s*[:\-–—]\s*",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    )
+    title = re.sub(
+        r"\s*(?:[|·\-–—]\s*)?"
+        r"(?:kindle cloud reader|amazon(?:\.com)?|kindle)\s*$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    ).strip()
+    if title.casefold() in KINDLE_GENERIC_TITLES:
+        return ""
+    return title[:200]
+
+
+def _infer_kindle_book_title(asin: str) -> str:
+    """Best-effort title from cached pages when state has no title.
+
+    Kindle pages usually repeat the book title as a running header, so the
+    most common short line across the first pages is a better title than the
+    cover page's first OCR line (which may split a title such as
+    "SIX MATH ESSENTIALS" across several lines).
+    """
+    try:
+        pages = sorted(_kindle_cache_dir(asin).glob("page-*.txt"))[:40]
+    except OSError:
+        return ""
+    counts: Counter[str] = Counter()
+    first_candidate = ""
+    for path in pages:
+        try:
+            text = clean_kindle_page_text(path.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        seen: set[str] = set()
+        for raw_line in text.splitlines():
+            line = re.sub(r"\s+", " ", raw_line).strip()
+            if len(line) < 3 or line.casefold() == asin.casefold():
+                continue
+            if re.fullmatch(r"[\W_]+", line):
+                continue
+            key = line.casefold().rstrip(":.")
+            if key in KINDLE_FRONT_MATTER_TITLES:
+                continue
+            if not first_candidate:
+                first_candidate = line
+            if line not in seen:
+                seen.add(line)
+                counts[line] += 1
+    for line, count in counts.most_common():
+        if count >= 3:
+            return line[:200]
+    return first_candidate[:200]
+
+
+def _set_kindle_state_title(state: dict, title: str) -> None:
+    clean_title = _clean_kindle_book_title(title)
+    if clean_title:
+        state["title"] = clean_title
+
+
+def list_kindle_books() -> list[dict]:
+    """List books that already have a Kindle cache on disk."""
+    books: list[dict] = []
+    try:
+        cache_dirs = sorted(KINDLE_DIR.iterdir())
+    except OSError:
+        return books
+    for cache_dir in cache_dirs:
+        if not cache_dir.is_dir():
+            continue
+        asin = cache_dir.name.upper()
+        if not KINDLE_ASIN_RE.fullmatch(asin):
+            continue
+        state = _read_kindle_state(asin) or {}
+        try:
+            pages = len(list(cache_dir.glob("page-*.txt")))
+        except OSError:
+            pages = 0
+        if not pages and not state:
+            continue
+        title = _clean_kindle_book_title(str(state.get("title") or ""))
+        if not title:
+            title = _infer_kindle_book_title(asin)
+        if not title:
+            title = f"Kindle book {asin}"
+        try:
+            page = max(1, int(state.get("current_page") or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            percent = max(
+                0.0, min(100.0, float(state.get("percent") or 0))
+            )
+        except (TypeError, ValueError):
+            percent = 0.0
+        books.append(
+            {
+                "asin": asin,
+                "title": title,
+                "url": f"https://read.amazon.com/?asin={asin}",
+                "page": page,
+                "pages_cached": pages,
+                "percent": round(percent, 2),
+                "complete": bool(state.get("complete")),
+            }
+        )
+    books.sort(
+        key=lambda book: (
+            -float(book.get("percent") or 0),
+            str(book.get("title") or "").casefold(),
+        )
+    )
+    return books
 
 
 def _parse_node_result(stdout: str) -> dict:
@@ -171,6 +317,7 @@ def _load_kindle_state(asin: str) -> dict:
     return {
         "version": KINDLE_STATE_VERSION,
         "asin": asin,
+        "title": _clean_kindle_book_title(str(state.get("title") or "")),
         "current_page": current,
         "browser_page": max(1, int(state.get("browser_page") or current)),
         "percent": max(0.0, min(100.0, percent)),
@@ -194,6 +341,7 @@ def _save_kindle_state(asin: str, state: dict) -> None:
     payload = {
         "version": KINDLE_STATE_VERSION,
         "asin": asin,
+        "title": _clean_kindle_book_title(str(state.get("title") or "")),
         "current_page": max(1, int(state.get("current_page") or 1)),
         "browser_page": max(1, int(state.get("browser_page") or 1)),
         "percent": round(percent, 2),
@@ -247,7 +395,9 @@ KINDLE_FULLWIDTH_TRANSLATION = str.maketrans(
 )
 KINDLE_UI_LINE_RES = (
     re.compile(r"kindle\s+library", re.IGNORECASE),
-    re.compile(r"^\s*learning\s+reading\s+speed\b", re.IGNORECASE),
+    # Vision OCR often reads "Learning reading speed" as "Learninq
+    # readinq speed" (and similarly mangles the trailing letters).
+    re.compile(r"^\s*lear\w*\s+read\w*\s+speed\b", re.IGNORECASE),
     re.compile(r"^\s*location\s+[\d,]+\s+of\s+[\d,]+\b", re.IGNORECASE),
 )
 # The reader's top toolbar OCRs as short garbage such as "=: Q Aa 0",
@@ -256,7 +406,9 @@ KINDLE_TOOLBAR_RE = re.compile(
     r"^\s*[=:;~\-–—|]*\s*Q\s*:?\s*A\s*a\s*[:;]?\s*[0OoiI①]*\s*[:;]?\s*$",
     re.IGNORECASE,
 )
-KINDLE_BACK_TO_RE = re.compile(r"^back\s*to$", re.IGNORECASE)
+# The "Back to" link may share a line with its page number ("Back to 6",
+# "Backto 6") or put the number on the following line.
+KINDLE_BACK_TO_RE = re.compile(r"^back\s*to(?:\s*[\d,]+)?$", re.IGNORECASE)
 
 # Apple's Vision text recognizer has no math model: it flattens superscripts to
 # the baseline, reads √ as V, π as п/r and log as 1og. These conservative
@@ -540,7 +692,10 @@ def _cached_kindle_display_text(
     _ensure_kindle_docx_cache(asin, page, raw_text)
     text = _read_kindle_docx_text(_kindle_page_docx_path(asin, page))
     if text:
-        return text
+        # Re-run display filtering even when the text came from a Word cache
+        # written before a filter improvement, so stale reader chrome in old
+        # caches is hidden without rewriting the raw page-*.txt files.
+        return clean_kindle_page_text(text)
     return clean_kindle_page_text(raw_text)
 
 
@@ -552,6 +707,7 @@ def open_kindle_reader(asin: str) -> dict:
         # Assume the reader resumes at the cached page cursor. The first open
         # starts at page 1; later opens continue where the cached reader left.
         state = _load_kindle_state(clean)
+        _set_kindle_state_title(state, str(result.get("title") or ""))
         state["browser_page"] = state["current_page"]
         _save_kindle_state(clean, state)
     screenshot = Path(str(result.pop("screenshot", "")))
@@ -690,6 +846,7 @@ def read_kindle_page(
             )
             page_loc = _record_kindle_progress(state, text)
             state.update(current_page=target, browser_page=target)
+            _set_kindle_state_title(state, str(result.get("title") or ""))
             _save_kindle_state(clean, state)
             clean_text = _cached_kindle_display_text(clean, target, text)
             result.update(
@@ -826,6 +983,7 @@ def load_all_kindle_pages(
             path.unlink(missing_ok=True)
         _kindle_book_docx_path(clean).unlink(missing_ok=True)
         state = _load_kindle_state(clean)
+        _set_kindle_state_title(state, str(navigation.get("title") or ""))
         state.update(
             current_page=1,
             browser_page=1,
@@ -1010,6 +1168,7 @@ __all__ = [
     "KINDLE_SCREENSHOT_DIR",
     "clean_kindle_page_text",
     "close_kindle_reader",
+    "list_kindle_books",
     "normalize_kindle_asin",
     "open_kindle_reader",
     "read_kindle_page",
