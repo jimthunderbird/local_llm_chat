@@ -124,7 +124,7 @@ def _ocr_kindle_screenshot(path: Path) -> str:
             "Screenshot OCR failed"
             + (f": {detail[-500:]}" if detail else "")
         )
-    return process.stdout.strip()
+    return restore_kindle_math_symbols(process.stdout.strip())
 
 
 def _kindle_cache_dir(asin: str) -> Path:
@@ -225,31 +225,20 @@ def _write_cached_kindle_page(asin: str, page: int, text: str) -> None:
 
 # OCR frequently mistakes Kindle's reader icons for CJK glyphs (贝, 仄, 悠, 〉,
 # ...) and renders ASCII punctuation as full-width forms. The raw cache keeps
-# exactly what OCR produced; this cleanup is applied only when page text is
-# served to the UI.
+# the OCR text (with math symbols restored); display filtering runs on top of
+# it without rewriting the cache.
 KINDLE_CJK_RE = re.compile(
     r"[\u2e80-\u2eff\u2f00-\u2fdf\u3000-\u303f\u3040-\u30ff"
     r"\u3100-\u312f\u31a0-\u31bf\u3400-\u4dbf\u4e00-\u9fff"
     r"\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]"
 )
+# Full-width ASCII (including +, =, <, >, ^, \, |) becomes its ASCII form;
+# this preserves math operators instead of dropping them with the CJK noise.
 KINDLE_FULLWIDTH_TRANSLATION = str.maketrans(
     {
-        **{chr(0xFF10 + i): chr(ord("0") + i) for i in range(10)},
-        **{chr(0xFF21 + i): chr(ord("A") + i) for i in range(26)},
-        **{chr(0xFF41 + i): chr(ord("a") + i) for i in range(26)},
-        "\uff08": "(",
-        "\uff09": ")",
-        "\uff1a": ":",
-        "\uff0c": ",",
-        "\uff0e": ".",
-        "\uff01": "!",
-        "\uff1f": "?",
-        "\uff1b": ";",
-        "\uff02": '"',
-        "\uff07": "'",
-        "\uff0d": "-",
-        "\uff0f": "/",
+        **{chr(cp): chr(cp - 0xFEE0) for cp in range(0xFF01, 0xFF5F)},
         "\u3002": ".",
+        "\u3001": ",",
     }
 )
 KINDLE_UI_LINE_RES = (
@@ -265,6 +254,66 @@ KINDLE_TOOLBAR_RE = re.compile(
 )
 KINDLE_BACK_TO_RE = re.compile(r"^back\s*to$", re.IGNORECASE)
 
+# Apple's Vision text recognizer has no math model: it flattens superscripts to
+# the baseline, reads √ as V, π as п/r and log as 1og. These conservative
+# restorations run only on lines that already look mathematical, so ordinary
+# prose with a version number or a word like "v2" is left alone.
+KINDLE_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+KINDLE_MATH_LINE_RE = re.compile(
+    r"[=≈≤≥≠±×÷^√∛∜∫∑∞πθ°+−]|[\d)πθ]\s*~\s*(?=\d|\()|(?<!\d)\d+\s*/\s*\d+"
+)
+KINDLE_SAFE_LOG_RE = re.compile(r"(?<![A-Za-z])1og", re.IGNORECASE)
+KINDLE_LOG_E_RE = re.compile(r"(?<![A-Za-z])loge(?![A-Za-z])")
+KINDLE_LOG_E_X_RE = re.compile(r"(?<![A-Za-z])loge(?=x\b)", re.IGNORECASE)
+KINDLE_SUPERSCRIPT_RE = re.compile(
+    r"(?<![A-Za-z0-9])([a-z])([2-9])(?![0-9])"
+)
+# A flattened superscript often OCRs as ? or a curly apostrophe after a
+# variable, e.g. "x?+1=" or "ax’ + bx" for x² and ax² + bx.
+KINDLE_FLAT_SUPERSCRIPT_RE = re.compile(
+    r"([a-z])[?’](?=\s*[+\-−=)])"
+)
+KINDLE_ROOT_RE = re.compile(r"(?<![A-Za-z])([Vv])(?=\d|\()")
+KINDLE_CYRILLIC_PI_RE = re.compile(r"(?<![А-Яа-я])п(?![А-Яа-я])")
+KINDLE_APPROX_RE = re.compile(r"(?<=[0-9)\]πθ])\s*~\s*(?=\d|\()")
+KINDLE_APPROX_LEADING_RE = re.compile(r"(?<![A-Za-z0-9])~(?=\d)")
+KINDLE_THETA_RE = re.compile(r"(?<![A-Za-z0-9])0(?=\s*=\s*\d+°)")
+KINDLE_TRAILING_X_RE = re.compile(r"(?<=\s)×(?=\s*[.,;:!?)]|$)")
+
+
+def restore_kindle_math_symbols(text: str) -> str:
+    """Best-effort restoration of math notation flattened by Apple Vision.
+
+    Vision OCR drops superscripts and reads many glyphs as look-alikes. Lines
+    with a clear math signal get those look-alikes restored (x2 -> x²,
+    V2 -> √2, п -> π), while prose is passed through untouched. The function is
+    idempotent, so it can run on fresh OCR and again on older cached pages.
+    """
+    lines: list[str] = []
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.translate(KINDLE_FULLWIDTH_TRANSLATION)
+        # "1og" is never prose; "loge" is natural-log notation.
+        line = KINDLE_SAFE_LOG_RE.sub("log", line)
+        line = KINDLE_LOG_E_X_RE.sub("logₑ ", line)
+        line = KINDLE_LOG_E_RE.sub("logₑ", line)
+        if KINDLE_MATH_LINE_RE.search(line):
+            line = KINDLE_ROOT_RE.sub("√", line)
+            line = KINDLE_SUPERSCRIPT_RE.sub(
+                lambda match: match.group(1)
+                + match.group(2).translate(KINDLE_SUPERSCRIPT_DIGITS),
+                line,
+            )
+            line = KINDLE_FLAT_SUPERSCRIPT_RE.sub(r"\1²", line)
+            line = KINDLE_CYRILLIC_PI_RE.sub("π", line)
+            line = line.replace("‡", "±")
+            line = KINDLE_APPROX_RE.sub(" ≈ ", line)
+            line = KINDLE_APPROX_LEADING_RE.sub("≈", line)
+            line = KINDLE_THETA_RE.sub("θ", line)
+            # A math line ending in the OCR'd italic x often becomes "×.".
+            line = KINDLE_TRAILING_X_RE.sub("x", line)
+        lines.append(line)
+    return "\n".join(lines)
+
 
 def clean_kindle_page_text(text: str) -> str:
     """Remove Kindle reader chrome and OCR'd CJK noise from page text.
@@ -272,6 +321,7 @@ def clean_kindle_page_text(text: str) -> str:
     The cached ``page-*.txt`` files are never modified; callers apply this to
     the raw text they read from the cache before returning it to the UI.
     """
+    text = restore_kindle_math_symbols(text)
     lines: list[str] = []
     after_back_to = False
     for raw_line in str(text or "").splitlines():
