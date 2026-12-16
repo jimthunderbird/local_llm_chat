@@ -257,6 +257,13 @@ KINDLE_UI_LINE_RES = (
     re.compile(r"^\s*learning\s+reading\s+speed\b", re.IGNORECASE),
     re.compile(r"^\s*location\s+[\d,]+\s+of\s+[\d,]+\b", re.IGNORECASE),
 )
+# The reader's top toolbar OCRs as short garbage such as "=: Q Aa 0",
+# "=Q Aa0", "=：Q Aa①" or plain "QAa". Match the whole line only.
+KINDLE_TOOLBAR_RE = re.compile(
+    r"^\s*[=:;~\-–—|]*\s*Q\s*:?\s*A\s*a\s*[:;]?\s*[0OoiI①]*\s*[:;]?\s*$",
+    re.IGNORECASE,
+)
+KINDLE_BACK_TO_RE = re.compile(r"^back\s*to$", re.IGNORECASE)
 
 
 def clean_kindle_page_text(text: str) -> str:
@@ -280,10 +287,12 @@ def clean_kindle_page_text(text: str) -> str:
             after_back_to = False
             continue
         after_back_to = False
-        if line.casefold() == "back to":
+        if KINDLE_BACK_TO_RE.fullmatch(line):
             after_back_to = True
             continue
         if any(pattern.search(line) for pattern in KINDLE_UI_LINE_RES):
+            continue
+        if KINDLE_TOOLBAR_RE.fullmatch(line):
             continue
         if re.fullmatch(r"[\W_]+", line):
             continue

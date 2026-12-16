@@ -24,8 +24,9 @@ spec {
   - the screenshot is deleted immediately after OCR, even on failure
   - before page text is returned to the modal it is cleaned without modifying
     the raw cache: OCR'd CJK glyph noise and full-width punctuation are
-    removed/normalized, and Kindle chrome lines ("Back to", its trailing page
-    number, "Learning reading speed…", "Location N of M · P%") are dropped
+    removed/normalized, and Kindle chrome lines ("Back to"/"Backto", its
+    trailing page number, "Learning reading speed…", "Location N of M · P%",
+    and reader-toolbar OCR such as "=: Q Aa 0") are dropped
   cache:
   - each fully loaded page is cached as text in
     .chat/kindle/<asin>/page-NNNNNN.txt, with .chat/kindle/<asin>/state.json
@@ -94,6 +95,11 @@ spec {
   - POST /api/kindle_page {asin, direction: current|next|previous, cached_only}
   - POST /api/kindle_close
   - POST /api/kindle_load_all (server-sent progress events)
+}
+
+task.bug.more_special_characters_detected (completed) {
+  reference task.bug.special_characters_detected:
+  - we also need to remove weird characters like: =: Q Aa 0
 }
 
 task.bug.special_characters_detected (completed) {
