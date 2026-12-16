@@ -111,6 +111,13 @@ spec {
   - POST /api/kindle_load_all (server-sent progress events)
 }
 
+task.test.sample_content (completed) {
+  screenshot: .chat/kindle/sample_content.png
+  output_doc: .chat/kindle/sample_content.docx
+
+  extract all text from {screenshot}, save the text to {output_doc}, remember to preserve all math symbols!
+}
+
 task.refactor.copy_and_paste (completed) {
   major refactor:
   - for every single page, in the browser, simulate the following action:
