@@ -7641,6 +7641,7 @@
     background: #101b26;
   }
   .periodic-element-head-main { flex: 1; min-width: 0; }
+  .periodic-element-tts { flex: 0 0 auto; margin-top: 1px; }
   .periodic-element-title { color: var(--accent); font-weight: 700; font-size: 16px; }
   .periodic-element-meta { color: var(--dim); font-size: 11px; margin-top: 4px; }
   .periodic-element-body {
@@ -8079,6 +8080,16 @@
         <div id="periodic-element-title" class="periodic-element-title">Element</div>
         <div id="periodic-element-meta" class="periodic-element-meta"></div>
       </div>
+      <button id="periodic-element-tts" class="news-tts periodic-element-tts" type="button" disabled
+              title="Read this element description aloud" aria-label="Read this element description aloud">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+          <path class="tts-wave" d="M16 8.6a4.8 4.8 0 0 1 0 6.8" fill="none"
+                stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          <path class="tts-wave" d="M18.6 6a8.4 8.4 0 0 1 0 12" fill="none"
+                stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
       <button id="periodic-element-close" type="button" title="Close (Esc)" aria-label="Close element">×</button>
     </div>
     <div id="periodic-element-body" class="markdown periodic-element-body">
@@ -16656,9 +16667,15 @@ const periodicElementPanelEl = $("#periodic-element-panel");
 const periodicElementTitleEl = $("#periodic-element-title");
 const periodicElementMetaEl = $("#periodic-element-meta");
 const periodicElementBodyEl = $("#periodic-element-body");
+const periodicElementTtsEl = $("#periodic-element-tts");
+const PERIODIC_TTS_ENGINE = "phonon";
+const PERIODIC_TTS_VOICE = "Miles";
+const PERIODIC_TTS_SPEED = 1.05;
 let periodicBuilt = false;
 let periodicElementRequest = 0;
 let periodicElementText = "";
+let periodicTtsState = null;
+let periodicTtsGeneration = 0;
 
 function buildPeriodicTable() {
   if (!periodicGridEl || periodicBuilt) return;
@@ -16702,6 +16719,128 @@ function buildPeriodicTable() {
   }
 }
 
+function syncPeriodicElementTtsButton() {
+  if (!periodicElementTtsEl) return;
+  const state = periodicTtsState;
+  const playing = Boolean(state);
+  const hasText = Boolean(String(periodicElementText || "").trim());
+  periodicElementTtsEl.disabled = !hasText && !playing;
+  periodicElementTtsEl.classList.toggle("is-playing", playing);
+  periodicElementTtsEl.classList.toggle(
+    "is-loading",
+    Boolean(state && state.loading)
+  );
+  periodicElementTtsEl.title = playing
+    ? "Stop reading this element description"
+    : hasText
+      ? "Read this element description aloud"
+      : "Waiting for the element description…";
+  periodicElementTtsEl.setAttribute(
+    "aria-label",
+    playing
+      ? "Stop reading this element description"
+      : "Read this element description aloud"
+  );
+}
+
+function stopPeriodicElementSpeech() {
+  periodicTtsGeneration += 1;
+  const state = periodicTtsState;
+  periodicTtsState = null;
+  if (!state) {
+    syncPeriodicElementTtsButton();
+    return;
+  }
+  if (state.controller) state.controller.abort();
+  if (state.audio) {
+    state.audio.onended = null;
+    state.audio.onerror = null;
+    state.audio.pause();
+    state.audio.removeAttribute("src");
+    state.audio.load();
+  }
+  if (state.url) URL.revokeObjectURL(state.url);
+  syncPeriodicElementTtsButton();
+}
+
+async function speakPeriodicElementText() {
+  if (periodicTtsState) {
+    stopPeriodicElementSpeech();
+    return;
+  }
+  const text = String(periodicElementText || "").trim();
+  if (!text) return;
+  const generation = periodicTtsGeneration + 1;
+  periodicTtsGeneration = generation;
+  const controller = new AbortController();
+  const state = {
+    loading: true,
+    controller,
+    audio: null,
+    url: "",
+  };
+  periodicTtsState = state;
+  syncPeriodicElementTtsButton();
+  try {
+    const response = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        engine: PERIODIC_TTS_ENGINE,
+        voice: PERIODIC_TTS_VOICE,
+        speed: PERIODIC_TTS_SPEED,
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.text();
+        if (body) {
+          try {
+            detail = JSON.parse(body).error || detail;
+          } catch {
+            detail = body.slice(0, 200);
+          }
+        }
+      } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    const blob = await response.blob();
+    if (generation !== periodicTtsGeneration) return;
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio();
+    state.loading = false;
+    state.controller = null;
+    state.audio = audio;
+    state.url = url;
+    audio.onended = () => {
+      if (generation === periodicTtsGeneration) {
+        stopPeriodicElementSpeech();
+      }
+    };
+    audio.onerror = () => {
+      if (generation === periodicTtsGeneration) {
+        stopPeriodicElementSpeech();
+        toast("Could not play the element description.");
+      }
+    };
+    audio.src = url;
+    await audio.play();
+    syncPeriodicElementTtsButton();
+  } catch (error) {
+    if (generation !== periodicTtsGeneration) return;
+    if (error?.name === "AbortError") return;
+    stopPeriodicElementSpeech();
+    toast(
+      `Could not read the element description: ${
+        error?.message || String(error)
+      }`
+    );
+  }
+}
+
 function openPeriodicTable() {
   if (!periodicPanelEl) return;
   buildPeriodicTable();
@@ -16711,8 +16850,10 @@ function openPeriodicTable() {
 
 function closePeriodicElement() {
   periodicElementRequest += 1;
+  stopPeriodicElementSpeech();
   if (periodicElementPanelEl) periodicElementPanelEl.hidden = true;
   periodicElementText = "";
+  syncPeriodicElementTtsButton();
 }
 
 function closePeriodicTable() {
@@ -16723,9 +16864,11 @@ function closePeriodicTable() {
 
 async function openPeriodicElement(element) {
   if (!periodicElementPanelEl || !element) return;
+  stopPeriodicElementSpeech();
   const requestId = periodicElementRequest + 1;
   periodicElementRequest = requestId;
   periodicElementText = "";
+  syncPeriodicElementTtsButton();
   periodicElementPanelEl.hidden = false;
   periodicElementTitleEl.textContent = `${element.name} (${element.symbol})`;
   periodicElementMetaEl.textContent =
@@ -16749,6 +16892,7 @@ async function openPeriodicElement(element) {
     if (requestId !== periodicElementRequest) return;
     const text = String(data?.text || "").trim();
     periodicElementText = text;
+    syncPeriodicElementTtsButton();
     periodicElementBodyEl.textContent = "";
     if (text) {
       periodicElementBodyEl.appendChild(
@@ -16762,6 +16906,8 @@ async function openPeriodicElement(element) {
     }
   } catch (error) {
     if (requestId !== periodicElementRequest) return;
+    periodicElementText = "";
+    syncPeriodicElementTtsButton();
     periodicElementBodyEl.textContent =
       `Could not load ${element.name}: ${error?.message || String(error)}`;
   }
@@ -16769,6 +16915,11 @@ async function openPeriodicElement(element) {
 
 if (periodicGridEl) {
   $("#periodic-close").addEventListener("click", closePeriodicTable);
+  periodicElementTtsEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    speakPeriodicElementText();
+  });
   $("#periodic-element-close").addEventListener("click", closePeriodicElement);
   periodicElementBodyEl.addEventListener("click", (event) => {
     const wordEl = event.target.closest?.(".word");

@@ -1,6 +1,11 @@
 knowledge_llm: ollama local model qwen4:35b-a3b
 
 task (completed) {
+  in the elment modal:
+  add voice reading for the element's detail text, the voice will be like a male teacher
+}
+
+task (completed) {
   in this game, we will have a modal:
   - it will present the periodic table
   - when clicking on each element, open up the element modal showing me what this element is about using {knowledge_llm}
