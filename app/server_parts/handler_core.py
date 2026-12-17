@@ -2531,6 +2531,16 @@ class HandlerCoreMixin:
                 return
             self._send_json(result)
             return
+        if parsed.path == "/api/periodic_element":
+            payload = self._read_json()
+            if payload is None:
+                return
+            symbol = str(payload.get("symbol") or "").strip()
+            if not symbol:
+                self._send_error_json("Missing element symbol", 400)
+                return
+            self._handle_periodic_element(symbol)
+            return
         if parsed.path == "/api/game_current_location":
             payload = self._read_json()
             if payload is None:

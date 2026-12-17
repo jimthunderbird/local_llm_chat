@@ -231,7 +231,7 @@ def list_game_prompts() -> list[dict]:
             "title": str(meta.get("title") or name.replace("_", " ").title()),
             "playable": (
                 name in GAME_START_LOCATIONS
-                or name == "travel_on_the_globe"
+                or name in {"travel_on_the_globe", "periodic_table"}
             ),
             "youtube_video_search_prefix": _game_prompt_video_prefix(path),
             "bounds": _game_prompt_exploration_bounds(path),

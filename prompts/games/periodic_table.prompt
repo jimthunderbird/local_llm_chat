@@ -1,0 +1,7 @@
+knowledge_llm: ollama local model qwen4:35b-a3b
+
+task (completed) {
+  in this game, we will have a modal:
+  - it will present the periodic table
+  - when clicking on each element, open up the element modal showing me what this element is about using {knowledge_llm}
+}

@@ -29,6 +29,7 @@ The split follows the feature requirements in `prompts/*.prompt`:
 | `wikivoyage.py` | Wikivoyage search and full articles | `wikivoyage.prompt` |
 | `map.py` | Geocoding, nearby places, restaurants, routes | `map.prompt` |
 | `game.py` | Map explorer games and place modals | `game.prompt`, `games/*.prompt` |
+| `periodic_table.py` | Periodic-table element descriptions | `games/periodic_table.prompt` |
 | `changelog.py` | `.logs` summary pages | `changelog.prompt` |
 | `system_design.py` | System Design and Architecture topic list and Markdown reader | `system_design_and_architecture.prompt` |
 | `mathtutor.py` | Math tutor uploads and practice problems | `mathtutor.prompt` |
