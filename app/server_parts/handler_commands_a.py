@@ -498,15 +498,27 @@ class HandlerCommandsAMixin:
             )
 
     def _handle_periodic_element(self, symbol: str) -> None:
+        self._begin_sse()
         try:
-            payload = periodic_element_info(symbol)
+            payload = stream_periodic_element_info(
+                symbol,
+                on_delta=lambda text: self._sse_text("delta", text),
+            )
+            self._sse("done", payload)
+        except ClientDisconnected:
+            pass
         except ValueError as exc:
-            self._send_error_json(str(exc), 400)
-            return
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
         except Exception as exc:
-            self._send_error_json(str(exc), 502)
-            return
-        self._send_json(payload)
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
 
     def _command_game(self, argument: str) -> None:
         """List the available explorer games or start one.
@@ -771,7 +783,7 @@ from .docs import BRITANNICA_SEARCH_URL, BRITANNICA_SOURCE_LABEL, MDN_SEARCH_URL
 from .game import _game_bounds_contain, game_objects, list_game_prompts, saved_game_start
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_START_LOCATIONS, MAP_RESTAURANT_RADIUS_METERS, MAP_SEARCH_RADIUS_METERS, WIKIPEDIA_API_URL, search_map_places
 from .news_research import NEWS_SOURCES, NEWS_SOURCE_USAGE, split_news_search_website
-from .periodic_table import periodic_element_info
-from .retrieval import news_id_for_item, news_is_learned
+from .periodic_table import stream_periodic_element_info
+from .retrieval import ClientDisconnected, news_id_for_item, news_is_learned
 from .stackoverflow import STACKOVERFLOW_BASE_URL, search_stackoverflow_questions
 from .wikivoyage import WIKIVOYAGE_SEARCH_URL, search_wikivoyage_destinations

@@ -2,6 +2,12 @@ knowledge_llm: ollama local model qwen4:35b-a3b
 
 task (completed) {
   in the elment modal:
+  - the element's detail text should be streamed immediately instead of present in whole after a while
+  - add simplified chinese translation of the element's detail text
+}
+
+task (completed) {
+  in the elment modal:
   add voice reading for the element's detail text, the voice will be like a male teacher
 }
 

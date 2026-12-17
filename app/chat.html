@@ -7641,7 +7641,16 @@
     background: #101b26;
   }
   .periodic-element-head-main { flex: 1; min-width: 0; }
+  .periodic-element-translate { flex: 0 0 auto; margin-top: 1px; }
   .periodic-element-tts { flex: 0 0 auto; margin-top: 1px; }
+  .periodic-element-translation {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid #223344;
+  }
+  .periodic-element-translation .translation-label {
+    margin-bottom: 8px;
+  }
   .periodic-element-title { color: var(--accent); font-weight: 700; font-size: 16px; }
   .periodic-element-meta { color: var(--dim); font-size: 11px; margin-top: 4px; }
   .periodic-element-body {
@@ -8080,6 +8089,8 @@
         <div id="periodic-element-title" class="periodic-element-title">Element</div>
         <div id="periodic-element-meta" class="periodic-element-meta"></div>
       </div>
+      <button id="periodic-element-translate" class="translate-btn periodic-element-translate" type="button" disabled
+              title="Translate this element description into Simplified Chinese">中文</button>
       <button id="periodic-element-tts" class="news-tts periodic-element-tts" type="button" disabled
               title="Read this element description aloud" aria-label="Read this element description aloud">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -8093,7 +8104,13 @@
       <button id="periodic-element-close" type="button" title="Close (Esc)" aria-label="Close element">×</button>
     </div>
     <div id="periodic-element-body" class="markdown periodic-element-body">
-      <div class="periodic-element-loading">Consulting the local knowledge model…</div>
+      <div id="periodic-element-detail" class="periodic-element-detail">
+        <div class="periodic-element-loading">Consulting the local knowledge model…</div>
+      </div>
+      <div id="periodic-element-translation" class="periodic-element-translation" hidden>
+        <div class="translation-label">中文翻译</div>
+        <div id="periodic-element-translation-body" class="markdown"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -16667,15 +16684,26 @@ const periodicElementPanelEl = $("#periodic-element-panel");
 const periodicElementTitleEl = $("#periodic-element-title");
 const periodicElementMetaEl = $("#periodic-element-meta");
 const periodicElementBodyEl = $("#periodic-element-body");
+const periodicElementDetailEl = $("#periodic-element-detail");
+const periodicElementTranslationEl = $("#periodic-element-translation");
+const periodicElementTranslationBodyEl = $("#periodic-element-translation-body");
+const periodicElementTranslateEl = $("#periodic-element-translate");
 const periodicElementTtsEl = $("#periodic-element-tts");
 const PERIODIC_TTS_ENGINE = "phonon";
 const PERIODIC_TTS_VOICE = "Miles";
 const PERIODIC_TTS_SPEED = 1.05;
 let periodicBuilt = false;
 let periodicElementRequest = 0;
+let periodicElementController = null;
+let periodicElementStreaming = false;
+let periodicElementRenderPending = false;
 let periodicElementText = "";
 let periodicTtsState = null;
 let periodicTtsGeneration = 0;
+let periodicTranslationText = "";
+let periodicTranslationController = null;
+let periodicTranslationGeneration = 0;
+let periodicTranslationBusy = false;
 
 function buildPeriodicTable() {
   if (!periodicGridEl || periodicBuilt) return;
@@ -16724,7 +16752,8 @@ function syncPeriodicElementTtsButton() {
   const state = periodicTtsState;
   const playing = Boolean(state);
   const hasText = Boolean(String(periodicElementText || "").trim());
-  periodicElementTtsEl.disabled = !hasText && !playing;
+  const ready = hasText && !periodicElementStreaming;
+  periodicElementTtsEl.disabled = !ready && !playing;
   periodicElementTtsEl.classList.toggle("is-playing", playing);
   periodicElementTtsEl.classList.toggle(
     "is-loading",
@@ -16732,15 +16761,158 @@ function syncPeriodicElementTtsButton() {
   );
   periodicElementTtsEl.title = playing
     ? "Stop reading this element description"
-    : hasText
-      ? "Read this element description aloud"
-      : "Waiting for the element description…";
+    : periodicElementStreaming
+      ? "Waiting for the element description to finish…"
+      : ready
+        ? "Read this element description aloud"
+        : "Waiting for the element description…";
   periodicElementTtsEl.setAttribute(
     "aria-label",
     playing
       ? "Stop reading this element description"
       : "Read this element description aloud"
   );
+}
+
+function syncPeriodicElementTranslateButton() {
+  if (!periodicElementTranslateEl) return;
+  const hasText = Boolean(String(periodicElementText || "").trim());
+  const ready = hasText && !periodicElementStreaming;
+  periodicElementTranslateEl.disabled = !ready || periodicTranslationBusy;
+  periodicElementTranslateEl.textContent = periodicTranslationBusy
+    ? "翻译中…"
+    : "中文";
+  periodicElementTranslateEl.title = periodicTranslationBusy
+    ? "Translating the element description…"
+    : periodicElementStreaming
+      ? "Waiting for the element description to finish…"
+      : ready
+        ? (periodicTranslationText
+          ? "Show or hide the Simplified Chinese translation"
+          : "Translate this element description into Simplified Chinese")
+        : "Waiting for the element description…";
+}
+
+function resetPeriodicElementTranslation() {
+  periodicTranslationGeneration += 1;
+  if (periodicTranslationController) {
+    periodicTranslationController.abort();
+    periodicTranslationController = null;
+  }
+  periodicTranslationBusy = false;
+  periodicTranslationText = "";
+  if (periodicElementTranslationEl) {
+    periodicElementTranslationEl.hidden = true;
+  }
+  if (periodicElementTranslationBodyEl) {
+    periodicElementTranslationBodyEl.textContent = "";
+  }
+  syncPeriodicElementTranslateButton();
+}
+
+function renderPeriodicElementDetail() {
+  if (!periodicElementDetailEl || periodicElementRenderPending) return;
+  periodicElementRenderPending = true;
+  window.setTimeout(() => {
+    periodicElementRenderPending = false;
+    if (!periodicElementDetailEl) return;
+    periodicElementDetailEl.textContent = "";
+    const text = String(periodicElementText || "");
+    if (text.trim()) {
+      periodicElementDetailEl.appendChild(
+        renderMarkdown(text, true, null, { highlight: false })
+      );
+      return;
+    }
+    const loading = document.createElement("div");
+    loading.className = "periodic-element-loading";
+    loading.textContent = periodicElementStreaming
+      ? "Streaming the element description…"
+      : "No description was returned.";
+    periodicElementDetailEl.appendChild(loading);
+  }, 55);
+}
+
+async function startPeriodicElementTranslation() {
+  const text = String(periodicElementText || "").trim();
+  if (!text || periodicElementStreaming || periodicTranslationBusy) return;
+  if (periodicTranslationText) {
+    if (periodicElementTranslationEl) {
+      periodicElementTranslationEl.hidden = !periodicElementTranslationEl.hidden;
+    }
+    syncPeriodicElementTranslateButton();
+    return;
+  }
+  const generation = periodicTranslationGeneration + 1;
+  periodicTranslationGeneration = generation;
+  const controller = new AbortController();
+  periodicTranslationController = controller;
+  periodicTranslationBusy = true;
+  periodicTranslationText = "";
+  if (periodicElementTranslationEl) {
+    periodicElementTranslationEl.hidden = false;
+  }
+  if (periodicElementTranslationBodyEl) {
+    periodicElementTranslationBodyEl.textContent = "";
+  }
+  syncPeriodicElementTranslateButton();
+  const isCurrent = () => generation === periodicTranslationGeneration;
+  streamSSE(
+    "/api/translate",
+    { text },
+    {
+      delta: (data) => {
+        if (!isCurrent()) return;
+        periodicTranslationText += String(data?.text || "");
+        if (periodicElementTranslationBodyEl) {
+          periodicElementTranslationBodyEl.textContent = "";
+          periodicElementTranslationBodyEl.appendChild(
+            renderMarkdown(
+              periodicTranslationText,
+              true,
+              null,
+              { highlight: false }
+            )
+          );
+        }
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        periodicTranslationBusy = false;
+        if (periodicElementTranslationBodyEl) {
+          periodicElementTranslationBodyEl.textContent =
+            data?.message || "Translation failed.";
+        }
+        syncPeriodicElementTranslateButton();
+      },
+      done: () => {
+        if (!isCurrent()) return;
+        periodicTranslationBusy = false;
+        if (periodicTranslationController === controller) {
+          periodicTranslationController = null;
+        }
+        syncPeriodicElementTranslateButton();
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      periodicTranslationBusy = false;
+      if (periodicElementTranslationBodyEl) {
+        periodicElementTranslationBodyEl.textContent =
+          `Translation failed: ${error?.message || String(error)}`;
+      }
+      syncPeriodicElementTranslateButton();
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      periodicTranslationBusy = false;
+      if (periodicTranslationController === controller) {
+        periodicTranslationController = null;
+      }
+      syncPeriodicElementTranslateButton();
+    });
 }
 
 function stopPeriodicElementSpeech() {
@@ -16850,10 +17022,17 @@ function openPeriodicTable() {
 
 function closePeriodicElement() {
   periodicElementRequest += 1;
+  if (periodicElementController) {
+    periodicElementController.abort();
+    periodicElementController = null;
+  }
+  periodicElementStreaming = false;
   stopPeriodicElementSpeech();
+  resetPeriodicElementTranslation();
   if (periodicElementPanelEl) periodicElementPanelEl.hidden = true;
   periodicElementText = "";
   syncPeriodicElementTtsButton();
+  syncPeriodicElementTranslateButton();
 }
 
 function closePeriodicTable() {
@@ -16865,56 +17044,102 @@ function closePeriodicTable() {
 async function openPeriodicElement(element) {
   if (!periodicElementPanelEl || !element) return;
   stopPeriodicElementSpeech();
+  resetPeriodicElementTranslation();
+  if (periodicElementController) {
+    periodicElementController.abort();
+    periodicElementController = null;
+  }
   const requestId = periodicElementRequest + 1;
   periodicElementRequest = requestId;
   periodicElementText = "";
+  periodicElementStreaming = true;
   syncPeriodicElementTtsButton();
+  syncPeriodicElementTranslateButton();
   periodicElementPanelEl.hidden = false;
   periodicElementTitleEl.textContent = `${element.name} (${element.symbol})`;
   periodicElementMetaEl.textContent =
     `Atomic number ${element.number} · ${PERIODIC_CATEGORY_LABELS[element.category] || "Element"}`;
-  periodicElementBodyEl.textContent = "";
-  const loading = document.createElement("div");
-  loading.className = "periodic-element-loading";
-  loading.textContent = `Consulting the local knowledge model about ${element.name}…`;
-  periodicElementBodyEl.appendChild(loading);
-  try {
-    const response = await fetch("/api/periodic_element", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ symbol: element.symbol }),
-    });
-    let data = {};
-    try { data = await response.json(); } catch { /* use status */ }
-    if (!response.ok) {
-      throw new Error(data?.error || `HTTP ${response.status}`);
-    }
-    if (requestId !== periodicElementRequest) return;
-    const text = String(data?.text || "").trim();
-    periodicElementText = text;
-    syncPeriodicElementTtsButton();
-    periodicElementBodyEl.textContent = "";
-    if (text) {
-      periodicElementBodyEl.appendChild(
-        renderMarkdown(text, true, null, { highlight: false })
-      );
-    } else {
-      const empty = document.createElement("div");
-      empty.className = "periodic-element-loading";
-      empty.textContent = "No description was returned.";
-      periodicElementBodyEl.appendChild(empty);
-    }
-  } catch (error) {
-    if (requestId !== periodicElementRequest) return;
-    periodicElementText = "";
-    syncPeriodicElementTtsButton();
-    periodicElementBodyEl.textContent =
-      `Could not load ${element.name}: ${error?.message || String(error)}`;
+  if (periodicElementDetailEl) {
+    periodicElementDetailEl.textContent = "";
+    const loading = document.createElement("div");
+    loading.className = "periodic-element-loading";
+    loading.textContent = `Streaming what ${element.name} is about…`;
+    periodicElementDetailEl.appendChild(loading);
   }
+  const controller = new AbortController();
+  periodicElementController = controller;
+  const isCurrent = () => requestId === periodicElementRequest;
+  const finish = (render = true) => {
+    if (!isCurrent()) return;
+    periodicElementStreaming = false;
+    if (periodicElementController === controller) {
+      periodicElementController = null;
+    }
+    syncPeriodicElementTtsButton();
+    syncPeriodicElementTranslateButton();
+    if (render) renderPeriodicElementDetail();
+  };
+  streamSSE(
+    "/api/periodic_element",
+    { symbol: element.symbol },
+    {
+      start: (data) => {
+        if (!isCurrent()) return;
+        if (data?.name) {
+          periodicElementTitleEl.textContent =
+            `${data.name} (${data.symbol || element.symbol})`;
+        }
+      },
+      delta: (data) => {
+        if (!isCurrent()) return;
+        periodicElementText += String(data?.text || "");
+        renderPeriodicElementDetail();
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        periodicElementText = "";
+        if (periodicElementDetailEl) {
+          periodicElementDetailEl.textContent =
+            `Could not load ${element.name}: ${
+              data?.message || "Unknown error"
+            }`;
+        }
+        finish(false);
+      },
+      done: (data) => {
+        if (!isCurrent()) return;
+        const finalText = String(data?.text || "").trim();
+        if (!periodicElementText.trim() && finalText) {
+          periodicElementText = finalText;
+        }
+        finish();
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      periodicElementText = "";
+      if (periodicElementDetailEl) {
+        periodicElementDetailEl.textContent =
+          `Could not load ${element.name}: ${
+            error?.message || String(error)
+          }`;
+      }
+      finish(false);
+    })
+    .finally(() => {
+      if (isCurrent() && periodicElementStreaming) finish();
+    });
 }
 
 if (periodicGridEl) {
   $("#periodic-close").addEventListener("click", closePeriodicTable);
+  periodicElementTranslateEl.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startPeriodicElementTranslation();
+  });
   periodicElementTtsEl.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();

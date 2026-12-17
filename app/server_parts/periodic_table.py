@@ -135,3 +135,96 @@ def periodic_element_info(symbol: str) -> dict:
     except OSError:
         pass
     return {"symbol": clean, "name": name, "number": number, "text": text}
+
+def _periodic_element_prompt(clean: str, name: str, number: int) -> str:
+    return (
+        "You are a concise chemistry reference for a general reader.\n"
+        f"Explain the chemical element {name} ({clean}), atomic number "
+        f"{number}.\n"
+        "Write 3 short paragraphs covering: (1) what it is and where it "
+        "fits in the periodic table, (2) notable properties and everyday or "
+        "industrial uses, and (3) one interesting historical or scientific "
+        "fact. Use plain language, no tables, and no more than 230 words."
+    )
+
+
+def _periodic_cached_text(clean: str) -> str:
+    with _PERIODIC_CACHE_LOCK:
+        cached = _PERIODIC_CACHE.get(clean)
+    if cached:
+        return cached
+    try:
+        text = _periodic_cache_path(clean).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    if text:
+        with _PERIODIC_CACHE_LOCK:
+            _PERIODIC_CACHE[clean] = text
+    return text
+
+
+def _store_periodic_text(clean: str, text: str) -> None:
+    text = str(text or "").strip()
+    if not text:
+        return
+    with _PERIODIC_CACHE_LOCK:
+        _PERIODIC_CACHE[clean] = text
+    try:
+        PERIODIC_DISK_DIR.mkdir(parents=True, exist_ok=True)
+        _periodic_cache_path(clean).write_text(text + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def stream_periodic_element_info(symbol: str, on_delta=None) -> dict:
+    """Stream one element description from the local model, caching the result."""
+    clean, name, number = _normalized_element(symbol)
+    cached = _periodic_cached_text(clean)
+    if cached:
+        if on_delta is not None:
+            on_delta(cached)
+        return {"symbol": clean, "name": name, "number": number, "text": cached}
+
+    prompt = _periodic_element_prompt(clean, name, number)
+    payload = {
+        "model": PERIODIC_MODEL,
+        "prompt": prompt,
+        "stream": True,
+        "think": False,
+        "keep_alive": chat.OLLAMA_KEEP_ALIVE,
+        "options": {"temperature": 0.3, "num_ctx": 4096},
+    }
+    parts: list[str] = []
+    try:
+        with requests.post(
+            f"{chat.OLLAMA_HOST}/api/generate",
+            json=payload,
+            stream=True,
+            timeout=(10, 300),
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if event.get("error"):
+                    raise RuntimeError(f"Ollama error: {event['error']}")
+                token = event.get("response", "")
+                if token:
+                    parts.append(token)
+                    if on_delta is not None:
+                        on_delta(token)
+                if event.get("done"):
+                    break
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"Could not reach Ollama at {chat.OLLAMA_HOST}: {exc}"
+        ) from exc
+    text = "".join(parts).strip()
+    if not text:
+        raise RuntimeError("The element description came back empty")
+    _store_periodic_text(clean, text)
+    return {"symbol": clean, "name": name, "number": number, "text": text}
