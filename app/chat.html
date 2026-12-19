@@ -3169,8 +3169,9 @@
     border: 1px solid #2b4056;
     border-radius: 4px;
     color: var(--accent-2);
-    font-size: 10.5px;
+    font-size: 11.5px;
     line-height: 1;
+    min-width: 20px;
     padding: 3px 5px;
     cursor: pointer;
   }
@@ -3182,11 +3183,22 @@
     opacity: .35;
     cursor: default;
   }
-  #news-font-size {
-    min-width: 28px;
-    text-align: center;
+  #news-zoom-percent {
+    width: 44px;
+    min-width: 44px;
+    background: #0b131b;
+    border: 1px solid #2b4056;
+    border-radius: 4px;
     color: var(--dim);
     font-size: 10px;
+    line-height: 1;
+    padding: 3px 2px;
+    text-align: center;
+    outline: none;
+  }
+  #news-zoom-percent:focus {
+    color: var(--text);
+    border-color: var(--accent-2);
   }
   .news-page-jumper {
     display: flex;
@@ -7863,11 +7875,13 @@
       <button id="news-back" type="button"
               title="Back to the book (Esc)" aria-label="Back to the book" hidden>‹ Back</button>
       <span id="news-font-controls" hidden>
-        <button id="news-font-dec" type="button"
-                title="Decrease PDF font size" aria-label="Decrease font size">A−</button>
-        <span id="news-font-size" title="PDF text size">22px</span>
-        <button id="news-font-inc" type="button"
-                title="Increase PDF font size" aria-label="Increase font size">A+</button>
+        <button id="news-zoom-out" type="button"
+                title="Zoom out" aria-label="Zoom out">−</button>
+        <input id="news-zoom-percent" type="text" inputmode="decimal"
+               value="100%" title="PDF zoom (100% = default text size). Type a percentage and press Enter."
+               aria-label="PDF zoom percentage">
+        <button id="news-zoom-in" type="button"
+                title="Zoom in" aria-label="Zoom in">+</button>
       </span>
       <button id="news-prev" class="news-nav" type="button"
               title="Previous restaurant" aria-label="Previous restaurant" hidden>‹</button>
@@ -8801,9 +8815,9 @@ const newsTitleEl = $("#news-title");
 const newsMetaEl = $("#news-meta");
 const newsBackEl = $("#news-back");
 const newsFontControlsEl = $("#news-font-controls");
-const newsFontDecEl = $("#news-font-dec");
-const newsFontIncEl = $("#news-font-inc");
-const newsFontSizeEl = $("#news-font-size");
+const newsZoomOutEl = $("#news-zoom-out");
+const newsZoomInEl = $("#news-zoom-in");
+const newsZoomPercentEl = $("#news-zoom-percent");
 const newsPageJumperEl = $("#news-page-jumper");
 const newsPageInputEl = $("#news-page-input");
 const newsPageTotalEl = $("#news-page-total");
@@ -9592,7 +9606,15 @@ const newsModalStack = [];
 // shrink its font size and still fit completely (task.fit_book_to_screen).
 const PDF_BOOK_FONT_SIZES = [6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 20, 22, 24, 28];
 const PDF_BOOK_DEFAULT_FONT_SIZE = 22;
+const PDF_BOOK_ZOOM_MIN = 20;
+const PDF_BOOK_ZOOM_MAX = 400;
+const PDF_BOOK_ZOOM_STEPS = [
+  20, 25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400,
+];
 let bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
+// Auto-fit is used until the reader explicitly chooses a zoom level. After
+// that, the page may be larger than the modal and scroll, as in a PDF viewer.
+let bookZoomLocked = false;
 let knowledgeGraphData = null;
 let knowledgeGraphBusy = false;
 let knowledgeGraphController = null;
@@ -19942,6 +19964,10 @@ function openPdfBookReader(item) {
     pdfLearnProgress: null,
     pdfLearnController: null,
   };
+  // Every book starts at the fit-to-modal zoom, then the user can zoom in/out
+  // or type a custom percentage.
+  bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
+  bookZoomLocked = false;
   openNewsModal(reader);
   // Put keyboard focus inside the reader immediately so the left/right
   // arrow keys navigate pages without an extra click.
@@ -29322,16 +29348,24 @@ function cancelNewsPodcastGeneration(item) {
   }
 }
 
+function bookZoomPercentValue() {
+  const raw = Math.round(
+    (bookFontSize / PDF_BOOK_DEFAULT_FONT_SIZE) * 100
+  );
+  return Math.max(PDF_BOOK_ZOOM_MIN, Math.min(PDF_BOOK_ZOOM_MAX, raw));
+}
+
 function updateBookFontControls() {
   if (!newsFontControlsEl) return;
   const pdf = Boolean(newsItem?.pdf);
   newsFontControlsEl.hidden = !pdf;
   if (!pdf) return;
-  let index = PDF_BOOK_FONT_SIZES.indexOf(bookFontSize);
-  if (index < 0) index = 0;
-  newsFontSizeEl.textContent = `${bookFontSize}px`;
-  newsFontDecEl.disabled = index <= 0;
-  newsFontIncEl.disabled = index >= PDF_BOOK_FONT_SIZES.length - 1;
+  const percent = bookZoomPercentValue();
+  if (document.activeElement !== newsZoomPercentEl) {
+    newsZoomPercentEl.value = `${percent}%`;
+  }
+  newsZoomOutEl.disabled = percent <= PDF_BOOK_ZOOM_MIN;
+  newsZoomInEl.disabled = percent >= PDF_BOOK_ZOOM_MAX;
 }
 
 function updatePdfPageJumper() {
@@ -29873,6 +29907,9 @@ function pdfPageWidthFor(frame, referenceHeight, fontSize) {
  * whole page fits, and cap the rendered width by the available height so even
  * the smallest step cannot spill out of the modal. */
 function fitPdfPageToModal(frame, image, referenceHeight) {
+  // Once the user picks a zoom level, honor it even when the page is larger
+  // than the modal; the reader can then scroll like a normal PDF viewer.
+  if (bookZoomLocked) return 0;
   const availableWidth = Math.max(240, newsBodyEl.clientWidth - 8);
   const availableHeight = newsBodyEl.clientHeight;
   if (!image?.naturalWidth || !(availableHeight > 0)) return 0;
@@ -29923,19 +29960,41 @@ function applyPdfFontScale() {
   if (width) frame.style.width = `${width}px`;
 }
 
-function changeBookFontSize(delta) {
-  const index = PDF_BOOK_FONT_SIZES.indexOf(bookFontSize);
-  const next = Math.max(
-    0,
-    Math.min(
-      PDF_BOOK_FONT_SIZES.length - 1,
-      (index < 0 ? 0 : index) + delta
-    )
-  );
-  if (next === index) return;
-  bookFontSize = PDF_BOOK_FONT_SIZES[next];
+function parseBookZoomPercent(value) {
+  const text = String(value ?? "").trim().replace(/%/g, "").trim();
+  if (!text) return null;
+  const number = Number(text);
+  if (!Number.isFinite(number) || number <= 0) return null;
+  return Math.max(PDF_BOOK_ZOOM_MIN, Math.min(PDF_BOOK_ZOOM_MAX, number));
+}
+
+function setBookZoomPercent(value) {
+  const percent = parseBookZoomPercent(value);
+  if (percent == null) return false;
+  bookZoomLocked = true;
+  bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE * percent / 100;
   updateBookFontControls();
   applyPdfFontScale();
+  return true;
+}
+
+function stepBookZoom(delta) {
+  const current = bookZoomPercentValue();
+  let target = null;
+  if (delta > 0) {
+    target = PDF_BOOK_ZOOM_STEPS.find((step) => step > current + 0.5);
+  } else {
+    for (let i = PDF_BOOK_ZOOM_STEPS.length - 1; i >= 0; i -= 1) {
+      if (PDF_BOOK_ZOOM_STEPS[i] < current - 0.5) {
+        target = PDF_BOOK_ZOOM_STEPS[i];
+        break;
+      }
+    }
+  }
+  if (target == null) {
+    target = delta > 0 ? PDF_BOOK_ZOOM_MAX : PDF_BOOK_ZOOM_MIN;
+  }
+  setBookZoomPercent(target);
 }
 
 function updateRestaurantNav() {
@@ -33232,15 +33291,29 @@ newsBackEl.addEventListener("click", (event) => {
   event.stopPropagation();
   closeNewsModal();
 });
-newsFontDecEl.addEventListener("click", (event) => {
+newsZoomOutEl.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
-  changeBookFontSize(-1);
+  stepBookZoom(-1);
 });
-newsFontIncEl.addEventListener("click", (event) => {
+newsZoomInEl.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
-  changeBookFontSize(1);
+  stepBookZoom(1);
+});
+newsZoomPercentEl.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!setBookZoomPercent(newsZoomPercentEl.value)) {
+    updateBookFontControls();
+  }
+  newsBodyEl.focus({ preventScroll: true });
+});
+newsZoomPercentEl.addEventListener("blur", () => {
+  if (!setBookZoomPercent(newsZoomPercentEl.value)) {
+    updateBookFontControls();
+  }
 });
 newsPageGoEl.addEventListener("click", (event) => {
   event.preventDefault();
