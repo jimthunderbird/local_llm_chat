@@ -9588,7 +9588,9 @@ let popupAnchorRect = null;
 let newsItem = null;
 const newsModalStack = [];
 // PDF book text starts at 22px so the rendered page is comfortable to read.
-const PDF_BOOK_FONT_SIZES = [13, 15, 17, 20, 22, 24, 28];
+// The smaller steps exist so a page that is too tall for the reader modal can
+// shrink its font size and still fit completely (task.fit_book_to_screen).
+const PDF_BOOK_FONT_SIZES = [6, 7, 8, 9, 10, 11, 12, 13, 15, 17, 20, 22, 24, 28];
 const PDF_BOOK_DEFAULT_FONT_SIZE = 22;
 let bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
 let knowledgeGraphData = null;
@@ -29851,17 +29853,56 @@ function closeKnowledgeGraph() {
   if (newsItem?.pdf) newsBodyEl.focus({ preventScroll: true });
 }
 
-function pdfPageWidthFor(frame, referenceHeight) {
+function pdfPageWidthFor(frame, referenceHeight, fontSize) {
   const image = frame?.querySelector("img");
   if (!image?.naturalWidth) return 0;
   const available = Math.max(240, newsBodyEl.clientWidth - 8);
   const fullHeight = available * image.naturalHeight / image.naturalWidth;
   const fullFontPx = Number(referenceHeight || 0.018) * fullHeight;
   if (!(fullFontPx > 0)) return 0;
-  const scale = bookFontSize / fullFontPx;
+  const size = Number(fontSize) || bookFontSize;
+  const scale = size / fullFontPx;
   return Math.round(
     Math.max(240, Math.min(available * 2.5, available * scale))
   );
+}
+
+/* prompts/pdf_books.prompt task.fit_book_to_screen: a page rendered at the
+ * selected font size can still be taller than the reader viewport (portrait
+ * pages, small windows). When that happens, step the font size down until the
+ * whole page fits, and cap the rendered width by the available height so even
+ * the smallest step cannot spill out of the modal. */
+function fitPdfPageToModal(frame, image, referenceHeight) {
+  const availableWidth = Math.max(240, newsBodyEl.clientWidth - 8);
+  const availableHeight = newsBodyEl.clientHeight;
+  if (!image?.naturalWidth || !(availableHeight > 0)) return 0;
+  const ratio = image.naturalHeight / image.naturalWidth;
+  if (!(ratio > 0)) return 0;
+  const currentWidth = pdfPageWidthFor(frame, referenceHeight);
+  // Leave a small bottom margin so fitting never toggles the body scrollbar.
+  const maxWidth = (availableHeight - 8) / ratio;
+  if (!(maxWidth > 0) || currentWidth <= maxWidth + 0.5) return 0;
+
+  const fullHeight = availableWidth * ratio;
+  const fullFontPx = Number(referenceHeight || 0.018) * fullHeight;
+  if (fullFontPx > 0) {
+    const maxFontPx = fullFontPx * maxWidth / availableWidth;
+    const start = PDF_BOOK_FONT_SIZES.indexOf(bookFontSize);
+    for (let i = start >= 0 ? start : PDF_BOOK_FONT_SIZES.length - 1;
+      i >= 0; i -= 1) {
+      if (PDF_BOOK_FONT_SIZES[i] <= maxFontPx + 0.01) {
+        if (PDF_BOOK_FONT_SIZES[i] < bookFontSize) {
+          bookFontSize = PDF_BOOK_FONT_SIZES[i];
+          updateBookFontControls();
+        }
+        break;
+      }
+    }
+  }
+  // Return the height-constrained width so the current page is never taller
+  // than the reader even when the minimum font step is still too large.
+  const fittedWidth = pdfPageWidthFor(frame, referenceHeight);
+  return Math.round(Math.max(120, Math.min(fittedWidth, maxWidth)));
 }
 
 function applyPdfFontScale() {
@@ -29876,9 +29917,9 @@ function applyPdfFontScale() {
     }
     return;
   }
-  const width = pdfPageWidthFor(
-    frame, Number(newsItem.pdfRefWordHeight) || 0.018
-  );
+  const referenceHeight = Number(newsItem.pdfRefWordHeight) || 0.018;
+  const fittedWidth = fitPdfPageToModal(frame, image, referenceHeight);
+  const width = fittedWidth || pdfPageWidthFor(frame, referenceHeight);
   if (width) frame.style.width = `${width}px`;
 }
 
@@ -33302,6 +33343,20 @@ document.addEventListener("keydown", (event) => {
 window.addEventListener("resize", () => {
   if (newsItem?.pdf && !newsPanelEl.hidden) applyPdfFontScale();
 });
+// The reader body can change size without a window resize (scrollbar appears,
+// modal layout settles after the first page image loads). Re-fit the page when
+// that happens so task.fit_book_to_screen also holds on the first render.
+if (typeof ResizeObserver === "function") {
+  let pdfFitFrame = 0;
+  const pdfBodyResizeObserver = new ResizeObserver(() => {
+    if (!newsItem?.pdf || newsPanelEl.hidden || pdfFitFrame) return;
+    pdfFitFrame = window.requestAnimationFrame(() => {
+      pdfFitFrame = 0;
+      applyPdfFontScale();
+    });
+  });
+  pdfBodyResizeObserver.observe(newsBodyEl);
+}
 newsPrevEl.addEventListener("click", () => {
   if (newsItem?.pdf) {
     navigatePdfPage(-1);

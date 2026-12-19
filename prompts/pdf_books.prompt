@@ -2,6 +2,10 @@ pdf_books_dir: {directory_of_this_prompt}/../.chat/pdf_books
 pdf_books_trunks_dir: {directory_of_this_prompt}/../.chat/pdf_books/trunks
 pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_history
 
+task.fit_book_to_screen (completed) {
+  when a pdf book is too large to fit in book model, shrink it's font size to fit the modal
+}
+
 task.refresh_button_and_book_metadata (completed) {
   when clicking on the "Refresh" button, we:
   - refresh the book list
