@@ -9,6 +9,18 @@ from urllib.parse import urljoin
 from .core import *
 from .map import GAME_NEARBY_LIMIT, GAME_NEARBY_RADIUS_METERS, GAME_NEWS_LIMIT, MAP_GEOCODE_LIMIT
 
+def _game_countrycodes(value: object) -> set[str]:
+    """Normalize a prompt's country-code list into a set of ISO codes."""
+    if isinstance(value, (list, tuple)):
+        parts = [str(part) for part in value]
+    else:
+        parts = re.split(r"[,\s]+", str(value or ""))
+    return {
+        part.strip().lower()
+        for part in parts
+        if re.fullmatch(r"[A-Za-z]{2}", part.strip())
+    }
+
 def _game_place_display_name(properties: dict) -> str:
     """Build a readable suggestion label from Photon feature properties."""
     name = _map_plain_text(properties.get("name"))
@@ -30,6 +42,7 @@ def search_game_place_suggestions(
     limit: int = MAP_GEOCODE_LIMIT,
     *,
     bbox: object = None,
+    countrycodes: object = None,
 ) -> list[dict]:
     """Find named places for the /game current-location autocomplete.
 
@@ -43,6 +56,7 @@ def search_game_place_suggestions(
         return []
     limit = max(1, min(int(limit), 10))
     normalized_bbox = _geocode_viewbox(bbox)
+    allowed_countries = _game_countrycodes(countrycodes)
 
     params: dict[str, object] = {
         "q": query,
@@ -86,6 +100,11 @@ def search_game_place_suggestions(
             or not isinstance(coordinates, list)
             or len(coordinates) < 2
         ):
+            continue
+        countrycode = _map_plain_text(
+            properties.get("countrycode")
+        ).casefold()
+        if allowed_countries and countrycode not in allowed_countries:
             continue
         try:
             longitude = float(coordinates[0])
@@ -147,6 +166,7 @@ def search_game_geocode_suggestions(
 ) -> list[dict]:
     """Return place suggestions followed by address suggestions for /game."""
     bounds = game.get("bounds")
+    countrycodes = game.get("search_countrycodes")
     viewbox = None
     if isinstance(bounds, dict):
         viewbox = (
@@ -166,6 +186,7 @@ def search_game_geocode_suggestions(
             query,
             limit,
             bbox=viewbox,
+            countrycodes=countrycodes,
         )
         addresses_future = executor.submit(
             geocode_locations,
@@ -173,6 +194,7 @@ def search_game_geocode_suggestions(
             limit,
             viewbox=viewbox,
             bounded=viewbox is not None,
+            countrycodes=countrycodes,
         )
         try:
             places = places_future.result()
@@ -235,6 +257,7 @@ def list_game_prompts() -> list[dict]:
             ),
             "youtube_video_search_prefix": _game_prompt_video_prefix(path),
             "bounds": _game_prompt_exploration_bounds(path),
+            "search_countrycodes": _game_prompt_countrycodes(path),
             "object_count": object_count,
             "object_types": object_types,
             "arrow_key_navigation": _game_prompt_flag(
@@ -258,6 +281,7 @@ def list_game_prompts() -> list[dict]:
                 "playable": True,
                 "youtube_video_search_prefix": "",
                 "bounds": meta.get("bounds"),
+                "search_countrycodes": "",
             },
         )
     return [games[name] for name in sorted(games)]
@@ -307,6 +331,28 @@ def _game_prompt_object_spec(path: Path) -> tuple[int, list[str]]:
             seen.add(key)
             types.append(value)
     return count, types
+
+
+def _game_prompt_countrycodes(path: Path) -> str:
+    """Read optional ``search_countrycodes`` from a game prompt.
+
+    prompts/games/san_francisco_explorer.prompt task.expand_support_to_canda:
+    address and place suggestions cover the whole United States and Canada,
+    while the search stays filtered to those two countries even though the
+    map's rectangular exploration bounds include parts of Mexico.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    match = re.search(
+        r"^\s*search_countrycodes\s*:\s*(.+?)\s*$",
+        text,
+        re.MULTILINE,
+    )
+    if not match:
+        return ""
+    return ",".join(sorted(_game_countrycodes(match.group(1))))
 
 
 def _game_prompt_video_prefix(path: Path) -> str:

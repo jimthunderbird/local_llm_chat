@@ -2,8 +2,13 @@ youtube_video_search_prefix: San Francisco
 
 game_data_file: {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.json
 game_location_cache_db: sqlite 3 db {diretory_of_this_prompt}/../../.chat/games/san_francisco_explorer.location_cache.db
-exploration_bounds: south=32.5343, west=-124.4096, north=42.0095, east=-114.1308
+exploration_bounds: south=17.0, west=-180.0, north=84.0, east=-50.0
+search_countrycodes: us, ca
 windy_webcam_section: in each place modal, before the YouTube list, fetch /api/windy_webcam with the place coordinates and show a "Windy Web Cam" list; selecting a camera opens the webcam player modal
+
+task.expand_support_to_canda (completed) {
+  please expand the address searching to whole U.S and Canda area as well
+}
 
 task.add_windy_webcam_section (completed) {
   before the section of the youtube video listing, add a new section "Windy Web Cam" {
