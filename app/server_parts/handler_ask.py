@@ -1883,6 +1883,8 @@ class HandlerAskMixin:
             self._command_books(argument)
         elif name == "/pdf_books":
             self._command_pdf_books(argument)
+        elif name == "/electrician_university":
+            self._command_electrician_university(argument)
         else:
             self._sse_text(
                 "output",

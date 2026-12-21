@@ -555,6 +555,156 @@ class HandlerBooksMixin:
                 + f"Add PDFs to {PDF_BOOKS_DIR}.\n",
             )
 
+    def _command_electrician_university(self, argument: str) -> None:
+        """Open the NEETS/NEC electrician book library.
+
+        prompts/electrician_university.prompt asks the twenty-four NEETS
+        modules and the NEC quick reference to live in .chat/books and to be
+        learned into trunks. Missing PDFs are downloaded on first use; a
+        background pass learns any book that has no trunks yet. Every card
+        opens the existing PDF reader, which already supports page-by-page
+        reading, follow-up questions, saved Q&A history, random questions,
+        zoom, and dictionary lookups.
+        """
+        from .electrician_university import (
+            ELECTRICIAN_BOOKS,
+            ELECTRICIAN_BOOKS_DIR,
+            electrician_book_entries,
+            electrician_university_status,
+            ensure_electrician_books,
+            learn_electrician_books,
+            start_electrician_learning,
+        )
+
+        action = " ".join(argument.split()).casefold()
+        self._sse_text(
+            "log",
+            "[electrician_university: checking the NEETS electrician "
+            "library]",
+        )
+        try:
+            result = ensure_electrician_books(
+                log=lambda text: self._sse_text("log", text)
+            )
+        except Exception as exc:
+            self._sse_text(
+                "error",
+                f"\nCould not prepare the electrician book library: {exc}\n",
+            )
+            return
+
+        # "learn" runs the learning pass in the foreground so its progress is
+        # visible; a plain /electrician_university starts it in the background.
+        learning_note = ""
+        if action in {"learn", "relearn"}:
+            self._sse_text(
+                "log",
+                "[electrician_university: learning all downloaded books]",
+            )
+
+            def progress(page: int, pages: int, paragraphs: int) -> None:
+                if page == pages or page % 25 == 0:
+                    self._sse_text(
+                        "log",
+                        "[electrician_university: learned "
+                        f"{page}/{pages} page(s), {paragraphs} paragraph(s)]",
+                    )
+
+            learned = learn_electrician_books(progress=progress)
+            learning_note = (
+                f" Learned {learned['learned']} book(s); "
+                f"{learned['skipped']} were already learned."
+            )
+            for failure in learned["errors"]:
+                self._sse_text(
+                    "log",
+                    "[electrician_university: could not learn "
+                    f"{failure['name']}: {failure['error']}]",
+                )
+        else:
+            started = start_electrician_learning()
+            learning_note = (
+                " Learning the downloaded books in the background."
+                if started
+                else " A background learning pass is already running."
+            )
+
+        entries = electrician_book_entries()
+        entries_by_name = {entry["name"]: entry for entry in entries}
+        self._sse(
+            "book_library",
+            {
+                "type": "start",
+                "source": "Electrician University",
+                "directory": str(ELECTRICIAN_BOOKS_DIR),
+                "pdf": True,
+                "groups": [
+                    {
+                        "id": "electrician",
+                        "title": "Electrician University Books",
+                        "empty": (
+                            "No electrician books are available yet. Check "
+                            "the download log above."
+                        ),
+                    },
+                ],
+            },
+        )
+        count = 0
+        for index, book in enumerate(ELECTRICIAN_BOOKS, 1):
+            entry = entries_by_name.get(book["name"])
+            if entry is None:
+                continue
+            count += 1
+            self._sse(
+                "book_library",
+                {
+                    "type": "item",
+                    "section": "electrician",
+                    "index": index,
+                    "name": entry["name"],
+                    "title": book["title"],
+                    "author": entry.get("author", ""),
+                    "pages": entry.get("pages", 0),
+                    "thumbnail_url": entry.get("thumbnail_url", ""),
+                    "url": entry["url"],
+                    "size": entry["size"],
+                    "modified": entry["modified"],
+                    "last_open": entry.get("last_open", 0.0),
+                    "last_opened": entry.get("last_opened", ""),
+                    "pdf": True,
+                },
+            )
+        self._sse(
+            "book_library",
+            {
+                "type": "done",
+                "count": count,
+                "downloaded_count": count,
+                "directory": str(ELECTRICIAN_BOOKS_DIR),
+                "pdf": True,
+            },
+        )
+
+        status = electrician_university_status()
+        message = (
+            f"\nElectrician University: {count} of {len(ELECTRICIAN_BOOKS)} "
+            f"book(s) available in {ELECTRICIAN_BOOKS_DIR}; "
+            f"{status['learned']} learned."
+            f"{learning_note}\n"
+            "Click a book to read it page by page, then use Learn and Chat "
+            "inside the reader for follow-up questions and random Q&A."
+        )
+        if result["errors"]:
+            message += (
+                "\nSome downloads were unavailable: "
+                + "; ".join(
+                    f"{item['name']} ({item['error']})"
+                    for item in result["errors"]
+                )
+            )
+        self._sse_text("output", message + "\n")
+
     # ---- PDF Learn / Chat ---------------------------------------------
     def _send_pdf_chat_history(self, name: str) -> None:
         """Return one PDF book's saved question/answer history."""

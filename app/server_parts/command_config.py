@@ -52,6 +52,7 @@ COMMAND_ARGUMENTS = {
     "/anthem",
     "/united_healthcare",
     "/write_a_book",
+    "/electrician_university",
     "/settings",
     "/system_design_and_architecture",
     "/learn_git_repo",

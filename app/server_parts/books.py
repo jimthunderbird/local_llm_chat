@@ -371,7 +371,14 @@ def list_written_books(directory: str | Path | None = None) -> list[dict]:
     return entries
 
 def pdf_book_path(name: str) -> Path | None:
-    """Resolve one PDF book inside .chat/pdf_books without traversal."""
+    """Resolve one PDF book without traversal.
+
+    /pdf_books owns .chat/pdf_books, while /electrician_university keeps its
+    NEETS and NEC books in .chat/books (prompts/electrician_university.prompt).
+    A PDF may live in either directory; the first existing copy wins and a
+    missing file still resolves under the primary PDF directory so callers can
+    report "not found" consistently.
+    """
     name = str(name or "").strip()
     if (
         not name
@@ -381,13 +388,19 @@ def pdf_book_path(name: str) -> Path | None:
         or not name.lower().endswith(".pdf")
     ):
         return None
-    book_dir = PDF_BOOKS_DIR.resolve()
-    path = (book_dir / name).resolve()
-    try:
-        path.relative_to(book_dir)
-    except ValueError:
-        return None
-    return path
+    primary: Path | None = None
+    for book_dir in (PDF_BOOKS_DIR, WRITE_A_BOOK_DIR):
+        resolved_dir = book_dir.resolve()
+        path = (resolved_dir / name).resolve()
+        try:
+            path.relative_to(resolved_dir)
+        except ValueError:
+            continue
+        if primary is None:
+            primary = path
+        if path.is_file():
+            return path
+    return primary
 
 def _pdf_book_title(name: str) -> str:
     """Use a readable filename stem as the PDF book title."""
@@ -448,18 +461,22 @@ def record_pdf_open(name: str) -> None:
             pass
 
 
-def list_pdf_books(rebuild: bool = False) -> list[dict]:
-    """List every PDF in .chat/pdf_books by last open time, newest first.
+def list_pdf_books(
+    rebuild: bool = False, directory: str | Path | None = None
+) -> list[dict]:
+    """List every PDF in one book directory by last open time, newest first.
 
     prompts/pdf_books.prompt task.refresh_button_and_book_metadata: the
     Refresh button passes rebuild=True so title/author/pages are read again
-    instead of coming from the per-version metadata cache.
+    instead of coming from the per-version metadata cache. ``directory``
+    defaults to .chat/pdf_books; /electrician_university passes .chat/books.
     """
-    if not PDF_BOOKS_DIR.is_dir():
+    book_dir = Path(directory) if directory is not None else PDF_BOOKS_DIR
+    if not book_dir.is_dir():
         return []
     last_open_map = _load_pdf_last_open()
     entries: list[dict] = []
-    for path in PDF_BOOKS_DIR.iterdir():
+    for path in book_dir.iterdir():
         try:
             if not path.is_file() or path.suffix.lower() != ".pdf":
                 continue
@@ -562,7 +579,7 @@ def delete_pdf_book(name: str) -> dict:
                 pass
 
     try:
-        (PDF_BOOKS_DIR / f"{book_name}.knowlege_graph.json").unlink(
+        (path.parent / f"{book_name}.knowlege_graph.json").unlink(
             missing_ok=True
         )
     except OSError:
@@ -2896,7 +2913,7 @@ def pdf_knowledge_graph_path(name: str) -> Path | None:
     path = pdf_book_path(name)
     if path is None:
         return None
-    return PDF_BOOKS_DIR / f"{path.name}.knowlege_graph.json"
+    return path.parent / f"{path.name}.knowlege_graph.json"
 
 def _pdf_outline_nodes(reader) -> list[dict]:
     """Turn the PDF outline into chapter and section concept nodes."""
