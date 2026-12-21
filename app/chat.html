@@ -4274,6 +4274,51 @@
   }
   .video-action-btn:disabled { opacity: .65; cursor: wait; }
   .video-action-btn.is-chat { border-color: #3d6b8f; }
+  .news-qa {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .news-qa-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: min(38vh, 360px);
+    overflow-y: auto;
+    padding: 9px 10px;
+    background: #0b131b;
+    border: 1px solid #223344;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .news-qa-body[hidden] { display: none; }
+  .news-qa-question {
+    color: #e8f1f8;
+    font-weight: 600;
+  }
+  .news-qa-question::before {
+    content: "Q";
+    display: inline-block;
+    margin-right: 6px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .news-qa-answer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px;
+    color: #cfdae5;
+    padding-top: 8px;
+    border-top: 1px solid #1c2a38;
+  }
+  .news-qa-answer::before {
+    content: "A";
+    color: var(--accent-2);
+    font-weight: 700;
+  }
+  .news-qa-answer > * { grid-column: 2; }
+  .news-qa-answer p { margin: 0 0 .55em; }
+  .news-qa-answer p:last-child { margin-bottom: 0; }
   .video-action-buttons {
     display: flex;
     flex-wrap: wrap;
@@ -7946,6 +7991,19 @@
             <button id="news-relearn-btn" class="video-action-btn" type="button" hidden>Relearn</button>
           </div>
         </div>
+        <div id="news-qa" class="video-action news-qa" hidden>
+          <div class="video-action-title">Q&amp;A</div>
+          <div id="news-qa-note" class="video-action-note">
+            Get a random question from this book's content. The question and
+            answer are saved to this book's chat history.
+          </div>
+          <div id="news-qa-body" class="news-qa-body markdown" hidden></div>
+          <div class="video-action-buttons">
+            <button id="news-qa-btn" class="video-action-btn" type="button">
+              Ask me a random question
+            </button>
+          </div>
+        </div>
         <div id="news-chat" class="video-chat" hidden>
           <div class="video-chat-head">
             <span id="news-chat-title" class="video-action-title">Chat about this story</span>
@@ -8870,6 +8928,10 @@ const newsActionEl = $("#news-action");
 const newsActionNoteEl = $("#news-action-note");
 const newsActionBtnEl = $("#news-action-btn");
 const newsRelearnBtnEl = $("#news-relearn-btn");
+const newsQaEl = $("#news-qa");
+const newsQaNoteEl = $("#news-qa-note");
+const newsQaBodyEl = $("#news-qa-body");
+const newsQaBtnEl = $("#news-qa-btn");
 const newsChatEl = $("#news-chat");
 const newsChatMessagesEl = $("#news-chat-messages");
 const newsChatInputEl = $("#news-chat-input");
@@ -20026,6 +20088,7 @@ async function loadPdfBookStatus(reader) {
 function renderPdfBookAction(item) {
   if (!newsActionEl || !item || newsItem !== item) return;
   newsActionEl.hidden = false;
+  if (newsQaEl) newsQaEl.hidden = false;
   setNewsRelearnButton(item, false);
   const actionTitle = $("#news-action-title");
   if (actionTitle) actionTitle.textContent = "This book";
@@ -30153,6 +30216,7 @@ function openNewsModal(item, options = {}) {
   resetNewsTranslation();
   resetNewsSimplify();
   resetNewsChat();
+  resetNewsQa();
   resetNewsPodcastPlayback();
   // Show the panel before rendering so the OSM tile map can measure the body
   // width accurately when it builds its tiles and pin positions.
@@ -32450,6 +32514,7 @@ function closeNewsModal() {
   resetNewsChat();
   resetNewsPodcastPlayback();
   resetNewsAction();
+  resetNewsQa();
   newsModalStack.length = 0;
   updateNewsBackButton();
   updateBookFontControls();
@@ -32500,6 +32565,123 @@ function resetNewsAction() {
   }
 }
 
+// prompts/pdf_books.prompt task.q_and_for_book: one generated question and
+// answer is shown in this rail and stored in the PDF chat history.
+let newsQaBusy = false;
+let newsQaGeneration = 0;
+
+function resetNewsQa() {
+  newsQaGeneration += 1;
+  newsQaBusy = false;
+  if (newsQaEl) newsQaEl.hidden = true;
+  if (newsQaNoteEl) {
+    newsQaNoteEl.textContent =
+      "Get a random question from this book's content. The question and "
+      + "answer are saved to this book's chat history.";
+  }
+  if (newsQaBodyEl) {
+    newsQaBodyEl.textContent = "";
+    newsQaBodyEl.hidden = true;
+    newsQaBodyEl._answerText = "";
+  }
+  if (newsQaBtnEl) {
+    newsQaBtnEl.hidden = false;
+    newsQaBtnEl.disabled = false;
+    newsQaBtnEl.textContent = "Ask me a random question";
+  }
+}
+
+function renderPdfQa(data) {
+  if (!newsQaBodyEl) return;
+  const question = String(data?.question || "").trim();
+  const answer = String(data?.answer || "").trim();
+  if (!question || !answer) return;
+  newsQaBodyEl.textContent = "";
+  const questionEl = document.createElement("div");
+  questionEl.className = "news-qa-question";
+  questionEl.textContent = question;
+  const answerEl = document.createElement("div");
+  answerEl.className = "news-qa-answer";
+  const answerBody = document.createElement("div");
+  answerBody.className = "markdown";
+  answerBody.dataset.clickable = "true";
+  answerBody.appendChild(
+    renderMarkdown(answer, true, null, { highlight: true })
+  );
+  answerEl.appendChild(answerBody);
+  newsQaBodyEl.append(questionEl, answerEl);
+  newsQaBodyEl._answerText = answer;
+  newsQaBodyEl.hidden = false;
+}
+
+async function askRandomPdfQuestion(item = newsItem) {
+  if (!item?.pdf || !item.pdfName || newsQaBusy) return;
+  const generation = ++newsQaGeneration;
+  newsQaBusy = true;
+  if (newsQaBtnEl) {
+    newsQaBtnEl.disabled = true;
+    newsQaBtnEl.textContent = "Asking…";
+  }
+  if (newsQaNoteEl) {
+    newsQaNoteEl.textContent =
+      "Choosing a passage and writing a question…";
+  }
+  if (newsQaBodyEl) {
+    newsQaBodyEl.textContent = "";
+    newsQaBodyEl.hidden = true;
+    newsQaBodyEl._answerText = "";
+  }
+  try {
+    const response = await fetch("/api/pdf_qa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: item.pdfName }),
+    });
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const payload = await response.json();
+        if (payload?.error) detail = String(payload.error);
+      } catch {
+        // Keep the HTTP status when the error body is not JSON.
+      }
+      throw new Error(detail);
+    }
+    const data = await response.json();
+    if (generation !== newsQaGeneration || newsItem !== item) return;
+    renderPdfQa(data);
+    if (newsQaNoteEl) {
+      const page = Number(data?.page) || 0;
+      newsQaNoteEl.textContent = page
+        ? `Random question from page ${page}. Saved to this book's chat history.`
+        : "Saved to this book's chat history.";
+    }
+    if (Array.isArray(data?.items)) {
+      pdfChatHistoryItems = data.items;
+      if (
+        chatModalPanel === newsChatEl
+        && pdfChatHistoryActiveName === item.pdfName
+      ) {
+        renderPdfChatHistory();
+      }
+    }
+  } catch (error) {
+    if (generation !== newsQaGeneration || newsItem !== item) return;
+    if (newsQaNoteEl) {
+      newsQaNoteEl.textContent =
+        `Could not create a random question: ${error?.message || error}`;
+    }
+  } finally {
+    if (generation === newsQaGeneration) {
+      newsQaBusy = false;
+      if (newsQaBtnEl) {
+        newsQaBtnEl.disabled = false;
+        newsQaBtnEl.textContent = "Ask me another random question";
+      }
+    }
+  }
+}
+
 function setNewsRelearnButton(item, visible, { disabled = false, label = "Relearn" } = {}) {
   if (!newsRelearnBtnEl) return;
   newsRelearnBtnEl.hidden = !visible;
@@ -32519,6 +32701,7 @@ function renderNewsAction(item) {
     renderPdfBookAction(item);
     return;
   }
+  if (newsQaEl) newsQaEl.hidden = true;
   const actionTitle = $("#news-action-title");
   if (actionTitle) {
     actionTitle.textContent = item.docs ? "This article" : "This story";
@@ -33321,6 +33504,29 @@ newsChatMessagesEl.addEventListener("click", (event) => {
     message?.text || "",
     wordEl
   );
+});
+
+newsQaBodyEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.news-qa-answer .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    newsQaBodyEl?._answerText || "",
+    wordEl
+  );
+});
+newsQaBtnEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  askRandomPdfQuestion(newsItem);
 });
 
 newsChatSendEl.addEventListener("click", (event) => {

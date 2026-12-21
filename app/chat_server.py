@@ -56,6 +56,8 @@ Endpoints:
                                   in .chat/pdf_books/.metadata/<book_hash>.json
     POST /api/pdf_book_zoom      {name, zoom_scale} save one book's zoom
                                   percentage for the next time it is opened
+    POST /api/pdf_qa            {name} generate and save one random
+                                  question/answer entry from the book content
     POST /api/pdf_books/download  {slug} download one Manning free ebook into
                                   .chat/pdf_books and return its reader card
     GET  /api/gutenberg_book     ?id=<book_id>&url=<plaintext_url>&title=...

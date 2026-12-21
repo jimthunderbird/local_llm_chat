@@ -2,6 +2,11 @@ pdf_books_dir: {directory_of_this_prompt}/../.chat/pdf_books
 pdf_books_trunks_dir: {directory_of_this_prompt}/../.chat/pdf_books/trunks
 pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_history
 
+task.q_and_for_book (completed) {
+  add a new Q&A section in the book modal, ask me a random questoin on each book's content
+  the question and answer will serve as a entry in chat history
+}
+
 task.remember_zoom_scale_per_book (completed) {
   for each pdf book, please record each book's zoom scale
   when we open a book, we should automatically load the book with the previous zoom scale

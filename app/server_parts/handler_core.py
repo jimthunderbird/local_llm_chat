@@ -2148,6 +2148,18 @@ class HandlerCoreMixin:
                 return
             self._send_json(result)
             return
+        if parsed.path == "/api/pdf_qa":
+            # prompts/pdf_books.prompt task.q_and_for_book: create one random
+            # question/answer entry from the book's content.
+            payload = self._read_json()
+            if payload is None:
+                return
+            name = str(payload.get("name") or "").strip()
+            if not name:
+                self._send_error_json("Missing PDF book name", 400)
+                return
+            self._handle_pdf_qa(name)
+            return
         if parsed.path == "/api/pdf_learn":
             payload = self._read_json()
             if payload is None:

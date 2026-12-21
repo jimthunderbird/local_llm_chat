@@ -618,6 +618,25 @@ class HandlerBooksMixin:
             except ClientDisconnected:
                 pass
 
+    def _handle_pdf_qa(self, name: str) -> None:
+        """Generate one random question/answer pair for a PDF book.
+
+        prompts/pdf_books.prompt task.q_and_for_book: the Q&A rail in the
+        book modal asks a question about a random passage, then saves the
+        question and its answer in the same history as the book chat.
+        """
+        try:
+            result = random_pdf_book_qa(name)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not create a random question: {exc}", 502
+            )
+            return
+        self._send_json(result)
+
     def _handle_pdf_chat(
         self, name: str, question: str, reset: bool = False
     ) -> None:
@@ -684,5 +703,5 @@ class HandlerBooksMixin:
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import PDF_BOOKS_DIR, WRITE_A_BOOK_ARTICLE_TIMEOUT_SECONDS, WRITE_A_BOOK_CHAPTER_PROMPT, WRITE_A_BOOK_DIGEST_CHARS, WRITE_A_BOOK_DIR, WRITE_A_BOOK_EVIDENCE_CHARS, WRITE_A_BOOK_KEYWORD_PROMPT, WRITE_A_BOOK_OUTLINE_PROMPT, WRITE_A_BOOK_REFERENCE_MAP_CHARS, WRITE_A_BOOK_RESEARCH_BUDGET_SECONDS, WRITE_A_BOOK_RESEARCH_WORKERS, WRITE_A_BOOK_SEARCH_TIMEOUT_SECONDS, _book_chapter_evidence, _book_chapter_titles, _book_filename, _book_html_document, _book_keyword_list, _book_limit_words, _book_load_source, _book_reference_map, _book_search_candidates, _book_source_digest, _book_strip_chapter_heading, _parse_write_a_book_options, _resolve_book_directory, list_pdf_books, list_written_books
-from .pdfbook import append_pdf_chat_history, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info
+from .pdfbook import append_pdf_chat_history, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info, random_pdf_book_qa
 from .retrieval import ClientDisconnected

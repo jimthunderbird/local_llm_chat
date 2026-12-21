@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 from .core import *
 from .books import (
     _PDF_BOOK_READER_LOCK,
@@ -15,6 +17,24 @@ from .state import ChatState
 PDF_BOOKS_TRUNKS_DIR = SCRIPT_DIR / ".chat" / "pdf_books" / "trunks"
 PDF_CHAT_HISTORY_DIR = SCRIPT_DIR / ".chat" / "pdf_books" / "chat_history"
 PDF_CHAT_HISTORY_LIMIT = 500
+
+# prompts/pdf_books.prompt task.q_and_for_book: the Q&A rail asks one
+# random question about a random passage from the open book, then saves the
+# generated question/answer pair to the same history as the book chat.
+PDF_RANDOM_QA_PROMPT = """Create one study question from the passage below and answer it using only that passage.
+
+Book: {title}
+Page: {page}
+<passage>
+{passage}
+</passage>
+
+The question must be specific, self-contained, and answerable from the passage.
+The answer must be one to three sentences and must not mention "the passage" or "the book".
+Reply in exactly this format, with no other text:
+QUESTION: <question>
+ANSWER: <answer>
+"""
 
 PDF_LEARN_VERSION = 1
 
@@ -323,6 +343,124 @@ def append_pdf_chat_history(
     except OSError:
         pass
     return items
+
+
+def _pdf_clean_qa_field(value: object) -> str:
+    """Strip markdown emphasis and list markers from a generated Q&A field."""
+    text = str(value or "").strip()
+    text = re.sub(r"^[\s*#>`-]+", "", text)
+    text = re.sub(r"[\s*#`]+$", "", text)
+    return text.strip()
+
+
+def _parse_pdf_qa_reply(reply: str) -> tuple[str, str] | None:
+    """Extract QUESTION/ANSWER from a model reply, tolerating markdown."""
+    text = str(reply or "").strip()
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        payload = None
+    if isinstance(payload, dict):
+        question = _pdf_clean_qa_field(payload.get("question"))
+        answer = _pdf_clean_qa_field(payload.get("answer"))
+        if question and answer:
+            return question, answer
+    match = re.search(
+        r"QUESTION\**\s*[:：]\s*\**\s*(.*?)\s*\**\s*ANSWER\**\s*[:：]\s*\**\s*(.*)",
+        text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if not match:
+        return None
+    question = " ".join(_pdf_clean_qa_field(match.group(1)).split())
+    answer = _pdf_clean_qa_field(match.group(2))
+    if not question or not answer:
+        return None
+    return question, answer
+
+
+def _pdf_random_passage(
+    path: Path, reader: object, pages: int
+) -> tuple[int, str]:
+    """Pick a random page and a substantial paragraph from that page."""
+    page_numbers = list(range(1, pages + 1))
+    random.shuffle(page_numbers)
+    for page_number in page_numbers[: min(pages, 24)]:
+        try:
+            with _PDF_BOOK_READER_LOCK:
+                text = reader.pages[page_number - 1].extract_text() or ""
+        except Exception:
+            continue
+        paragraphs = [
+            paragraph
+            for paragraph in _pdf_page_paragraphs(text)
+            if len(paragraph) >= 120
+        ]
+        if not paragraphs:
+            continue
+        start = random.randrange(len(paragraphs))
+        passage = " ".join(paragraphs[start:start + 2])[:3500]
+        if len(passage) >= 120:
+            return page_number, passage
+    raise RuntimeError(
+        "This book does not have enough extractable text for a random question."
+    )
+
+
+def random_pdf_book_qa(name: str) -> dict:
+    """Generate and save one random question/answer pair for a PDF book."""
+    path = pdf_book_path(name)
+    if path is None or not path.is_file():
+        raise ValueError("PDF book not found")
+    reader, pages = _pdf_book_reader(path)
+    if pages <= 0:
+        raise RuntimeError("The PDF has no pages")
+    page_number, passage = _pdf_random_passage(path, reader, pages)
+    title = _pdf_book_title(path.name)
+    prompt = PDF_RANDOM_QA_PROMPT.format(
+        title=title,
+        page=page_number,
+        passage=passage,
+    )
+    question = ""
+    answer = ""
+    for attempt in range(2):
+        try:
+            reply = chat.generate_text(
+                prompt,
+                model=chat.ANSWER_MODEL,
+                temperature=0.45 + 0.2 * attempt,
+                num_predict=420,
+            )
+        except RuntimeError:
+            if attempt:
+                raise
+            continue
+        parsed = _parse_pdf_qa_reply(reply)
+        if parsed is not None:
+            question, answer = parsed
+            break
+    if not question or not answer:
+        raise RuntimeError(
+            "The local model did not return a question and answer."
+        )
+    items = append_pdf_chat_history(path.name, question, answer)
+    timestamp = ""
+    for item in items:
+        if item.get("question") == question and item.get("answer") == answer:
+            timestamp = str(item.get("timestamp") or "")
+            break
+    return {
+        "name": path.name,
+        "title": title,
+        "page": page_number,
+        "question": question,
+        "answer": answer,
+        "timestamp": timestamp,
+        "items": items,
+    }
 
 
 def forget_pdf_chat_state(name: str) -> None:
