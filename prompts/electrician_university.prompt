@@ -9,6 +9,10 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 
 knowledge_model: qwen4:35b-a3b
 
+task.case_study_history_load (completed) {
+  the case history won't load because: Could not load saved case studies: " ".join is not a function
+}
+
 task (completed) {
   lear new book .chat/electrician_university/books/2025 CEC_rev2025-11-20.pdf
 }

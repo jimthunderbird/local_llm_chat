@@ -33738,9 +33738,10 @@ function renderElectricianCaseStudyHistory(errorMessage = "") {
     open.className = "rust-history-open";
     const title = document.createElement("span");
     title.className = "chat-history-question";
-    title.textContent = " ".join(
-      String(entry.case_study || "(untitled case study)").split()
-    );
+    title.textContent = String(entry.case_study || "(untitled case study)")
+      .split(/\s+/)
+      .filter(Boolean)
+      .join(" ");
     open.appendChild(title);
     const meta = document.createElement("span");
     meta.className = "chat-history-time";
