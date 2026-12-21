@@ -2259,9 +2259,13 @@ class HandlerCoreMixin:
         if parsed.path == "/api/electrician_case_study_start":
             # prompts/electrician_university.prompt task.case_study: the Case
             # Study button asks the model for one simulated field problem.
-            if self._read_json() is None:
+            # task.case_study_category sends the selected category.
+            payload = self._read_json()
+            if payload is None:
                 return
-            self._handle_electrician_case_study_start()
+            self._handle_electrician_case_study_start(
+                str(payload.get("category") or "").strip()
+            )
             return
         if parsed.path == "/api/electrician_case_study_chat":
             payload = self._read_json()

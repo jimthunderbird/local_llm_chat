@@ -9,6 +9,19 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 
 knowledge_model: qwen4:35b-a3b
 
+task.case_study_category (completed) {
+  present a drop down to allow me to select different kinds of case studies:
+  - General Electrician
+  - Residential Electrician
+  - Fire/Life Safety
+  - Voice, Data & Video
+  - Non-Residential Lighting
+}
+
+task.case_study_words_cutoff (completed) {
+  i see that the case study wording got cut off, pleass try your best to avoid that
+}
+
 task.case_study_history (completed) {
   the user should be allowed to click on previous saved case studies and see the full conversation history
 }

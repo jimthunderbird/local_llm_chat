@@ -40,11 +40,69 @@ ELECTRICIAN_ALL_CHAT_NAME = "__electrician_all_books__"
 # keeps its own conversation so it never mixes with the Learn Q&A history.
 ELECTRICIAN_CASE_STUDY_CHAT_NAME = "__electrician_case_study__"
 
+# prompts/electrician_university.prompt task.case_study_category: the Case
+# Study modal lets the user pick the kind of field work to practice. Each
+# category carries a short focus statement that steers scenario generation
+# toward the equipment, code articles, and hazards that category covers.
+ELECTRICIAN_CASE_STUDY_CATEGORIES = [
+    {
+        "name": "General Electrician",
+        "focus": (
+            "broad service and troubleshooting work across residential and "
+            "commercial occupancies: feeders and branch circuits, motors "
+            "and controls, grounding and bonding, overcurrent protection, "
+            "and general NEC application"
+        ),
+    },
+    {
+        "name": "Residential Electrician",
+        "focus": (
+            "single-family and multi-family dwellings: service equipment, "
+            "panelboards, branch circuits, receptacles, lighting outlets, "
+            "AFCI and GFCI protection, box fill, and residential load "
+            "calculations"
+        ),
+    },
+    {
+        "name": "Fire/Life Safety",
+        "focus": (
+            "fire alarm and life-safety systems: initiating devices, "
+            "notification appliances, control panels, power supplies, "
+            "supervision and monitoring, pathway survivability, and "
+            "coordination with the NEC and NFPA requirements"
+        ),
+    },
+    {
+        "name": "Voice, Data & Video",
+        "focus": (
+            "structured cabling and communications: Cat 5e/6 and coaxial "
+            "cable, patch panels, jacks, cable separation from power "
+            "conductors, grounding and bonding, signal integrity, and "
+            "testing/troubleshooting of voice, data, and video circuits"
+        ),
+    },
+    {
+        "name": "Non-Residential Lighting",
+        "focus": (
+            "commercial and industrial lighting: luminaires, drivers and "
+            "ballasts, lighting controls, occupancy and daylight sensors, "
+            "emergency and egress lighting, switching and dimming, and "
+            "non-residential lighting load calculations"
+        ),
+    },
+]
+ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY = "General Electrician"
+
 ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT = """You are a master electrician and vocational instructor writing one realistic case study for an apprentice who is studying the NEETS modules and the National Electrical Code.
 
-Use the reference passages below only for technical grounding and realism. Invent one specific field-service scenario: describe the setting (for example a small commercial kitchen, a residential service panel, or a pump station), the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
+Case study category: {category}
+Category focus: {category_focus}
+
+Use the reference passages below only for technical grounding and realism. Invent one specific field-service scenario that clearly belongs to the category above: describe the setting, the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
 
 Do not solve the case. Do not list a diagnosis or a step-by-step procedure. Finish with two or three open questions that ask the apprentice how they would proceed.
+
+Length: about 220 to 320 words. Write the whole case study in complete sentences and finish the final sentence. Do not begin a thought you cannot finish.
 
 <reference_passages>
 {passages}
@@ -893,30 +951,71 @@ def _electrician_sample_passages(limit: int = 3) -> list[str]:
     return passages
 
 
-def start_electrician_case_study() -> dict:
+def _resolve_case_study_category(category: str) -> dict:
+    """Return the requested category descriptor, or the default category."""
+    wanted = " ".join(str(category or "").split())
+    for item in ELECTRICIAN_CASE_STUDY_CATEGORIES:
+        if item["name"].casefold() == wanted.casefold():
+            return item
+    return next(
+        item
+        for item in ELECTRICIAN_CASE_STUDY_CATEGORIES
+        if item["name"] == ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY
+    )
+
+
+def _case_study_looks_complete(text: str) -> bool:
+    """Return True when a generated scenario ends on a finished sentence."""
+    cleaned = str(text or "").strip()
+    if len(cleaned.split()) < 40:
+        return False
+    return cleaned[-1] in ".?!\"')]}\u2019\u201d"
+
+
+def start_electrician_case_study(category: str = "") -> dict:
     """Write one simulated field case study grounded in the learned books.
 
     prompts/electrician_university.prompt task.case_study: the Case Study
     button presents a realistic electrical problem, then the local knowledge
     model mentors the user through diagnosing and solving it. The case itself
     is generated from passages across several books so it is not tied to one
-    NEETS module.
+    NEETS module. task.case_study_category selects the kind of field work to
+    practice, and task.case_study_words_cutoff asks for a scenario that ends
+    on a complete sentence instead of being truncated by the token limit.
     """
+    selected = _resolve_case_study_category(category)
     passages = _electrician_sample_passages(3)
-    prompt = ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT.format(
-        passages="\n\n".join(passages)
+    base_prompt = ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT.format(
+        category=selected["name"],
+        category_focus=selected["focus"],
+        passages="\n\n".join(passages),
     )
-    scenario = chat.generate_text(
-        prompt,
-        model=chat.ANSWER_MODEL,
-        temperature=0.75,
-        num_predict=480,
-    ).strip()
+    scenario = ""
+    for attempt in range(2):
+        prompt = base_prompt
+        if attempt:
+            # A first reply that ended mid-thought was almost always the
+            # output token limit. Ask again for a tighter case with a larger
+            # budget rather than showing the apprentice a cut-off scenario.
+            prompt += (
+                "\n\nIMPORTANT: The previous attempt was cut off. Write a "
+                "complete case study of about 180 to 240 words. End the final "
+                "sentence with a question mark. Do not exceed the length "
+                "limit.\n"
+            )
+        scenario = chat.generate_text(
+            prompt,
+            model=chat.ANSWER_MODEL,
+            temperature=0.75 if not attempt else 0.55,
+            num_predict=1400 if not attempt else 1800,
+        ).strip()
+        if scenario and _case_study_looks_complete(scenario):
+            break
     if not scenario:
         raise RuntimeError(
             "The local model did not return a case study. Try again."
         )
-    return {"case_study": scenario}
+    return {"case_study": scenario, "category": selected["name"]}
 
 
 def random_electrician_qa() -> dict:

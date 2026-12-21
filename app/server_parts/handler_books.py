@@ -1028,12 +1028,14 @@ class HandlerBooksMixin:
             return
         self._send_json(result)
 
-    def _handle_electrician_case_study_start(self) -> None:
+    def _handle_electrician_case_study_start(
+        self, category: str = ""
+    ) -> None:
         """Create one simulated electrician field case study."""
         from .electrician_university import start_electrician_case_study
 
         try:
-            result = start_electrician_case_study()
+            result = start_electrician_case_study(category)
         except (OSError, RuntimeError) as exc:
             self._send_error_json(
                 f"Could not create a case study: {exc}", 502
