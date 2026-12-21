@@ -6,6 +6,8 @@ import random
 
 from .core import *
 from .books import (
+    ELECTRICIAN_BOOKS_DIR,
+    ELECTRICIAN_KNOWLEDGE_DIR,
     _PDF_BOOK_READER_LOCK,
     _pdf_book_reader,
     _pdf_book_title,
@@ -58,12 +60,30 @@ def pdf_book_id(name: str) -> str:
     return f"pdf_{stem[:60]}_{digest}"
 
 
-def _pdf_trunk_path(book_id: str, index: int) -> Path:
-    return PDF_BOOKS_TRUNKS_DIR / f"{book_id}.{index}.trunk"
+def pdf_book_knowledge_dir(name: str) -> Path:
+    """Return where one PDF book's learned trunks and metadata live.
+
+    prompts/electrician_university.prompt keeps learned electrician knowledge
+    in .chat/electrician_university/knowlege, separate from the general PDF
+    library's .chat/pdf_books/trunks.
+    """
+    path = pdf_book_path(name)
+    if (
+        path is not None
+        and path.parent.resolve() == ELECTRICIAN_BOOKS_DIR.resolve()
+    ):
+        return ELECTRICIAN_KNOWLEDGE_DIR
+    return PDF_BOOKS_TRUNKS_DIR
 
 
-def _pdf_meta_path(book_id: str) -> Path:
-    return PDF_BOOKS_TRUNKS_DIR / f"{book_id}.meta.json"
+def _pdf_trunk_path(
+    knowledge_dir: Path, book_id: str, index: int
+) -> Path:
+    return knowledge_dir / f"{book_id}.{index}.trunk"
+
+
+def _pdf_meta_path(knowledge_dir: Path, book_id: str) -> Path:
+    return knowledge_dir / f"{book_id}.meta.json"
 
 
 def _pdf_learn_lock(book_id: str) -> threading.Lock:
@@ -90,20 +110,20 @@ def pdf_book_page_info(name: str) -> dict:
     }
 
 
-def _pdf_clear_trunks(book_id: str) -> None:
-    for old in PDF_BOOKS_TRUNKS_DIR.glob(f"{book_id}.*.trunk"):
+def _pdf_clear_trunks(knowledge_dir: Path, book_id: str) -> None:
+    for old in knowledge_dir.glob(f"{book_id}.*.trunk"):
         try:
             old.unlink()
         except OSError:
             pass
     try:
-        _pdf_meta_path(book_id).unlink()
+        _pdf_meta_path(knowledge_dir, book_id).unlink()
     except OSError:
         pass
 
 
 def learn_pdf_book(name: str, progress=None) -> dict:
-    """Split one PDF into paragraph trunks under PDF_BOOKS_TRUNKS_DIR.
+    """Split one PDF into paragraph trunks under its knowledge directory.
 
     ``progress(page, total_pages, paragraphs)`` runs after each page so an SSE
     request can report how far learning has progressed. The metadata file is
@@ -113,12 +133,13 @@ def learn_pdf_book(name: str, progress=None) -> dict:
     if path is None or not path.is_file():
         raise ValueError("PDF book not found")
     book_id = pdf_book_id(path.name)
+    knowledge_dir = pdf_book_knowledge_dir(path.name)
     lock = _pdf_learn_lock(book_id)
     if not lock.acquire(blocking=False):
         raise RuntimeError("This PDF book is already being learned.")
     try:
-        PDF_BOOKS_TRUNKS_DIR.mkdir(parents=True, exist_ok=True)
-        _pdf_clear_trunks(book_id)
+        knowledge_dir.mkdir(parents=True, exist_ok=True)
+        _pdf_clear_trunks(knowledge_dir, book_id)
         reader, pages = _pdf_book_reader(path)
         if pages <= 0:
             raise RuntimeError("The PDF has no pages")
@@ -137,7 +158,7 @@ def learn_pdf_book(name: str, progress=None) -> dict:
                     f"<article><title>{title_xml}</title>"
                     f"<paragraph>{xml_escape(paragraph)}</paragraph></article>"
                 )
-                _pdf_trunk_path(book_id, index).write_text(
+                _pdf_trunk_path(knowledge_dir, book_id, index).write_text(
                     trunk + "\n", encoding="utf-8"
                 )
             if progress is not None:
@@ -156,7 +177,7 @@ def learn_pdf_book(name: str, progress=None) -> dict:
             "paragraphs": index,
             "learned_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         }
-        meta_path = _pdf_meta_path(book_id)
+        meta_path = _pdf_meta_path(knowledge_dir, book_id)
         temporary = meta_path.with_name(meta_path.name + ".tmp")
         temporary.write_text(
             json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
@@ -175,7 +196,8 @@ def pdf_book_status(name: str) -> dict:
     if path is None or not path.is_file():
         raise ValueError("PDF book not found")
     book_id = pdf_book_id(path.name)
-    meta_path = _pdf_meta_path(book_id)
+    knowledge_dir = pdf_book_knowledge_dir(path.name)
+    meta_path = _pdf_meta_path(knowledge_dir, book_id)
     meta: dict = {}
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -183,7 +205,7 @@ def pdf_book_status(name: str) -> dict:
             meta = raw
     except (OSError, ValueError, json.JSONDecodeError):
         meta = {}
-    trunks = list(PDF_BOOKS_TRUNKS_DIR.glob(f"{book_id}.*.trunk"))
+    trunks = list(knowledge_dir.glob(f"{book_id}.*.trunk"))
     learned = (
         bool(meta)
         and int(meta.get("version") or 0) == PDF_LEARN_VERSION
@@ -204,12 +226,13 @@ def pdf_book_chunks(name: str) -> list[chat.Chunk]:
     book_id = pdf_book_id(name)
     if not pdf_book_status(name).get("learned"):
         return []
+    knowledge_dir = pdf_book_knowledge_dir(name)
     chunks: list[chat.Chunk] = []
     pattern = re.compile(
         rf"^{re.escape(book_id)}\.(-?\d+)\.trunk$"
     )
     try:
-        paths = list(PDF_BOOKS_TRUNKS_DIR.glob(f"{book_id}.*.trunk"))
+        paths = list(knowledge_dir.glob(f"{book_id}.*.trunk"))
     except OSError:
         return []
     for path in paths:

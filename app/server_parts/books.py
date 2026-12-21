@@ -16,6 +16,11 @@ WRITE_A_BOOK_MODEL = os.environ.get(
 WRITE_A_BOOK_DIR = SCRIPT_DIR / ".chat" / "books"
 
 PDF_BOOKS_DIR = SCRIPT_DIR / ".chat" / "pdf_books"
+# prompts/electrician_university.prompt keeps the NEETS/NEC library and its
+# learned knowledge separate from the general /pdf_books library.
+ELECTRICIAN_UNIVERSITY_DIR = SCRIPT_DIR / ".chat" / "electrician_university"
+ELECTRICIAN_BOOKS_DIR = ELECTRICIAN_UNIVERSITY_DIR / "books"
+ELECTRICIAN_KNOWLEDGE_DIR = ELECTRICIAN_UNIVERSITY_DIR / "knowlege"
 PDF_BOOKS_LAST_OPEN_PATH = PDF_BOOKS_DIR / "last_open.json"
 PDF_BOOK_META_DIR = PDF_BOOKS_DIR / ".metadata"
 PDF_BOOK_THUMB_DIR = PDF_BOOKS_DIR / ".thumbnails"
@@ -374,10 +379,11 @@ def pdf_book_path(name: str) -> Path | None:
     """Resolve one PDF book without traversal.
 
     /pdf_books owns .chat/pdf_books, while /electrician_university keeps its
-    NEETS and NEC books in .chat/books (prompts/electrician_university.prompt).
-    A PDF may live in either directory; the first existing copy wins and a
-    missing file still resolves under the primary PDF directory so callers can
-    report "not found" consistently.
+    NEETS and NEC books in .chat/electrician_university/books
+    (prompts/electrician_university.prompt). A PDF may live in any of these
+    directories; the first existing copy wins and a missing file still
+    resolves under the primary PDF directory so callers can report "not
+    found" consistently.
     """
     name = str(name or "").strip()
     if (
@@ -389,7 +395,11 @@ def pdf_book_path(name: str) -> Path | None:
     ):
         return None
     primary: Path | None = None
-    for book_dir in (PDF_BOOKS_DIR, WRITE_A_BOOK_DIR):
+    for book_dir in (
+        ELECTRICIAN_BOOKS_DIR,
+        PDF_BOOKS_DIR,
+        WRITE_A_BOOK_DIR,
+    ):
         resolved_dir = book_dir.resolve()
         path = (resolved_dir / name).resolve()
         try:
@@ -469,7 +479,8 @@ def list_pdf_books(
     prompts/pdf_books.prompt task.refresh_button_and_book_metadata: the
     Refresh button passes rebuild=True so title/author/pages are read again
     instead of coming from the per-version metadata cache. ``directory``
-    defaults to .chat/pdf_books; /electrician_university passes .chat/books.
+    defaults to .chat/pdf_books; /electrician_university passes
+    .chat/electrician_university/books.
     """
     book_dir = Path(directory) if directory is not None else PDF_BOOKS_DIR
     if not book_dir.is_dir():
@@ -588,21 +599,22 @@ def delete_pdf_book(name: str) -> dict:
     # Imported locally because pdfbook imports this module at load time.
     try:
         from .pdfbook import (
-            PDF_BOOKS_TRUNKS_DIR,
             PDF_CHAT_HISTORY_DIR,
             forget_pdf_chat_state,
             pdf_book_id,
+            pdf_book_knowledge_dir,
         )
 
         book_id = pdf_book_id(book_name)
+        knowledge_dir = pdf_book_knowledge_dir(book_name)
         forget_pdf_chat_state(book_name)
-        for old in PDF_BOOKS_TRUNKS_DIR.glob(f"{book_id}.*.trunk"):
+        for old in knowledge_dir.glob(f"{book_id}.*.trunk"):
             try:
                 old.unlink(missing_ok=True)
             except OSError:
                 pass
         try:
-            (PDF_BOOKS_TRUNKS_DIR / f"{book_id}.meta.json").unlink(
+            (knowledge_dir / f"{book_id}.meta.json").unlink(
                 missing_ok=True
             )
         except OSError:

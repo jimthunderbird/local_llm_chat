@@ -4,10 +4,14 @@ pdf_books {
   https://getlicenseready.com/nec-quick-reference-guide.pdf
 }
 
-books_directory: {directory_of_this_prompt}/../.chat/books/
-knowledge_directory: {directory_of_this_prompt}/../.chat/knowlege/
+books_directory: {directory_of_this_prompt}/../.chat/electrician_university/books/
+knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/knowlege/
 
 knowledge_model: qwen4:35b-a3b
+
+task (completed) {
+  move the downloaded {pdf_books} to updated {books_directory} and learned knowledges to updated {knowledge_directory}
+}
 
 task (completed) {
   - download all {pdf_books} to {books_directory}

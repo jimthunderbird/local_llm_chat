@@ -171,7 +171,7 @@ WEB_COMMANDS = {
     "/write_a_book": "ask for every book setting (model, directory, words, chapters, sub-questions, articles per sub-question), then research recent news and write a book: /write_a_book [<subject>]",
     "/books": "list the books written by /write_a_book in .chat/books: /books [keyword]",
     "/pdf_books": "list the PDF books in .chat/pdf_books and read them page by page",
-    "/electrician_university": "open the NEETS/NEC electrician book library from .chat/books, learn every book, and read, chat, or request random Q&A page by page; /electrician_university learn runs the learning pass in the foreground",
+    "/electrician_university": "open the NEETS/NEC electrician book library from .chat/electrician_university/books, learn every book, and read, chat, or request random Q&A page by page; /electrician_university learn runs the learning pass in the foreground",
     "/settings": "set English Corner options: /settings english_words_to_learn <range> (3k, 5k, 10k, 20k, 30k, 50k, 100k, or a range such as 10k..50k; default 10k..50k; off disables highlighting)",
 }
 

@@ -559,9 +559,10 @@ class HandlerBooksMixin:
         """Open the NEETS/NEC electrician book library.
 
         prompts/electrician_university.prompt asks the twenty-four NEETS
-        modules and the NEC quick reference to live in .chat/books and to be
-        learned into trunks. Missing PDFs are downloaded on first use; a
-        background pass learns any book that has no trunks yet. Every card
+        modules and the NEC quick reference to live in
+        .chat/electrician_university/books and to be learned into
+        .chat/electrician_university/knowlege. Missing PDFs are downloaded on
+        first use; a background pass learns any book that has no trunks yet. Every card
         opens the existing PDF reader, which already supports page-by-page
         reading, follow-up questions, saved Q&A history, random questions,
         zoom, and dictionary lookups.

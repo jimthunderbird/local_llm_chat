@@ -2,8 +2,9 @@
 
 prompts/electrician_university.prompt asks for the twenty-four US Navy
 Electricity and Electronics Training Series (NEETS) modules plus an NEC quick
-reference to live in .chat/books, to be learned into paragraph trunks, and to
-be readable and chat-able through the same PDF book modal used by /pdf_books.
+reference to live in .chat/electrician_university/books, to be learned into
+paragraph trunks under .chat/electrician_university/knowlege, and to be
+readable and chat-able through the same PDF book modal used by /pdf_books.
 
 The PDF reader, Learn pipeline and per-book chat history already exist in
 books.py and pdfbook.py. This module only owns the catalogue, the downloads,
@@ -14,14 +15,13 @@ from __future__ import annotations
 
 from .core import *
 from .books import (
-    PDF_BOOKS_DIR,
-    WRITE_A_BOOK_DIR,
+    ELECTRICIAN_BOOKS_DIR,
+    ELECTRICIAN_KNOWLEDGE_DIR,
     list_pdf_books,
     pdf_book_path,
 )
 from .pdfbook import learn_pdf_book, pdf_book_status
 
-ELECTRICIAN_BOOKS_DIR = WRITE_A_BOOK_DIR
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
 )
@@ -376,6 +376,7 @@ __all__ = [
     "ELECTRICIAN_BOOKS",
     "ELECTRICIAN_BOOKS_DIR",
     "ELECTRICIAN_BOOKS_BY_NAME",
+    "ELECTRICIAN_KNOWLEDGE_DIR",
     "ELECTRICIAN_LEARN_LOG",
     "electrician_book_entries",
     "electrician_university_status",
