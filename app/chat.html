@@ -33123,6 +33123,10 @@ let chatModalPanel = null;
 let chatModalHome = null;
 let pdfChatHistoryActiveName = "";
 let pdfChatHistoryItems = [];
+let pdfChatHistorySelectedIds = new Set();
+let pdfChatHistoryCachedEntry = null;
+let pdfChatHistoryLoadToken = 0;
+let pdfChatLiveThreadId = "";
 let pdfHistoryPreviewEl = null;
 let pdfHistoryLiveNodes = [];
 let pdfHistoryPreviewActive = false;
@@ -33498,16 +33502,91 @@ function resetPdfChatHistoryState() {
   pdfChatHistoryActiveIndex = -1;
   pdfChatHistoryActiveName = "";
   pdfChatHistoryItems = [];
+  pdfChatHistorySelectedIds = new Set();
+  pdfChatHistoryCachedEntry = null;
+  pdfChatLiveThreadId = "";
+  pdfChatHistoryLoadToken += 1;
   if (chatHistoryListEl) chatHistoryListEl.textContent = "";
   if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
   if (chatHistoryEl) chatHistoryEl.hidden = true;
 }
 
+function pdfHistoryThreadParts(entry) {
+  const followUps = Array.isArray(entry?.follow_ups)
+    ? entry.follow_ups.filter((item) =>
+        item && String(item.question || "").trim()
+      )
+    : [];
+  return {
+    answer: String(entry?.answer || ""),
+    followUps,
+  };
+}
+
+function pdfHistoryDictionaryContext(entry) {
+  const parts = [];
+  if (entry?.question) parts.push(String(entry.question));
+  if (entry?.answer) parts.push(String(entry.answer));
+  for (const item of Array.isArray(entry?.follow_ups)
+    ? entry.follow_ups
+    : []) {
+    if (item?.question) parts.push(String(item.question));
+    if (item?.answer) parts.push(String(item.answer));
+  }
+  return parts.filter(Boolean).join("\n\n");
+}
+
+function pdfHistoryAppendAnswerBubble(container, text) {
+  const answerEl = document.createElement("div");
+  answerEl.className = "video-chat-msg assistant";
+  const body = document.createElement("div");
+  body.className = "markdown";
+  body.dataset.clickable = "true";
+  body.appendChild(
+    renderMarkdown(String(text || ""), true, null, { highlight: true })
+  );
+  answerEl.appendChild(body);
+  container.appendChild(answerEl);
+}
+
+function pdfHistoryAppendThread(container, entry) {
+  const asked = document.createElement("div");
+  asked.className = "video-chat-msg user";
+  const questionBody = document.createElement("div");
+  questionBody.className = "markdown";
+  questionBody.dataset.clickable = "true";
+  questionBody.appendChild(
+    renderMarkdown(String(entry?.question || ""), true, null, {
+      highlight: true,
+    })
+  );
+  asked.appendChild(questionBody);
+  container.appendChild(asked);
+  const { answer, followUps } = pdfHistoryThreadParts(entry);
+  pdfHistoryAppendAnswerBubble(container, answer);
+  for (const item of followUps) {
+    const followUpQuestion = document.createElement("div");
+    followUpQuestion.className = "video-chat-msg user";
+    followUpQuestion.textContent = String(item.question || "");
+    container.appendChild(followUpQuestion);
+    pdfHistoryAppendAnswerBubble(container, item.answer || "");
+  }
+}
+
 function renderPdfChatHistory(errorMessage = "") {
   if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
   chatHistoryListEl.textContent = "";
   pdfChatHistoryActiveEl = null;
   pdfChatHistoryActiveIndex = -1;
+  const selectableIds = new Set(
+    pdfChatHistoryItems
+      .filter((entry) => !entry.pending && entry.id)
+      .map((entry) => String(entry.id))
+  );
+  for (const id of Array.from(pdfChatHistorySelectedIds)) {
+    if (!selectableIds.has(id)) pdfChatHistorySelectedIds.delete(id);
+  }
   if (errorMessage) {
     const error = document.createElement("div");
     error.className = "chat-history-empty";
@@ -33523,25 +33602,113 @@ function renderPdfChatHistory(errorMessage = "") {
     chatHistoryListEl.appendChild(empty);
     return;
   }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      pdfChatHistorySelectedIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    pdfChatHistorySelectedIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) pdfChatHistorySelectedIds.add(id);
+      else pdfChatHistorySelectedIds.delete(id);
+    }
+    renderPdfChatHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = pdfChatHistorySelectedIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removePdfChatHistoryItems(
+      Array.from(pdfChatHistorySelectedIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  chatHistoryListEl.appendChild(toolbar);
+
   pdfChatHistoryItems.forEach((entry, index) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "chat-history-item";
+    const id = String(entry.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (!entry.pending && id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = pdfChatHistorySelectedIds.has(id);
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${entry.question || "saved question"}`
+      );
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) pdfChatHistorySelectedIds.add(id);
+        else pdfChatHistorySelectedIds.delete(id);
+        renderPdfChatHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
     const question = document.createElement("span");
     question.className = "chat-history-question";
     question.textContent = entry.question || "(untitled question)";
-    button.appendChild(question);
+    open.appendChild(question);
     const timeText = formatPdfHistoryTime(entry.timestamp);
     if (timeText) {
       const time = document.createElement("span");
       time.className = "chat-history-time";
-      time.textContent = timeText;
-      button.appendChild(time);
+      time.textContent = entry.pending ? "Answering…" : timeText;
+      open.appendChild(time);
     }
-    button.addEventListener("click", () => {
-      showPdfHistoryEntry(entry, button, index);
-    });
-    chatHistoryListEl.appendChild(button);
+    if (entry.pending) {
+      open.disabled = true;
+    } else {
+      open.addEventListener("click", () => {
+        showPdfHistoryEntry(entry, row, index);
+      });
+    }
+    main.appendChild(open);
+    if (!entry.pending && id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className =
+        "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved question";
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removePdfChatHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
+    if (pdfChatHistoryCachedEntry?.id === entry.id) {
+      row.classList.add("is-active");
+      pdfChatHistoryActiveEl = row;
+      pdfChatHistoryActiveIndex = index;
+    }
+    chatHistoryListEl.appendChild(row);
   });
 }
 
@@ -33550,6 +33717,7 @@ async function loadPdfChatHistory(name) {
   if (!pdfName) return;
   pdfChatHistoryActiveName = pdfName;
   restorePdfChatLiveView();
+  const token = ++pdfChatHistoryLoadToken;
   if (chatHistoryEl) chatHistoryEl.hidden = false;
   if (chatHistoryListEl) {
     chatHistoryListEl.textContent = "Loading saved questions…";
@@ -33561,11 +33729,17 @@ async function loadPdfChatHistory(name) {
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    if (pdfChatHistoryActiveName !== pdfName) return;
+    if (
+      token !== pdfChatHistoryLoadToken
+      || pdfChatHistoryActiveName !== pdfName
+    ) return;
     pdfChatHistoryItems = Array.isArray(data?.items) ? data.items : [];
     renderPdfChatHistory();
   } catch (error) {
-    if (pdfChatHistoryActiveName !== pdfName) return;
+    if (
+      token !== pdfChatHistoryLoadToken
+      || pdfChatHistoryActiveName !== pdfName
+    ) return;
     pdfChatHistoryItems = [];
     renderPdfChatHistory(error?.message || String(error));
   }
@@ -33623,44 +33797,122 @@ function showPdfHistoryEntry(entry, button, index = -1) {
   head.appendChild(ttsButton);
   wrapper.appendChild(head);
 
-  const questionText = String(entry.question || "");
-  const answerText = String(entry.answer || "");
   // prompt task: saved answer display makes words in both the saved question
-  // and answer dictionary-searchable. The answer already uses a clickable
-  // Markdown block; give the question the same treatment.
-  wrapper._dictionaryContext = [questionText, answerText]
-    .filter(Boolean)
-    .join("\n\n");
-
-  const asked = document.createElement("div");
-  asked.className = "video-chat-msg user";
-  const questionBody = document.createElement("div");
-  questionBody.className = "markdown";
-  questionBody.dataset.clickable = "true";
-  questionBody.appendChild(
-    renderMarkdown(questionText, true, null, { highlight: true })
-  );
-  asked.appendChild(questionBody);
-  wrapper.appendChild(asked);
-
-  const answerEl = document.createElement("div");
-  answerEl.className = "video-chat-msg assistant";
-  const body = document.createElement("div");
-  body.className = "markdown";
-  body.dataset.clickable = "true";
-  body.appendChild(
-    renderMarkdown(answerText, true, null, { highlight: true })
-  );
-  answerEl.appendChild(body);
-  wrapper.appendChild(answerEl);
+  // and answer dictionary-searchable, including follow-up turns.
+  wrapper._dictionaryContext = pdfHistoryDictionaryContext(entry);
+  pdfHistoryAppendThread(wrapper, entry);
 
   newsChatMessagesEl.appendChild(wrapper);
   pdfHistoryPreviewEl = wrapper;
+  pdfChatHistoryCachedEntry = entry;
   syncPdfHistoryTtsButton();
-  pdfChatHistoryActiveEl = button;
+  pdfChatHistoryActiveEl = button || null;
   pdfChatHistoryActiveIndex = index;
-  button.classList.add("is-active");
+  button?.classList.add("is-active");
   newsChatMessagesEl.scrollTop = 0;
+}
+
+async function removePdfChatHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length) return;
+  const name = String(pdfChatHistoryActiveName || "").trim();
+  if (!name) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved question${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/pdf_chat_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (
+      pdfChatHistoryCachedEntry
+      && selected.includes(String(pdfChatHistoryCachedEntry.id))
+    ) {
+      restorePdfChatLiveView();
+      pdfChatHistoryCachedEntry = null;
+    }
+    if (
+      pdfChatLiveThreadId
+      && selected.includes(pdfChatLiveThreadId)
+    ) {
+      // The live thread anchor is gone; start a fresh thread next time.
+      pdfChatLiveThreadId = "";
+      newsChatFresh = true;
+    }
+    for (const id of selected) pdfChatHistorySelectedIds.delete(id);
+    pdfChatHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : pdfChatHistoryItems.filter(
+          (entry) => !selected.includes(String(entry.id || ""))
+        );
+    renderPdfChatHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(
+      `Removed ${removed} saved question${removed === 1 ? "" : "s"}.`
+    );
+  } catch (error) {
+    toast(`Could not remove history: ${error?.message || String(error)}`);
+    renderPdfChatHistory();
+  }
+}
+
+function pdfChatAddPendingHistory(question) {
+  const text = String(question || "").trim();
+  if (!text) return;
+  pdfChatHistoryItems = [
+    {
+      id: `pending-${Date.now()}`,
+      question: text,
+      timestamp: new Date().toISOString(),
+      pending: true,
+    },
+    ...pdfChatHistoryItems,
+  ];
+  pdfChatHistoryCachedEntry = null;
+  pdfChatHistoryActiveEl = null;
+  pdfChatHistoryActiveIndex = -1;
+  if (chatModalPanel === newsChatEl) renderPdfChatHistory();
+}
+
+function startNewPdfQuestion() {
+  if (!newsItem?.pdf) return;
+  if (newsChatBusy) {
+    toast("Wait for the current answer to finish before starting a new question.");
+    return;
+  }
+  restorePdfChatLiveView();
+  pdfHistoryPreviewActive = false;
+  pdfHistoryPreviewEl = null;
+  pdfHistoryLiveNodes = [];
+  pdfChatHistoryCachedEntry = null;
+  if (pdfChatHistoryActiveEl) {
+    pdfChatHistoryActiveEl.classList.remove("is-active");
+    pdfChatHistoryActiveEl = null;
+  }
+  pdfChatHistoryActiveIndex = -1;
+  pdfChatLiveThreadId = "";
+  newsChatFresh = true;
+  newsChatPinnedMessage = null;
+  newsChatUserScrolledAway = false;
+  newsChatStickToBottom = true;
+  newsChatClearMessages();
+  newsChatScrollToBottom();
+  newsChatInputEl?.focus({ preventScroll: true });
 }
 
 chatHistoryCurrentEl?.addEventListener("click", (event) => {
@@ -33672,6 +33924,10 @@ chatHistoryCurrentEl?.addEventListener("click", (event) => {
   }
   if (chatModalPanel === learnGitRepoEl) {
     startNewLearnGitRepoQuestion();
+    return;
+  }
+  if (chatModalPanel === newsChatEl && newsItem?.pdf) {
+    startNewPdfQuestion();
     return;
   }
   restorePdfChatLiveView();
@@ -33722,11 +33978,13 @@ chatHistoryEl?.addEventListener("keydown", (event) => {
       Math.min(pdfChatHistoryItems.length - 1, index + direction)
     );
   }
-  const button = chatHistoryListEl?.children?.[index];
-  if (!button || !button.classList.contains("chat-history-item")) return;
-  showPdfHistoryEntry(pdfChatHistoryItems[index], button, index);
-  button.focus({ preventScroll: true });
-  button.scrollIntoView({ block: "nearest" });
+  const row = chatHistoryListEl
+    ?.querySelectorAll(".chat-history-item")?.[index];
+  if (!row) return;
+  const open = row.querySelector(".rust-history-open") || row;
+  showPdfHistoryEntry(pdfChatHistoryItems[index], row, index);
+  open.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest" });
 });
 
 function sendNewsChatMessage() {
@@ -33736,12 +33994,29 @@ function sendNewsChatMessage() {
   if (isPdf ? !item?.pdfName : !item?.newsId) return;
   if (!question || newsChatBusy) return;
   const generation = newsChatGeneration;
-  const reset = newsChatFresh;
+  // While a saved question is open in the preview, a new question is a
+  // follow-up in that saved thread. In the live chat, the first answer owns
+  // the live thread and every later question is appended to that same thread.
+  // Follow-ups must not create a new question-list entry.
+  let followUpEntryId = "";
+  if (isPdf) {
+    if (pdfHistoryPreviewActive && pdfChatHistoryCachedEntry?.id) {
+      followUpEntryId = String(pdfChatHistoryCachedEntry.id);
+    } else if (pdfChatLiveThreadId) {
+      followUpEntryId = pdfChatLiveThreadId;
+    }
+  }
+  const reset = isPdf
+    ? newsChatFresh && !followUpEntryId
+    : newsChatFresh;
   newsChatFresh = false;
   newsChatBusy = true;
   newsChatInputEl.value = "";
   newsChatSendEl.disabled = true;
-  if (isPdf) restorePdfChatLiveView();
+  if (isPdf && !followUpEntryId) {
+    restorePdfChatLiveView();
+    pdfChatAddPendingHistory(question);
+  }
   newsChatAppendUser(question);
   const message = newsChatAppendAssistant();
   // Position the new question/answer once. After this point the streaming
@@ -33770,24 +34045,49 @@ function sendNewsChatMessage() {
       message.streaming = false;
       message.error = data?.message || "Unknown server error.";
       scheduleNewsChatRender(message);
+      if (isPdf && !followUpEntryId) loadPdfChatHistory(item.pdfName);
     },
     pdf_history: (data) => {
       if (!isCurrent() || !isPdf) return;
       pdfChatHistoryItems = Array.isArray(data?.items) ? data.items : [];
+      if (followUpEntryId) {
+        const updated = pdfChatHistoryItems.find(
+          (entry) => String(entry?.id || "") === followUpEntryId
+        );
+        if (updated) {
+          pdfChatHistoryCachedEntry = updated;
+          if (pdfHistoryPreviewEl) {
+            pdfHistoryPreviewEl._historyEntry = updated;
+            pdfHistoryPreviewEl._dictionaryContext =
+              pdfHistoryDictionaryContext(updated);
+          }
+        }
+      }
       renderPdfChatHistory();
     },
-    done: () => {
+    done: (data) => {
       if (!isCurrent()) return;
       message.thinking = false;
       message.streaming = false;
       newsChatRenderMessage(message);
+      if (isPdf) {
+        const savedEntryId = String(data?.history_entry_id || "").trim();
+        if (savedEntryId && !followUpEntryId) {
+          pdfChatLiveThreadId = savedEntryId;
+        }
+      }
     },
   };
 
   streamSSE(
     isPdf ? "/api/pdf_chat" : "/api/news_chat",
     isPdf
-      ? { name: item.pdfName, question, reset }
+      ? {
+          name: item.pdfName,
+          question,
+          reset,
+          history_entry_id: followUpEntryId,
+        }
       : { id: item.newsId, question, reset },
     handlers,
     controller.signal
@@ -33798,6 +34098,7 @@ function sendNewsChatMessage() {
       message.streaming = false;
       message.error = error?.message || String(error);
       newsChatRenderMessage(message);
+      if (isPdf && !followUpEntryId) loadPdfChatHistory(item.pdfName);
     })
     .finally(() => {
       if (!isCurrent()) return;

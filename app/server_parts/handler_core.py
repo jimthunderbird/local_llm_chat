@@ -2160,6 +2160,21 @@ class HandlerCoreMixin:
                 return
             self._handle_pdf_qa(name)
             return
+        if parsed.path == "/api/pdf_chat_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            name = str(payload.get("name") or "").strip()
+            ids = payload.get("ids")
+            if not name or not isinstance(ids, list) or not ids:
+                self._send_error_json(
+                    "Missing PDF book name or saved-question ids", 400
+                )
+                return
+            self._handle_pdf_chat_history_delete(
+                name, [str(entry_id) for entry_id in ids]
+            )
+            return
         if parsed.path == "/api/pdf_learn":
             payload = self._read_json()
             if payload is None:
@@ -2183,7 +2198,12 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing question", 400)
                 return
             self._handle_pdf_chat(
-                name, question, reset=bool(payload.get("reset"))
+                name,
+                question,
+                reset=bool(payload.get("reset")),
+                history_entry_id=str(
+                    payload.get("history_entry_id") or ""
+                ).strip(),
             )
             return
         if parsed.path == "/api/dict":

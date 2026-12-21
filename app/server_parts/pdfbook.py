@@ -272,6 +272,43 @@ def pdf_chat_history_path(name: str) -> Path:
     return PDF_CHAT_HISTORY_DIR / f"{book_id}.json"
 
 
+def _pdf_history_entry_id(entry: dict) -> str:
+    """Return a stable id for a saved PDF question thread.
+
+    Older history files predate the id field. Deriving the id from the
+    timestamp and question keeps those entries selectable and deletable
+    without rewriting every file on read.
+    """
+    existing = str(entry.get("id") or "").strip()
+    if existing:
+        return existing
+    raw = f"{entry.get('timestamp') or ''}\n{entry.get('question') or ''}"
+    return "pdf-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _pdf_history_follow_ups(entry: dict) -> list[dict]:
+    """Return the normalized follow-up turns of one saved thread."""
+    follow_ups = entry.get("follow_ups")
+    if not isinstance(follow_ups, list):
+        return []
+    items: list[dict] = []
+    for item in follow_ups:
+        if not isinstance(item, dict):
+            continue
+        question = " ".join(str(item.get("question") or "").split())
+        answer = str(item.get("answer") or "").strip()
+        if not question:
+            continue
+        items.append(
+            {
+                "question": question,
+                "answer": answer,
+                "timestamp": str(item.get("timestamp") or ""),
+            }
+        )
+    return items
+
+
 def load_pdf_chat_history(name: str) -> list[dict]:
     """Return one PDF book's saved question/answer entries, newest first."""
     path = pdf_chat_history_path(name)
@@ -297,35 +334,20 @@ def load_pdf_chat_history(name: str) -> list[dict]:
             continue
         items.append(
             {
+                "id": _pdf_history_entry_id(entry),
                 "question": question,
                 "answer": answer,
                 "timestamp": str(entry.get("timestamp") or ""),
+                "updated_at": str(entry.get("updated_at") or ""),
+                "follow_ups": _pdf_history_follow_ups(entry),
             }
         )
     items.sort(key=lambda item: item["timestamp"], reverse=True)
     return items
 
 
-def append_pdf_chat_history(
-    name: str, question: str, answer: str
-) -> list[dict]:
-    """Append one completed PDF question/answer to its history file."""
-    question = " ".join(str(question or "").split())
-    answer = str(answer or "").strip()
-    if not question or not answer:
-        return load_pdf_chat_history(name)
-    items = load_pdf_chat_history(name)
-    items.append(
-        {
-            "question": question,
-            "answer": answer,
-            "timestamp": datetime.now(timezone.utc).isoformat(
-                timespec="seconds"
-            ),
-        }
-    )
-    items.sort(key=lambda item: item["timestamp"], reverse=True)
-    items = items[:PDF_CHAT_HISTORY_LIMIT]
+def _write_pdf_chat_history(name: str, items: list[dict]) -> None:
+    """Atomically write the normalized history back to one book's file."""
     path = pdf_chat_history_path(name)
     book_path = pdf_book_path(name)
     payload = {
@@ -342,7 +364,98 @@ def append_pdf_chat_history(
         temporary.replace(path)
     except OSError:
         pass
+
+
+def append_pdf_chat_history(
+    name: str,
+    question: str,
+    answer: str,
+    history_entry_id: str = "",
+    entry_id: str = "",
+) -> list[dict]:
+    """Append one completed PDF question/answer to its history file.
+
+    When ``history_entry_id`` names a saved thread, the turn is stored as a
+    follow-up on that thread instead of creating a new question-list entry.
+    """
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return load_pdf_chat_history(name)
+    items = load_pdf_chat_history(name)
+    target_id = str(history_entry_id or "").strip()
+    if target_id:
+        for entry in items:
+            if str(entry.get("id") or "") != target_id:
+                continue
+            follow_ups = entry.get("follow_ups")
+            if not isinstance(follow_ups, list):
+                follow_ups = []
+            follow_ups.append(
+                {
+                    "question": question,
+                    "answer": answer,
+                    "timestamp": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                }
+            )
+            entry["follow_ups"] = follow_ups
+            entry["updated_at"] = datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            )
+            _write_pdf_chat_history(name, items)
+            return items
+    new_id = str(entry_id or "").strip() or (
+        f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}"
+    )
+    items.append(
+        {
+            "id": new_id,
+            "question": question,
+            "answer": answer,
+            "timestamp": datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            ),
+            "updated_at": "",
+            "follow_ups": [],
+        }
+    )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    items = items[:PDF_CHAT_HISTORY_LIMIT]
+    _write_pdf_chat_history(name, items)
     return items
+
+
+def delete_pdf_chat_history(name: str, entry_ids) -> int:
+    """Delete saved PDF question threads by id and return how many were removed."""
+    wanted = {
+        str(entry_id or "").strip()
+        for entry_id in (entry_ids or [])
+        if str(entry_id or "").strip()
+    }
+    if not wanted:
+        return 0
+    items = load_pdf_chat_history(name)
+    kept = [
+        entry for entry in items
+        if str(entry.get("id") or "") not in wanted
+    ]
+    removed = len(items) - len(kept)
+    if removed:
+        _write_pdf_chat_history(name, kept)
+    return removed
+
+
+def get_pdf_chat_history_entry(name: str, entry_id: str) -> dict | None:
+    """Return one saved PDF question thread by id."""
+    wanted = str(entry_id or "").strip()
+    if not wanted:
+        return None
+    for entry in load_pdf_chat_history(name):
+        if str(entry.get("id") or "") == wanted:
+            return entry
+    return None
 
 
 def _pdf_clean_qa_field(value: object) -> str:

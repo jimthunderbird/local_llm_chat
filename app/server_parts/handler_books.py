@@ -637,10 +637,35 @@ class HandlerBooksMixin:
             return
         self._send_json(result)
 
+    def _handle_pdf_chat_history_delete(self, name: str, ids: list[str]) -> None:
+        """Delete saved PDF question threads selected in the book modal."""
+        try:
+            removed = delete_pdf_chat_history(name, ids)
+            items = load_pdf_chat_history(name)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not delete the PDF chat history: {exc}", 502
+            )
+            return
+        self._send_json({"removed": removed, "items": items})
+
     def _handle_pdf_chat(
-        self, name: str, question: str, reset: bool = False
+        self,
+        name: str,
+        question: str,
+        reset: bool = False,
+        history_entry_id: str = "",
     ) -> None:
-        """Stream an answer from one learned PDF book inside its modal."""
+        """Stream an answer from one learned PDF book inside its modal.
+
+        A ``history_entry_id`` marks the turn as a follow-up in that saved
+        thread. The thread's earlier question and answers seed the modal
+        conversation so pronouns and elliptical follow-ups resolve even when
+        the preview was opened in a fresh session.
+        """
         try:
             session = get_pdf_chat_state(name)
         except (RuntimeError, ValueError) as exc:
@@ -656,21 +681,79 @@ class HandlerBooksMixin:
         self.state = session
         try:
             with session.lock:
-                if reset:
+                followup_entry = (
+                    get_pdf_chat_history_entry(name, history_entry_id)
+                    if history_entry_id
+                    else None
+                )
+                anchor = str(history_entry_id or "").strip()
+                if anchor and followup_entry is None:
+                    # A stale id must not suppress saving the new turn.
+                    anchor = ""
+                anchor_changed = (
+                    bool(anchor)
+                    and getattr(session, "pdf_history_anchor", "") != anchor
+                )
+                if reset or anchor_changed:
                     session.reset_conversation()
                     session.cache.clear()
                     session.latest_answer = None
                     session.latest_sources = []
                     session.latest_benchmark = None
+                    session.pdf_history_anchor = anchor
+                if followup_entry is not None and (reset or anchor_changed):
+                    # Rebuild the thread's turns in order so the follow-up
+                    # question resolves against the saved discussion.
+                    seeded = [
+                        (
+                            followup_entry.get("question") or "",
+                            followup_entry.get("answer") or "",
+                        )
+                    ]
+                    for item in followup_entry.get("follow_ups") or []:
+                        if isinstance(item, dict):
+                            seeded.append(
+                                (
+                                    item.get("question") or "",
+                                    item.get("answer") or "",
+                                )
+                            )
+                    for turn_id, (q, a) in enumerate(seeded, start=1):
+                        if not str(q).strip():
+                            continue
+                        session.conversation.append(
+                            {
+                                "turn_id": turn_id,
+                                "question": str(q).strip(),
+                                "resolved_question": str(q).strip(),
+                                "answer": str(a).strip(),
+                                "engine": "pdf",
+                                "topic_entity": "",
+                                "attempts": [],
+                                "rewrite": {},
+                            }
+                        )
+                    session.turn_seq = len(session.conversation)
+                    session.conversation_revision += 1
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
                     self._run_question(question)
                     answer = session.latest_answer
+                    new_entry_id = ""
                     if answer:
                         try:
+                            if not anchor:
+                                new_entry_id = (
+                                    f"{int(time.time() * 1000)}-"
+                                    f"{uuid.uuid4().hex[:10]}"
+                                )
                             history = append_pdf_chat_history(
-                                name, question, answer
+                                name,
+                                question,
+                                answer,
+                                history_entry_id=anchor,
+                                entry_id=new_entry_id,
                             )
                             self._sse("pdf_history", {"items": history})
                         except Exception:
@@ -678,6 +761,7 @@ class HandlerBooksMixin:
                     self._sse(
                         "done",
                         {
+                            "history_entry_id": anchor or new_entry_id,
                             "state": session.snapshot(),
                             "benchmark": (
                                 chat.format_benchmark_line(
@@ -703,5 +787,5 @@ class HandlerBooksMixin:
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import PDF_BOOKS_DIR, WRITE_A_BOOK_ARTICLE_TIMEOUT_SECONDS, WRITE_A_BOOK_CHAPTER_PROMPT, WRITE_A_BOOK_DIGEST_CHARS, WRITE_A_BOOK_DIR, WRITE_A_BOOK_EVIDENCE_CHARS, WRITE_A_BOOK_KEYWORD_PROMPT, WRITE_A_BOOK_OUTLINE_PROMPT, WRITE_A_BOOK_REFERENCE_MAP_CHARS, WRITE_A_BOOK_RESEARCH_BUDGET_SECONDS, WRITE_A_BOOK_RESEARCH_WORKERS, WRITE_A_BOOK_SEARCH_TIMEOUT_SECONDS, _book_chapter_evidence, _book_chapter_titles, _book_filename, _book_html_document, _book_keyword_list, _book_limit_words, _book_load_source, _book_reference_map, _book_search_candidates, _book_source_digest, _book_strip_chapter_heading, _parse_write_a_book_options, _resolve_book_directory, list_pdf_books, list_written_books
-from .pdfbook import append_pdf_chat_history, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info, random_pdf_book_qa
+from .pdfbook import append_pdf_chat_history, delete_pdf_chat_history, get_pdf_chat_history_entry, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info, random_pdf_book_qa
 from .retrieval import ClientDisconnected
