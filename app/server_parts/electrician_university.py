@@ -232,6 +232,16 @@ ELECTRICIAN_NEC_BOOK = (
     "https://getlicenseready.com/nec-quick-reference-guide.pdf",
 )
 
+# prompts/electrician_university.prompt task: the locally supplied 2025
+# California Electrical Code is learned alongside the NEETS modules and NEC
+# guide. It has no download URL because the user provides the PDF directly in
+# the electrician books directory.
+ELECTRICIAN_CEC_BOOK = (
+    "2025 CEC_rev2025-11-20.pdf",
+    "2025 California Electrical Code state-specific amendments",
+    "",
+)
+
 
 def _neets_filename(number: int, title: str) -> str:
     """Return a readable, filesystem-safe NEETS module filename."""
@@ -258,7 +268,15 @@ ELECTRICIAN_BOOKS = [
         "url": ELECTRICIAN_NEC_BOOK[2],
         "kind": "nec",
         "number": 0,
-    }
+    },
+    {
+        "name": ELECTRICIAN_CEC_BOOK[0],
+        "title": ELECTRICIAN_CEC_BOOK[1],
+        "short_title": "2025 California Electrical Code",
+        "url": ELECTRICIAN_CEC_BOOK[2],
+        "kind": "cec",
+        "number": 0,
+    },
 ]
 
 ELECTRICIAN_BOOKS_BY_NAME = {item["name"]: item for item in ELECTRICIAN_BOOKS}
@@ -358,8 +376,29 @@ def ensure_electrician_books(log=None) -> dict:
             skipped += 1
             items.append({**book, "downloaded": True, "error": ""})
             continue
+        url = str(book.get("url") or "").strip()
+        if not url:
+            # Locally supplied books (for example the 2025 California
+            # Electrical Code) are never fetched from the web. Report the
+            # missing file instead of trying an empty download URL.
+            errors.append(
+                {"name": book["name"], "error": "local PDF is missing"}
+            )
+            _log(
+                log,
+                "[electrician_university: local PDF is missing: "
+                f"{book['name']}]",
+            )
+            items.append(
+                {
+                    **book,
+                    "downloaded": False,
+                    "error": "local PDF is missing",
+                }
+            )
+            continue
         _log(log, f"[electrician_university: downloading {book['name']}]")
-        error = _download_pdf(book["url"], target)
+        error = _download_pdf(url, target)
         if error:
             errors.append({"name": book["name"], "error": error})
             _log(

@@ -9,6 +9,10 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 
 knowledge_model: qwen4:35b-a3b
 
+task (completed) {
+  lear new book .chat/electrician_university/books/2025 CEC_rev2025-11-20.pdf
+}
+
 task.case_study_category (completed) {
   present a drop down to allow me to select different kinds of case studies:
   - General Electrician
