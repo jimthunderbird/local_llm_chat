@@ -5,6 +5,7 @@ pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_hi
 task.remember_zoom_scale_per_book (completed) {
   for each pdf book, please record each book's zoom scale
   when we open a book, we should automatically load the book with the previous zoom scale
+  we should store each books' zoom scale at .metadata/{book_hash}.json, uder zoom_scale key
 }
 
 task.add_zoom_in_zoom_out (completed) {

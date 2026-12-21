@@ -52,6 +52,10 @@ Endpoints:
     GET  /api/pdf_book_file      ?name=<book.pdf> one PDF from .chat/pdf_books
     GET  /api/pdf_book_page      ?name=<book.pdf>&page=N one page of PDF text
                                   for the page-by-page reader, served as an HTML page
+    GET  /api/pdf_book_zoom      ?name=<book.pdf> the zoom percentage saved
+                                  in .chat/pdf_books/.metadata/<book_hash>.json
+    POST /api/pdf_book_zoom      {name, zoom_scale} save one book's zoom
+                                  percentage for the next time it is opened
     POST /api/pdf_books/download  {slug} download one Manning free ebook into
                                   .chat/pdf_books and return its reader card
     GET  /api/gutenberg_book     ?id=<book_id>&url=<plaintext_url>&title=...

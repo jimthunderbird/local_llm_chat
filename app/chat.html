@@ -9611,13 +9611,17 @@ const PDF_BOOK_ZOOM_MAX = 400;
 const PDF_BOOK_ZOOM_STEPS = [
   20, 25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400,
 ];
-// prompts/pdf_books.prompt task.remember_zoom_scale_per_book: remember the
-// zoom percentage chosen for each book, keyed by its PDF file name.
-const PDF_BOOK_ZOOM_STORAGE_KEY = "pdfBookZoomPercent.v1";
+// prompts/pdf_books.prompt task.remember_zoom_scale_per_book: the server
+// stores each book's zoom percentage in
+// .chat/pdf_books/.metadata/<book_hash>.json under the zoom_scale key.
+const PDF_BOOK_ZOOM_URL = "/api/pdf_book_zoom";
 let bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
 // Auto-fit is used until the reader explicitly chooses a zoom level. After
 // that, the page may be larger than the modal and scroll, as in a PDF viewer.
 let bookZoomLocked = false;
+// Ignore a delayed zoom lookup if the user has already zoomed or opened a
+// different book.
+let bookZoomRestoreId = 0;
 let knowledgeGraphData = null;
 let knowledgeGraphBusy = false;
 let knowledgeGraphController = null;
@@ -19967,9 +19971,9 @@ function openPdfBookReader(item) {
     pdfLearnProgress: null,
     pdfLearnController: null,
   };
-  // Reopen each book at the zoom level last chosen for that book. Books that
-  // have never been zoomed start at the fit-to-modal zoom.
-  applyBookZoomForBook(name);
+  // Reopen each book at the zoom level saved on the server for that book.
+  // Books that have never been zoomed start at the fit-to-modal zoom.
+  applyBookZoomForBook(name, reader);
   openNewsModal(reader);
   // Put keyboard focus inside the reader immediately so the left/right
   // arrow keys navigate pages without an extra click.
@@ -29350,42 +29354,46 @@ function cancelNewsPodcastGeneration(item) {
   }
 }
 
-function loadBookZoomPercent(name) {
-  try {
-    const raw = window.localStorage.getItem(PDF_BOOK_ZOOM_STORAGE_KEY);
-    if (!raw) return null;
-    const scales = JSON.parse(raw);
-    if (!scales || typeof scales !== "object") return null;
-    return parseBookZoomPercent(scales[String(name)]);
-  } catch {
-    return null;
-  }
-}
-
 function saveBookZoomPercent(name, percent) {
-  try {
-    const raw = window.localStorage.getItem(PDF_BOOK_ZOOM_STORAGE_KEY);
-    const scales = raw ? JSON.parse(raw) : {};
-    const map = scales && typeof scales === "object" ? scales : {};
-    map[String(name)] = Number(percent);
-    window.localStorage.setItem(
-      PDF_BOOK_ZOOM_STORAGE_KEY,
-      JSON.stringify(map)
-    );
-  } catch {
-    // Storage can be unavailable (private mode); zoom still works this session.
-  }
+  if (!name) return;
+  fetch(PDF_BOOK_ZOOM_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, zoom_scale: percent }),
+    keepalive: true,
+  }).catch(() => {
+    // The reader keeps the chosen zoom for this session even if the save
+    // request fails; the next explicit zoom change retries the write.
+  });
 }
 
-function applyBookZoomForBook(name) {
-  const saved = loadBookZoomPercent(name);
-  if (saved == null) {
-    bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
-    bookZoomLocked = false;
-    return;
-  }
-  bookZoomLocked = true;
-  bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE * saved / 100;
+function applyBookZoomForBook(name, reader) {
+  const requestId = ++bookZoomRestoreId;
+  // Start at the fit-to-modal zoom until the saved percentage arrives.
+  bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE;
+  bookZoomLocked = false;
+  if (!name) return;
+  fetch(
+    `${PDF_BOOK_ZOOM_URL}?name=${encodeURIComponent(name)}`,
+    { cache: "no-store" }
+  )
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    })
+    .then((data) => {
+      if (requestId !== bookZoomRestoreId) return;
+      if (reader && newsItem !== reader) return;
+      const saved = parseBookZoomPercent(data?.zoom_scale);
+      if (saved == null) return;
+      bookZoomLocked = true;
+      bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE * saved / 100;
+      updateBookFontControls();
+      applyPdfFontScale();
+    })
+    .catch(() => {
+      // A failed lookup simply leaves the book at the fit-to-modal zoom.
+    });
 }
 
 function bookZoomPercentValue() {
@@ -30011,6 +30019,8 @@ function parseBookZoomPercent(value) {
 function setBookZoomPercent(value) {
   const percent = parseBookZoomPercent(value);
   if (percent == null) return false;
+  // Cancel any in-flight restore so it cannot overwrite this explicit choice.
+  bookZoomRestoreId += 1;
   bookZoomLocked = true;
   bookFontSize = PDF_BOOK_DEFAULT_FONT_SIZE * percent / 100;
   if (newsItem?.pdf && newsItem.pdfName) {

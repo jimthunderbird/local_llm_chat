@@ -1171,6 +1171,24 @@ class HandlerCoreMixin:
                     f"Could not read the PDF book status: {exc}", 502
                 )
             return
+        if path == "/api/pdf_book_zoom":
+            # prompts/pdf_books.prompt task.remember_zoom_scale_per_book:
+            # reopen each book at the zoom percentage saved in
+            # .chat/pdf_books/.metadata/<book_hash>.json.
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0]
+            try:
+                zoom_scale = read_pdf_book_zoom(name)
+            except ValueError as exc:
+                self._send_error_json(str(exc), 404)
+                return
+            except (OSError, RuntimeError) as exc:
+                self._send_error_json(
+                    f"Could not read the PDF zoom scale: {exc}", 502
+                )
+                return
+            self._send_json({"name": name, "zoom_scale": zoom_scale})
+            return
         if path == "/api/pdf_chat_history":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2069,6 +2087,27 @@ class HandlerCoreMixin:
             rebuild = bool(payload.get("rebuild"))
             self._handle_pdf_knowledge_graph(name, rebuild)
             return
+        if parsed.path == "/api/pdf_book_zoom":
+            # prompts/pdf_books.prompt task.remember_zoom_scale_per_book:
+            # the zoom controls persist each book's percentage on the server.
+            payload = self._read_json()
+            if payload is None:
+                return
+            name = str(payload.get("name") or "").strip()
+            try:
+                zoom_scale = write_pdf_book_zoom(
+                    name, payload.get("zoom_scale")
+                )
+            except ValueError as exc:
+                self._send_error_json(str(exc), 400)
+                return
+            except (OSError, RuntimeError) as exc:
+                self._send_error_json(
+                    f"Could not save the PDF zoom scale: {exc}", 500
+                )
+                return
+            self._send_json({"name": name, "zoom_scale": zoom_scale})
+            return
         if parsed.path == "/api/pdf_books/delete":
             # prompts/pdf_books.prompt task.allow_deleting_a_book: remove one
             # PDF book from .chat/pdf_books via its trash button.
@@ -2796,7 +2835,7 @@ class HandlerCoreMixin:
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .article import GUTENBERG_CATALOG_CACHE
-from .books import build_pdf_knowledge_graph, delete_pdf_book, download_ocean_of_pdf_book, list_pdf_books, pdf_book_path, pdf_knowledge_graph_path, read_pdf_book_page, read_pdf_concept, render_pdf_book_page, render_pdf_book_thumbnail, search_ocean_of_pdf, written_book_path
+from .books import build_pdf_knowledge_graph, delete_pdf_book, download_ocean_of_pdf_book, list_pdf_books, pdf_book_path, pdf_knowledge_graph_path, read_pdf_book_page, read_pdf_book_zoom, read_pdf_concept, render_pdf_book_page, render_pdf_book_thumbnail, search_ocean_of_pdf, write_pdf_book_zoom, written_book_path
 from .changelog import changelog_file_path
 from .system_design import system_design_topic
 from .command_config import GUTENBERG_BOOK_ID_RE, GUTENBERG_BOOK_URL, GUTENBERG_SUBCOMMANDS, OPENLIBRARY_SUBCOMMANDS, STACKOVERFLOW_SUBCOMMANDS, YOUTUBE_SUBCOMMANDS, strip_surrounding_search_quotes

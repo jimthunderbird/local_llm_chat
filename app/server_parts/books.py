@@ -21,6 +21,11 @@ PDF_BOOK_META_DIR = PDF_BOOKS_DIR / ".metadata"
 PDF_BOOK_THUMB_DIR = PDF_BOOKS_DIR / ".thumbnails"
 PDF_BOOK_THUMBNAIL_WIDTH = 240
 _PDF_LAST_OPEN_LOCK = threading.Lock()
+# prompts/pdf_books.prompt task.remember_zoom_scale_per_book: per-book zoom
+# is stored in .chat/pdf_books/.metadata/<book_hash>.json under zoom_scale.
+PDF_BOOK_ZOOM_MIN = 20.0
+PDF_BOOK_ZOOM_MAX = 400.0
+_PDF_ZOOM_LOCK = threading.Lock()
 
 # task.more_horizontal_exploration in prompts/write_a_book.prompt asks for
 # ten distinct research questions instead of six. task.refactor asks each of
@@ -532,6 +537,7 @@ def delete_pdf_book(name: str) -> dict:
     ).hexdigest()
     try:
         (PDF_BOOK_META_DIR / f"{cache_key}.json").unlink(missing_ok=True)
+        _pdf_zoom_cache_path(path).unlink(missing_ok=True)
         for thumbnail in PDF_BOOK_THUMB_DIR.glob(f"{cache_key}-p*.png"):
             thumbnail.unlink(missing_ok=True)
     except OSError:
@@ -2017,6 +2023,80 @@ def _pdf_cache_key(path: Path, mtime: float) -> str:
 
 def _pdf_metadata_cache_path(path: Path, mtime: float) -> Path:
     return PDF_BOOK_META_DIR / f"{_pdf_cache_key(path, mtime)}.json"
+
+
+def _pdf_zoom_cache_path(path: Path) -> Path:
+    """Stable <book_hash>.json path for one book's reader preferences.
+
+    Unlike the metadata cache key, this hash depends only on the PDF file
+    name so the saved zoom survives metadata rebuilds and file updates.
+    """
+    book_hash = hashlib.sha1(path.name.encode("utf-8")).hexdigest()
+    return PDF_BOOK_META_DIR / f"{book_hash}.json"
+
+
+def _normalize_pdf_zoom(value: object) -> float | None:
+    """Clamp a stored zoom percentage to the reader's supported range."""
+    try:
+        percent = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(percent) or percent <= 0:
+        return None
+    return max(PDF_BOOK_ZOOM_MIN, min(PDF_BOOK_ZOOM_MAX, percent))
+
+
+def read_pdf_book_zoom(name: str) -> float | None:
+    """Return the saved zoom percentage for one PDF book, if any."""
+    path = pdf_book_path(name)
+    if path is None or not path.is_file():
+        raise ValueError("PDF book not found")
+    meta_path = _pdf_zoom_cache_path(path)
+    try:
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return _normalize_pdf_zoom(payload.get("zoom_scale"))
+
+
+def write_pdf_book_zoom(name: str, zoom_scale: object) -> float:
+    """Persist one PDF book's zoom percentage under .metadata."""
+    path = pdf_book_path(name)
+    if path is None or not path.is_file():
+        raise ValueError("PDF book not found")
+    percent = _normalize_pdf_zoom(zoom_scale)
+    if percent is None:
+        raise ValueError("Invalid zoom scale")
+    meta_path = _pdf_zoom_cache_path(path)
+    with _PDF_ZOOM_LOCK:
+        payload: dict = {}
+        try:
+            existing = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                payload = existing
+        except (OSError, ValueError, json.JSONDecodeError):
+            payload = {}
+        payload["name"] = path.name
+        payload["zoom_scale"] = percent
+        payload["updated"] = datetime.now().isoformat(timespec="seconds")
+        try:
+            PDF_BOOK_META_DIR.mkdir(parents=True, exist_ok=True)
+            temporary = meta_path.with_name(
+                meta_path.name
+                + f".{os.getpid()}.{threading.get_ident()}.tmp"
+            )
+            temporary.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            temporary.replace(meta_path)
+        except OSError as exc:
+            raise RuntimeError(
+                f"Could not save the PDF zoom scale: {exc}"
+            ) from exc
+    return percent
 
 
 def _pdf_book_metadata(path: Path, rebuild: bool = False) -> dict:
