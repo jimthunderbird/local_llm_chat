@@ -7035,6 +7035,42 @@
     text-transform: uppercase;
     letter-spacing: .05em;
   }
+  .pdf-history-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pdf-history-tts {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    background: transparent;
+    border: 1px solid #2b4056;
+    border-radius: 5px;
+    color: var(--accent-2);
+    padding: 4px 6px;
+    cursor: pointer;
+  }
+  .pdf-history-tts:hover:not(:disabled) {
+    color: #fff;
+    border-color: var(--accent-2);
+  }
+  .pdf-history-tts:disabled { opacity: .45; cursor: default; }
+  .pdf-history-tts svg { display: block; width: 14px; height: 14px; }
+  .pdf-history-tts.is-playing {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: rgba(90, 180, 255, .08);
+  }
+  .pdf-history-tts.is-loading .tts-wave { opacity: .3; }
+  .pdf-history-tts.is-playing .tts-wave {
+    animation: tts-wave 1s ease-in-out infinite;
+  }
+  .pdf-history-tts.is-playing .tts-wave:nth-of-type(2) {
+    animation-delay: .15s;
+  }
   .pdf-history-preview .video-chat-msg.user .markdown p {
     margin: 0;
   }
@@ -33203,7 +33239,229 @@ function formatPdfHistoryTime(value) {
   });
 }
 
+// prompts/pdf_books.prompt task: read the saved question and answer aloud.
+// Russell is the mature senior male phonon voice; a slightly slower pace gives
+// it the measured, authoritative delivery of a professor.
+const PDF_HISTORY_TTS_ENGINE = "phonon";
+const PDF_HISTORY_TTS_VOICE = "Russell";
+const PDF_HISTORY_TTS_SPEED = 0.92;
+const PDF_HISTORY_TTS_MAX_SEGMENT_CHARS = 1400;
+let pdfHistoryTtsGeneration = 0;
+let pdfHistoryTtsRun = null;
+
+function pdfHistoryTtsButton() {
+  return pdfHistoryPreviewEl?.querySelector(".pdf-history-tts") || null;
+}
+
+function pdfHistorySpeechSegments(entry) {
+  const parts = [];
+  const question = String(entry?.question || "").trim();
+  const answer = String(entry?.answer || "").trim();
+  if (question) parts.push(`Question. ${question}`);
+  if (answer) parts.push(`Answer. ${answer}`);
+  const segments = [];
+  for (const part of parts) {
+    let rest = part;
+    while (rest.length > PDF_HISTORY_TTS_MAX_SEGMENT_CHARS) {
+      const windowText = rest.slice(0, PDF_HISTORY_TTS_MAX_SEGMENT_CHARS);
+      const sentences = [...windowText.matchAll(/[.!?](?=\s|$)/g)];
+      let cut = sentences.length
+        ? sentences[sentences.length - 1].index + 1
+        : -1;
+      if (cut < 400) {
+        const comma = windowText.lastIndexOf(", ");
+        cut = comma > 400 ? comma + 1 : PDF_HISTORY_TTS_MAX_SEGMENT_CHARS;
+      }
+      segments.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) segments.push(rest);
+  }
+  return segments.filter(Boolean);
+}
+
+function syncPdfHistoryTtsButton() {
+  const button = pdfHistoryTtsButton();
+  if (!button) return;
+  const run = pdfHistoryTtsRun;
+  const playing = Boolean(run && !run.cancelled);
+  const hasText = pdfHistorySpeechSegments(
+    pdfHistoryPreviewEl?._historyEntry
+  ).length > 0;
+  button.disabled = !playing && !hasText;
+  button.classList.toggle("is-playing", playing);
+  button.classList.toggle("is-loading", Boolean(playing && !run.audioStarted));
+  button.title = playing
+    ? "Stop reading the saved question and answer"
+    : "Read the saved question and answer aloud with the professor voice";
+  button.setAttribute("aria-label", button.title);
+}
+
+function stopPdfHistoryTts() {
+  pdfHistoryTtsGeneration += 1;
+  const run = pdfHistoryTtsRun;
+  pdfHistoryTtsRun = null;
+  if (!run) {
+    syncPdfHistoryTtsButton();
+    return;
+  }
+  run.cancelled = true;
+  for (const controller of run.controllers) controller.abort();
+  run.controllers.clear();
+  if (run.audioResolve) {
+    run.audioResolve();
+    run.audioResolve = null;
+  }
+  if (run.audio) {
+    run.audio.onended = null;
+    run.audio.onerror = null;
+    run.audio.pause();
+    run.audio.removeAttribute("src");
+    run.audio.load();
+  }
+  for (const url of run.urls.values()) URL.revokeObjectURL(url);
+  run.urls.clear();
+  syncPdfHistoryTtsButton();
+}
+
+function fetchPdfHistoryTtsSegment(run, index) {
+  if (run.urls.has(index)) return Promise.resolve(run.urls.get(index));
+  if (run.pending.has(index)) return run.pending.get(index);
+  const controller = new AbortController();
+  run.controllers.add(controller);
+  const promise = fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: run.segments[index],
+      engine: PDF_HISTORY_TTS_ENGINE,
+      voice: PDF_HISTORY_TTS_VOICE,
+      speed: PDF_HISTORY_TTS_SPEED,
+    }),
+    signal: controller.signal,
+  })
+    .then(async (response) => {
+      if (!response.ok) {
+        let detail = `HTTP ${response.status}`;
+        try {
+          const text = await response.text();
+          if (text) {
+            try {
+              detail = JSON.parse(text).error || detail;
+            } catch {
+              detail = text.slice(0, 200);
+            }
+          }
+        } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const blob = await response.blob();
+      if (run.cancelled) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
+      const url = URL.createObjectURL(blob);
+      run.urls.set(index, url);
+      return url;
+    })
+    .finally(() => {
+      run.pending.delete(index);
+      run.controllers.delete(controller);
+    });
+  run.pending.set(index, promise);
+  return promise;
+}
+
+function prefetchPdfHistoryTtsSegment(run, index) {
+  if (run.cancelled || index < 0 || index >= run.segments.length) return;
+  if (run.urls.has(index) || run.pending.has(index)) return;
+  fetchPdfHistoryTtsSegment(run, index).catch(() => {});
+}
+
+function playPdfHistoryTtsSegment(run, url) {
+  return new Promise((resolve, reject) => {
+    const audio = run.audio || new Audio();
+    run.audio = audio;
+    run.audioStarted = true;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.src = url;
+    run.audioResolve = resolve;
+    audio.onended = () => {
+      run.audioResolve = null;
+      resolve();
+    };
+    audio.onerror = () => {
+      run.audioResolve = null;
+      reject(new Error("Could not play the generated audio."));
+    };
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        run.audioResolve = null;
+        reject(error);
+      });
+    }
+    syncPdfHistoryTtsButton();
+  });
+}
+
+async function startPdfHistoryTts(entry) {
+  if (pdfHistoryTtsRun) {
+    stopPdfHistoryTts();
+    return;
+  }
+  const segments = pdfHistorySpeechSegments(entry);
+  if (!segments.length) {
+    toast("There is no saved content to read aloud.");
+    return;
+  }
+  const generation = ++pdfHistoryTtsGeneration;
+  const run = {
+    generation,
+    segments,
+    cancelled: false,
+    audioStarted: false,
+    audio: null,
+    audioResolve: null,
+    controllers: new Set(),
+    urls: new Map(),
+    pending: new Map(),
+  };
+  pdfHistoryTtsRun = run;
+  syncPdfHistoryTtsButton();
+  try {
+    for (let index = 0; index < segments.length; index += 1) {
+      if (run.cancelled || generation !== pdfHistoryTtsGeneration) return;
+      const url = await fetchPdfHistoryTtsSegment(run, index);
+      if (run.cancelled || generation !== pdfHistoryTtsGeneration) return;
+      prefetchPdfHistoryTtsSegment(run, index + 1);
+      await playPdfHistoryTtsSegment(run, url);
+    }
+  } catch (error) {
+    if (
+      run.cancelled
+      || error?.name === "AbortError"
+      || generation !== pdfHistoryTtsGeneration
+    ) return;
+    toast(`Could not read the saved answer: ${error?.message || error}`);
+  } finally {
+    if (pdfHistoryTtsRun === run) {
+      pdfHistoryTtsRun = null;
+      run.cancelled = true;
+      if (run.audioResolve) {
+        run.audioResolve();
+        run.audioResolve = null;
+      }
+      for (const url of run.urls.values()) URL.revokeObjectURL(url);
+      run.urls.clear();
+      syncPdfHistoryTtsButton();
+    }
+  }
+}
+
 function removePdfHistoryPreviewOnly() {
+  stopPdfHistoryTts();
   if (pdfHistoryPreviewEl) pdfHistoryPreviewEl.remove();
   pdfHistoryPreviewEl = null;
 }
@@ -33337,10 +33595,33 @@ function showPdfHistoryEntry(entry, button, index = -1) {
 
   const wrapper = document.createElement("div");
   wrapper.className = "pdf-history-preview";
+  wrapper._historyEntry = entry;
+  const head = document.createElement("div");
+  head.className = "pdf-history-preview-head";
   const label = document.createElement("div");
   label.className = "pdf-history-preview-label";
   label.textContent = "Saved answer";
-  wrapper.appendChild(label);
+  head.appendChild(label);
+  const ttsButton = document.createElement("button");
+  ttsButton.type = "button";
+  ttsButton.className = "pdf-history-tts";
+  ttsButton.title = "Read the saved question and answer aloud with the professor voice";
+  ttsButton.setAttribute("aria-label", ttsButton.title);
+  ttsButton.innerHTML = `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/>
+      <path class="tts-wave" d="M16 8.6a4.8 4.8 0 0 1 0 6.8" fill="none"
+            stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      <path class="tts-wave" d="M18.6 6a8.4 8.4 0 0 1 0 12" fill="none"
+            stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+    </svg>`;
+  ttsButton.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startPdfHistoryTts(entry);
+  });
+  head.appendChild(ttsButton);
+  wrapper.appendChild(head);
 
   const questionText = String(entry.question || "");
   const answerText = String(entry.answer || "");
@@ -33375,6 +33656,7 @@ function showPdfHistoryEntry(entry, button, index = -1) {
 
   newsChatMessagesEl.appendChild(wrapper);
   pdfHistoryPreviewEl = wrapper;
+  syncPdfHistoryTtsButton();
   pdfChatHistoryActiveEl = button;
   pdfChatHistoryActiveIndex = index;
   button.classList.add("is-active");

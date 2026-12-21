@@ -3,6 +3,10 @@ pdf_books_trunks_dir: {directory_of_this_prompt}/../.chat/pdf_books/trunks
 pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_history
 
 task (completed) {
+  in the saved answer display modal, add a voice button, it can speak out the content with a professor voice
+}
+
+task (completed) {
   in each saved answer display modal, make words in both question and answer dictionary searchable
 }
 
