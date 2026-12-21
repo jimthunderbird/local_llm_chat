@@ -981,6 +981,40 @@ class HandlerBooksMixin:
             return
         self._send_json({"removed": removed, "items": items})
 
+    def _send_electrician_case_study_history(self) -> None:
+        """Return the saved case studies with their full conversations."""
+        from .electrician_university import (
+            load_electrician_case_study_history,
+        )
+
+        try:
+            items = load_electrician_case_study_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the case study history: {exc}", 502
+            )
+            return
+        self._send_json({"items": items})
+
+    def _handle_electrician_case_study_history_delete(
+        self, ids: list[str]
+    ) -> None:
+        """Delete saved electrician case studies."""
+        from .electrician_university import (
+            delete_electrician_case_study_history,
+            load_electrician_case_study_history,
+        )
+
+        try:
+            removed = delete_electrician_case_study_history(ids)
+            items = load_electrician_case_study_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not delete the case study history: {exc}", 502
+            )
+            return
+        self._send_json({"removed": removed, "items": items})
+
     def _handle_electrician_random_qa(self) -> None:
         """Generate one random question across all learned electrician books."""
         from .electrician_university import random_electrician_qa
@@ -1012,6 +1046,7 @@ class HandlerBooksMixin:
         case_study: str,
         question: str,
         reset: bool = False,
+        history_entry_id: str = "",
     ) -> None:
         """Stream an in-character mentoring reply for a case study turn.
 
@@ -1023,7 +1058,9 @@ class HandlerBooksMixin:
         from .conversation import format_conversation
         from .electrician_university import (
             ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT,
+            append_electrician_case_study_history,
             electrician_case_study_context,
+            get_electrician_case_study_history_entry,
             get_electrician_case_study_state,
         )
 
@@ -1054,9 +1091,25 @@ class HandlerBooksMixin:
                     except ClientDisconnected:
                         pass
                     return
+                followup_entry = (
+                    get_electrician_case_study_history_entry(history_entry_id)
+                    if history_entry_id
+                    else None
+                )
+                anchor = str(history_entry_id or "").strip()
+                if anchor and followup_entry is None:
+                    # A stale id must not suppress saving the new turn.
+                    anchor = ""
+                anchor_changed = (
+                    bool(anchor)
+                    and getattr(
+                        session, "case_study_history_anchor", ""
+                    ) != anchor
+                )
                 if (
                     reset
                     or getattr(session, "case_study_text", "") != scenario
+                    or anchor_changed
                 ):
                     session.reset_conversation()
                     session.cache.clear()
@@ -1064,6 +1117,36 @@ class HandlerBooksMixin:
                     session.latest_sources = []
                     session.latest_benchmark = None
                     session.case_study_text = scenario
+                    session.case_study_history_anchor = anchor
+                if followup_entry is not None and (reset or anchor_changed):
+                    # Reopening a saved case study must restore the whole
+                    # mentor conversation so a follow-up question still has
+                    # the earlier diagnosis in context.
+                    seeded = [
+                        (
+                            turn.get("question") or "",
+                            turn.get("answer") or "",
+                        )
+                        for turn in followup_entry.get("turns") or []
+                        if isinstance(turn, dict)
+                    ]
+                    for turn_id, (q, a) in enumerate(seeded, start=1):
+                        if not str(q).strip():
+                            continue
+                        session.conversation.append(
+                            {
+                                "turn_id": turn_id,
+                                "question": str(q).strip(),
+                                "resolved_question": str(q).strip(),
+                                "answer": str(a).strip(),
+                                "engine": "electrician_case_study",
+                                "topic_entity": "",
+                                "attempts": [],
+                                "rewrite": {},
+                            }
+                        )
+                    session.turn_seq = len(session.conversation)
+                    session.conversation_revision += 1
                 history = format_conversation(session.conversation)
                 self._begin_sse()
                 try:
@@ -1101,9 +1184,34 @@ class HandlerBooksMixin:
                         response,
                         engine="electrician_case_study",
                     )
+                    new_entry_id = ""
+                    if response:
+                        try:
+                            if not anchor:
+                                new_entry_id = (
+                                    f"{int(time.time() * 1000)}-"
+                                    f"{uuid.uuid4().hex[:10]}"
+                                )
+                            history = append_electrician_case_study_history(
+                                scenario,
+                                question,
+                                response,
+                                history_entry_id=anchor,
+                                entry_id=new_entry_id,
+                            )
+                            self._sse(
+                                "electrician_case_study_history",
+                                {
+                                    "items": history,
+                                    "thread_id": anchor or new_entry_id,
+                                },
+                            )
+                        except Exception:
+                            pass
                     self._sse(
                         "done",
                         {
+                            "history_entry_id": anchor or new_entry_id,
                             "state": session.snapshot(),
                             "benchmark": chat.format_benchmark_line(stats),
                         },

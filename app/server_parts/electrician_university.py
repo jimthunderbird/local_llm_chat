@@ -85,6 +85,13 @@ ELECTRICIAN_CHAT_HISTORY_PATH = (
     SCRIPT_DIR / ".chat" / "electrician_university" / "chat_history.json"
 )
 ELECTRICIAN_CHAT_HISTORY_LIMIT = 500
+# prompts/electrician_university.prompt task.case_study_history: every saved
+# case study keeps its simulated scenario and the full mentor conversation, so
+# the user can reopen an earlier case from the Case Study modal.
+ELECTRICIAN_CASE_STUDY_HISTORY_PATH = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "case_study_history.json"
+)
+ELECTRICIAN_CASE_STUDY_HISTORY_LIMIT = 200
 ELECTRICIAN_DOWNLOAD_TIMEOUT = 120
 ELECTRICIAN_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -685,6 +692,172 @@ def get_electrician_chat_history_entry(entry_id: str) -> dict | None:
     return None
 
 
+def _electrician_case_study_turns(entry: dict) -> list[dict]:
+    """Return the normalized conversation turns of one saved case study."""
+    turns = entry.get("turns")
+    if not isinstance(turns, list):
+        return []
+    items: list[dict] = []
+    for turn in turns:
+        if not isinstance(turn, dict):
+            continue
+        question = " ".join(str(turn.get("question") or "").split())
+        answer = str(turn.get("answer") or "").strip()
+        if not question:
+            continue
+        items.append(
+            {
+                "question": question,
+                "answer": answer,
+                "timestamp": str(turn.get("timestamp") or ""),
+            }
+        )
+    return items
+
+
+def load_electrician_case_study_history() -> list[dict]:
+    """Return saved case studies with their full conversations, newest first."""
+    path = ELECTRICIAN_CASE_STUDY_HISTORY_PATH
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    entries = raw.get("entries") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        return []
+    items: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        case_study = str(entry.get("case_study") or "").strip()
+        if not case_study:
+            continue
+        items.append(
+            {
+                "id": _electrician_history_entry_id(entry),
+                "case_study": case_study,
+                "timestamp": str(entry.get("timestamp") or ""),
+                "updated_at": str(entry.get("updated_at") or ""),
+                "turns": _electrician_case_study_turns(entry),
+            }
+        )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    return items
+
+
+def _write_electrician_case_study_history(items: list[dict]) -> None:
+    """Atomically write the normalized case-study history."""
+    path = ELECTRICIAN_CASE_STUDY_HISTORY_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"name": ELECTRICIAN_CASE_STUDY_CHAT_NAME, "entries": items}
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def append_electrician_case_study_history(
+    case_study: str,
+    question: str,
+    answer: str,
+    history_entry_id: str = "",
+    entry_id: str = "",
+) -> list[dict]:
+    """Append one mentor turn to a saved case study, or start a new one."""
+    case_study = str(case_study or "").strip()
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    if not case_study or not question or not answer:
+        return load_electrician_case_study_history()
+    items = load_electrician_case_study_history()
+    target_id = str(history_entry_id or "").strip()
+    if target_id:
+        for entry in items:
+            if str(entry.get("id") or "") != target_id:
+                continue
+            turns = entry.get("turns")
+            if not isinstance(turns, list):
+                turns = []
+            turns.append(
+                {
+                    "question": question,
+                    "answer": answer,
+                    "timestamp": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                }
+            )
+            entry["turns"] = turns
+            entry["case_study"] = case_study
+            entry["updated_at"] = datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            )
+            _write_electrician_case_study_history(items)
+            return items
+    new_id = str(entry_id or "").strip() or (
+        f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}"
+    )
+    items.append(
+        {
+            "id": new_id,
+            "case_study": case_study,
+            "timestamp": datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            ),
+            "updated_at": "",
+            "turns": [
+                {
+                    "question": question,
+                    "answer": answer,
+                    "timestamp": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                }
+            ],
+        }
+    )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    items = items[:ELECTRICIAN_CASE_STUDY_HISTORY_LIMIT]
+    _write_electrician_case_study_history(items)
+    return items
+
+
+def delete_electrician_case_study_history(entry_ids) -> int:
+    """Delete saved case studies by id and return how many were removed."""
+    wanted = {
+        str(entry_id or "").strip()
+        for entry_id in (entry_ids or [])
+        if str(entry_id or "").strip()
+    }
+    if not wanted:
+        return 0
+    items = load_electrician_case_study_history()
+    kept = [
+        entry for entry in items
+        if str(entry.get("id") or "") not in wanted
+    ]
+    removed = len(items) - len(kept)
+    if removed:
+        _write_electrician_case_study_history(kept)
+    return removed
+
+
+def get_electrician_case_study_history_entry(entry_id: str) -> dict | None:
+    """Return one saved case study by id."""
+    wanted = str(entry_id or "").strip()
+    if not wanted:
+        return None
+    for entry in load_electrician_case_study_history():
+        if str(entry.get("id") or "") == wanted:
+            return entry
+    return None
+
+
 def _electrician_sample_passages(limit: int = 3) -> list[str]:
     """Return cleaned passages from up to ``limit`` different books."""
     chunks, _signature = electrician_all_chunks()
@@ -820,6 +993,7 @@ __all__ = [
     "ELECTRICIAN_BOOKS_DIR",
     "ELECTRICIAN_BOOKS_BY_NAME",
     "ELECTRICIAN_CASE_STUDY_CHAT_NAME",
+    "ELECTRICIAN_CASE_STUDY_HISTORY_PATH",
     "ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT",
     "ELECTRICIAN_KNOWLEDGE_DIR",
     "ELECTRICIAN_LEARN_LOG",
@@ -827,15 +1001,19 @@ __all__ = [
     "electrician_all_chunks",
     "electrician_case_study_context",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
+    "append_electrician_case_study_history",
     "append_electrician_chat_history",
+    "delete_electrician_case_study_history",
     "delete_electrician_chat_history",
     "electrician_book_entries",
     "electrician_university_status",
     "ensure_electrician_books",
+    "get_electrician_case_study_history_entry",
     "get_electrician_case_study_state",
     "get_electrician_chat_history_entry",
     "get_electrician_chat_state",
     "learn_electrician_books",
+    "load_electrician_case_study_history",
     "load_electrician_chat_history",
     "random_electrician_qa",
     "start_electrician_case_study",

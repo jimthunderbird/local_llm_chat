@@ -1200,6 +1200,9 @@ class HandlerCoreMixin:
         if path == "/api/electrician_chat_history":
             self._send_electrician_chat_history()
             return
+        if path == "/api/electrician_case_study_history":
+            self._send_electrician_case_study_history()
+            return
         if path == "/api/pdf_book_page_image":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2239,6 +2242,20 @@ class HandlerCoreMixin:
                 [str(entry_id) for entry_id in ids]
             )
             return
+        if parsed.path == "/api/electrician_case_study_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids:
+                self._send_error_json(
+                    "Missing saved case study ids", 400
+                )
+                return
+            self._handle_electrician_case_study_history_delete(
+                [str(entry_id) for entry_id in ids]
+            )
+            return
         if parsed.path == "/api/electrician_case_study_start":
             # prompts/electrician_university.prompt task.case_study: the Case
             # Study button asks the model for one simulated field problem.
@@ -2262,6 +2279,9 @@ class HandlerCoreMixin:
                 case_study,
                 question,
                 reset=bool(payload.get("reset")),
+                history_entry_id=str(
+                    payload.get("history_entry_id") or ""
+                ).strip(),
             )
             return
         if parsed.path == "/api/electrician_chat":

@@ -33317,6 +33317,11 @@ let electricianChatHistoryItems = [];
 let electricianChatHistorySelectedIds = new Set();
 let electricianChatHistoryActiveIndex = -1;
 let electricianChatHistoryLoadToken = 0;
+let electricianCaseStudyHistoryAnchor = "";
+let electricianCaseStudyHistoryItems = [];
+let electricianCaseStudyHistorySelectedIds = new Set();
+let electricianCaseStudyHistoryActiveIndex = -1;
+let electricianCaseStudyHistoryLoadToken = 0;
 let electricianRandomBusy = false;
 
 function resetElectricianChatHistoryState() {
@@ -33325,6 +33330,11 @@ function resetElectricianChatHistoryState() {
   electricianChatHistorySelectedIds = new Set();
   electricianChatHistoryActiveIndex = -1;
   electricianChatHistoryLoadToken += 1;
+  electricianCaseStudyHistoryAnchor = "";
+  electricianCaseStudyHistoryItems = [];
+  electricianCaseStudyHistorySelectedIds = new Set();
+  electricianCaseStudyHistoryActiveIndex = -1;
+  electricianCaseStudyHistoryLoadToken += 1;
   if (chatHistoryListEl) chatHistoryListEl.textContent = "";
   if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
   if (chatHistoryEl) chatHistoryEl.hidden = true;
@@ -33579,9 +33589,289 @@ function showElectricianHistoryThread(thread, index = -1) {
   if (electricianChatMessagesEl) electricianChatMessagesEl.scrollTop = 0;
 }
 
+/* prompts/electrician_university.prompt task.case_study_history: the Case
+ * Study modal lists earlier saved cases. Opening one restores the simulated
+ * scenario and the complete mentor/apprentice conversation so the user can
+ * pick the discussion back up or simply reread it. */
+function renderElectricianCaseStudyHistory(errorMessage = "") {
+  if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Case Studies";
+  chatHistoryListEl.textContent = "";
+  electricianCaseStudyHistoryActiveIndex = -1;
+  const selectableIds = new Set(
+    electricianCaseStudyHistoryItems
+      .map((entry) => String(entry?.id || ""))
+      .filter(Boolean)
+  );
+  for (const id of Array.from(electricianCaseStudyHistorySelectedIds)) {
+    if (!selectableIds.has(id)) {
+      electricianCaseStudyHistorySelectedIds.delete(id);
+    }
+  }
+  if (errorMessage) {
+    const error = document.createElement("div");
+    error.className = "chat-history-empty";
+    error.textContent = `Could not load saved case studies: ${errorMessage}`;
+    chatHistoryListEl.appendChild(error);
+    return;
+  }
+  if (!electricianCaseStudyHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent =
+      "No saved case studies yet. Start one from the Case Study button.";
+    chatHistoryListEl.appendChild(empty);
+    return;
+  }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      electricianCaseStudyHistorySelectedIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    electricianCaseStudyHistorySelectedIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0 || electricianChatBusy;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) {
+        electricianCaseStudyHistorySelectedIds.add(id);
+      } else {
+        electricianCaseStudyHistorySelectedIds.delete(id);
+      }
+    }
+    renderElectricianCaseStudyHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = electricianChatBusy
+    || electricianCaseStudyHistorySelectedIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeElectricianCaseStudyHistoryItems(
+      Array.from(electricianCaseStudyHistorySelectedIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  chatHistoryListEl.appendChild(toolbar);
+
+  electricianCaseStudyHistoryItems.forEach((entry, index) => {
+    const id = String(entry?.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = electricianCaseStudyHistorySelectedIds.has(id);
+      checkbox.disabled = electricianChatBusy;
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${String(entry.case_study || "saved case study").slice(0, 60)}`
+      );
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) {
+          electricianCaseStudyHistorySelectedIds.add(id);
+        } else {
+          electricianCaseStudyHistorySelectedIds.delete(id);
+        }
+        renderElectricianCaseStudyHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
+    const title = document.createElement("span");
+    title.className = "chat-history-question";
+    title.textContent = " ".join(
+      String(entry.case_study || "(untitled case study)").split()
+    );
+    open.appendChild(title);
+    const meta = document.createElement("span");
+    meta.className = "chat-history-time";
+    const turns = Array.isArray(entry.turns) ? entry.turns.length : 0;
+    const stamp = formatPdfHistoryTime(entry.updated_at || entry.timestamp);
+    meta.textContent = [
+      stamp,
+      turns ? `${turns} turn${turns === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" · ");
+    open.appendChild(meta);
+    open.disabled = electricianChatBusy;
+    open.addEventListener("click", () => {
+      showElectricianCaseStudyHistoryThread(entry, index);
+    });
+    main.appendChild(open);
+    if (id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved case study";
+      deleteBtn.disabled = electricianChatBusy;
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeElectricianCaseStudyHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
+    if (id === electricianCaseStudyHistoryAnchor) {
+      row.classList.add("is-active");
+      electricianCaseStudyHistoryActiveIndex = index;
+    }
+    chatHistoryListEl.appendChild(row);
+  });
+}
+
+async function loadElectricianCaseStudyHistory() {
+  const token = ++electricianCaseStudyHistoryLoadToken;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Case Studies";
+  if (chatHistoryListEl) {
+    chatHistoryListEl.textContent = "Loading saved case studies…";
+  }
+  try {
+    const response = await fetch("/api/electrician_case_study_history", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (token !== electricianCaseStudyHistoryLoadToken) return;
+    electricianCaseStudyHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : [];
+    renderElectricianCaseStudyHistory();
+  } catch (error) {
+    if (token !== electricianCaseStudyHistoryLoadToken) return;
+    electricianCaseStudyHistoryItems = [];
+    renderElectricianCaseStudyHistory(error?.message || String(error));
+  }
+}
+
+async function removeElectricianCaseStudyHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length || electricianChatBusy) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved case stud${
+      selected.length === 1 ? "y" : "ies"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch(
+      "/api/electrician_case_study_history_delete",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selected }),
+      }
+    );
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (selected.includes(electricianCaseStudyHistoryAnchor)) {
+      electricianCaseStudyHistoryAnchor = "";
+      electricianCaseStudyText = "";
+      electricianCaseStudyFresh = true;
+      electricianChatClearMessages();
+    }
+    for (const id of selected) {
+      electricianCaseStudyHistorySelectedIds.delete(id);
+    }
+    electricianCaseStudyHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : electricianCaseStudyHistoryItems.filter(
+          (entry) => !selected.includes(String(entry?.id || ""))
+        );
+    renderElectricianCaseStudyHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(
+      `Removed ${removed} saved case stud${
+        removed === 1 ? "y" : "ies"
+      }.`
+    );
+  } catch (error) {
+    toast(
+      `Could not remove case studies: ${error?.message || String(error)}`
+    );
+    renderElectricianCaseStudyHistory();
+  }
+}
+
+function showElectricianCaseStudyHistoryThread(thread, index = -1) {
+  if (!thread || electricianChatBusy) {
+    if (electricianChatBusy) {
+      toast("Wait for the current answer to finish.");
+    }
+    return;
+  }
+  electricianChatGeneration += 1;
+  if (electricianChatController) {
+    electricianChatController.abort();
+    electricianChatController = null;
+  }
+  electricianCaseStudyHistoryAnchor = String(thread.id || "");
+  electricianCaseStudyHistoryActiveIndex = index;
+  electricianCaseStudyText = String(thread.case_study || "");
+  electricianCaseStudyFresh = false;
+  electricianChatClearMessages();
+  const scenarioMessage = electricianChatAppendAssistant();
+  if (scenarioMessage) {
+    scenarioMessage.text = electricianCaseStudyText;
+    scenarioMessage.thinking = false;
+    scenarioMessage.streaming = false;
+    scenarioMessage.renderPending = false;
+    electricianChatRenderMessage(scenarioMessage);
+  }
+  for (const turn of thread.turns || []) {
+    if (!turn || typeof turn !== "object") continue;
+    electricianChatAppendUser(String(turn.question || ""));
+    electricianChatAppendSavedAnswer(String(turn.answer || ""));
+  }
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      "Saved case study reopened. Continue the discussion or start a new "
+      + "case study.";
+  }
+  renderElectricianCaseStudyHistory();
+  if (electricianChatMessagesEl) electricianChatMessagesEl.scrollTop = 0;
+  electricianChatInputEl?.focus({ preventScroll: true });
+}
+
 function startNewElectricianQuestion() {
   if (electricianChatBusy) {
     toast("Wait for the current answer to finish.");
+    return;
+  }
+  if (electricianChatMode === "case") {
+    startElectricianCaseStudy();
     return;
   }
   electricianChatGeneration += 1;
@@ -33708,6 +33998,14 @@ function updateElectricianChatModeUi() {
     electricianChatInputEl.placeholder = caseMode
       ? "Describe what you would check or do next… (Enter to send, Shift+Enter for a new line)"
       : "Ask about any electrician book… (Enter to send, Shift+Enter for a new line)";
+  }
+  if (chatHistoryCurrentEl) {
+    chatHistoryCurrentEl.textContent = caseMode
+      ? "New Case Study"
+      : "New Question";
+    chatHistoryCurrentEl.title = caseMode
+      ? "Start a new simulated field case study"
+      : "Start a new question";
   }
   const title = electricianChatEl?.querySelector(".video-action-title");
   if (title) {
@@ -33858,6 +34156,7 @@ function openElectricianChat(status = null, options = {}) {
         + "electrician on the job and the mentor will guide you.";
       electricianChatNoteEl.hidden = false;
     }
+    loadElectricianCaseStudyHistory();
     startElectricianCaseStudy();
   } else {
     loadElectricianChatHistory();
@@ -33875,6 +34174,7 @@ async function startElectricianCaseStudy() {
   electricianChatBusy = true;
   electricianCaseStudyText = "";
   electricianCaseStudyFresh = true;
+  electricianCaseStudyHistoryAnchor = "";
   electricianChatHistoryAnchor = "";
   electricianChatClearMessages();
   const message = electricianChatAppendAssistant();
@@ -33904,6 +34204,7 @@ async function startElectricianCaseStudy() {
     message.streaming = false;
     message.text = scenario;
     electricianChatRenderMessage(message);
+    loadElectricianCaseStudyHistory();
     if (electricianChatRandomNoteEl) {
       electricianChatRandomNoteEl.textContent =
         "Case study ready. Describe what you would check or do next.";
@@ -33950,7 +34251,12 @@ function sendElectricianCaseStudyMessage(question) {
   const isCurrent = () => generation === electricianChatGeneration;
   streamSSE(
     "/api/electrician_case_study_chat",
-    { question, case_study: electricianCaseStudyText, reset },
+    {
+      question,
+      case_study: electricianCaseStudyText,
+      reset,
+      history_entry_id: electricianCaseStudyHistoryAnchor,
+    },
     {
       delta: (data) => {
         if (!isCurrent()) return;
@@ -33964,6 +34270,17 @@ function sendElectricianCaseStudyMessage(question) {
         message.error = "";
         scheduleElectricianChatRender(message);
       },
+      electrician_case_study_history: (data) => {
+        if (!isCurrent()) return;
+        electricianCaseStudyHistoryItems = Array.isArray(data?.items)
+          ? data.items
+          : electricianCaseStudyHistoryItems;
+        const activeId = String(data?.thread_id || "");
+        if (activeId) {
+          electricianCaseStudyHistoryAnchor = activeId;
+        }
+        renderElectricianCaseStudyHistory();
+      },
       error: (data) => {
         if (!isCurrent()) return;
         message.thinking = false;
@@ -33971,11 +34288,13 @@ function sendElectricianCaseStudyMessage(question) {
         message.error = data?.message || "Unknown server error.";
         scheduleElectricianChatRender(message);
       },
-      done: () => {
+      done: (data) => {
         if (!isCurrent()) return;
         message.thinking = false;
         message.streaming = false;
         electricianChatRenderMessage(message);
+        const savedId = String(data?.history_entry_id || "").trim();
+        if (savedId) electricianCaseStudyHistoryAnchor = savedId;
       },
     },
     controller.signal
@@ -34983,26 +35302,33 @@ chatHistoryEl?.addEventListener("keydown", (event) => {
     return;
   }
   if (chatModalPanel === electricianChatEl) {
-    if (electricianChatBusy || !electricianChatHistoryItems.length) return;
+    const caseMode = electricianChatMode === "case";
+    const items = caseMode
+      ? electricianCaseStudyHistoryItems
+      : electricianChatHistoryItems;
+    if (electricianChatBusy || !items.length) return;
     event.preventDefault();
     event.stopPropagation();
     const direction = event.key === "ArrowUp" ? -1 : 1;
-    let index = electricianChatHistoryActiveIndex;
+    let index = caseMode
+      ? electricianCaseStudyHistoryActiveIndex
+      : electricianChatHistoryActiveIndex;
     if (index < 0) index = 0;
     else {
       index = Math.max(
         0,
-        Math.min(
-          electricianChatHistoryItems.length - 1,
-          index + direction
-        )
+        Math.min(items.length - 1, index + direction)
       );
     }
-    const entry = electricianChatHistoryItems[index];
+    const entry = items[index];
     const row = chatHistoryListEl
       ?.querySelectorAll(".chat-history-item")?.[index];
     if (!entry || !row) return;
-    showElectricianHistoryThread(entry, index);
+    if (caseMode) {
+      showElectricianCaseStudyHistoryThread(entry, index);
+    } else {
+      showElectricianHistoryThread(entry, index);
+    }
     const open = row.querySelector(".rust-history-open") || row;
     open.focus({ preventScroll: true });
     row.scrollIntoView({ block: "nearest" });
