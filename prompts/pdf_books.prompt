@@ -2,6 +2,10 @@ pdf_books_dir: {directory_of_this_prompt}/../.chat/pdf_books
 pdf_books_trunks_dir: {directory_of_this_prompt}/../.chat/pdf_books/trunks
 pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_history
 
+task (completed) {
+  in each saved answer display modal, make words in both question and answer dictionary searchable
+}
+
 task.q_and_for_book (completed) {
   add a new Q&A section in the book modal, ask me a random questoin on each book's content
   the question and answer will serve as a entry in chat history

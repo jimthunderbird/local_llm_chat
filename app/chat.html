@@ -7035,6 +7035,9 @@
     text-transform: uppercase;
     letter-spacing: .05em;
   }
+  .pdf-history-preview .video-chat-msg.user .markdown p {
+    margin: 0;
+  }
   .learn-git-repo-history-preview {
     margin-top: 0;
     padding-top: 0;
@@ -33339,9 +33342,24 @@ function showPdfHistoryEntry(entry, button, index = -1) {
   label.textContent = "Saved answer";
   wrapper.appendChild(label);
 
+  const questionText = String(entry.question || "");
+  const answerText = String(entry.answer || "");
+  // prompt task: saved answer display makes words in both the saved question
+  // and answer dictionary-searchable. The answer already uses a clickable
+  // Markdown block; give the question the same treatment.
+  wrapper._dictionaryContext = [questionText, answerText]
+    .filter(Boolean)
+    .join("\n\n");
+
   const asked = document.createElement("div");
   asked.className = "video-chat-msg user";
-  asked.textContent = String(entry.question || "");
+  const questionBody = document.createElement("div");
+  questionBody.className = "markdown";
+  questionBody.dataset.clickable = "true";
+  questionBody.appendChild(
+    renderMarkdown(questionText, true, null, { highlight: true })
+  );
+  asked.appendChild(questionBody);
   wrapper.appendChild(asked);
 
   const answerEl = document.createElement("div");
@@ -33350,7 +33368,7 @@ function showPdfHistoryEntry(entry, button, index = -1) {
   body.className = "markdown";
   body.dataset.clickable = "true";
   body.appendChild(
-    renderMarkdown(String(entry.answer || ""), true, null, { highlight: true })
+    renderMarkdown(answerText, true, null, { highlight: true })
   );
   answerEl.appendChild(body);
   wrapper.appendChild(answerEl);
@@ -33526,18 +33544,20 @@ newsChatMessagesEl.addEventListener("click", (event) => {
   const wordEl = event.target.closest?.(".word");
   if (!wordEl) return;
   const markdownEl = wordEl.closest(
-    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+    '.video-chat-msg.assistant .markdown[data-clickable="true"], '
+    + '.pdf-history-preview .video-chat-msg.user .markdown[data-clickable="true"]'
   );
   if (!markdownEl) return;
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed && String(selection).trim()) return;
   const messageEl = wordEl.closest(".video-chat-msg.assistant");
   const message = messageEl?._newsChatMessage;
+  const previewEl = wordEl.closest(".pdf-history-preview");
   event.preventDefault();
   event.stopPropagation();
   openDictionaryPopup(
     wordEl.dataset.word || wordEl.textContent,
-    message?.text || "",
+    String(previewEl?._dictionaryContext || message?.text || ""),
     wordEl
   );
 });
