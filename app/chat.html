@@ -7994,13 +7994,17 @@
         <div id="news-qa" class="video-action news-qa" hidden>
           <div class="video-action-title">Q&amp;A</div>
           <div id="news-qa-note" class="video-action-note">
-            Get a random question from this book's content. The question and
-            answer are saved to this book's chat history.
+            Get a random question from this book's content. The answer stays
+            hidden until you reveal it; the pair is saved to this book's chat
+            history.
           </div>
           <div id="news-qa-body" class="news-qa-body markdown" hidden></div>
           <div class="video-action-buttons">
             <button id="news-qa-btn" class="video-action-btn" type="button">
               Ask me a random question
+            </button>
+            <button id="news-qa-answer-btn" class="video-action-btn" type="button" hidden>
+              Show answer
             </button>
           </div>
         </div>
@@ -8932,6 +8936,7 @@ const newsQaEl = $("#news-qa");
 const newsQaNoteEl = $("#news-qa-note");
 const newsQaBodyEl = $("#news-qa-body");
 const newsQaBtnEl = $("#news-qa-btn");
+const newsQaAnswerBtnEl = $("#news-qa-answer-btn");
 const newsChatEl = $("#news-chat");
 const newsChatMessagesEl = $("#news-chat-messages");
 const newsChatInputEl = $("#news-chat-input");
@@ -32576,18 +32581,25 @@ function resetNewsQa() {
   if (newsQaEl) newsQaEl.hidden = true;
   if (newsQaNoteEl) {
     newsQaNoteEl.textContent =
-      "Get a random question from this book's content. The question and "
-      + "answer are saved to this book's chat history.";
+      "Get a random question from this book's content. The answer stays "
+      + "hidden until you reveal it; the pair is saved to this book's chat "
+      + "history.";
   }
   if (newsQaBodyEl) {
     newsQaBodyEl.textContent = "";
     newsQaBodyEl.hidden = true;
     newsQaBodyEl._answerText = "";
+    newsQaBodyEl._page = 0;
   }
   if (newsQaBtnEl) {
     newsQaBtnEl.hidden = false;
     newsQaBtnEl.disabled = false;
     newsQaBtnEl.textContent = "Ask me a random question";
+  }
+  if (newsQaAnswerBtnEl) {
+    newsQaAnswerBtnEl.hidden = true;
+    newsQaAnswerBtnEl.disabled = false;
+    newsQaAnswerBtnEl.textContent = "Show answer";
   }
 }
 
@@ -32600,6 +32612,23 @@ function renderPdfQa(data) {
   const questionEl = document.createElement("div");
   questionEl.className = "news-qa-question";
   questionEl.textContent = question;
+  newsQaBodyEl.appendChild(questionEl);
+  newsQaBodyEl._answerText = answer;
+  newsQaBodyEl._page = Number(data?.page) || 0;
+  newsQaBodyEl.hidden = false;
+  if (newsQaAnswerBtnEl) {
+    newsQaAnswerBtnEl.hidden = false;
+    newsQaAnswerBtnEl.disabled = false;
+    newsQaAnswerBtnEl.textContent = "Show answer";
+  }
+}
+
+function revealPdfQaAnswer() {
+  if (!newsQaBodyEl) return;
+  const answer = String(newsQaBodyEl._answerText || "").trim();
+  if (!answer) return;
+  if (newsQaAnswerBtnEl) newsQaAnswerBtnEl.hidden = true;
+  if (newsQaBodyEl.querySelector(".news-qa-answer")) return;
   const answerEl = document.createElement("div");
   answerEl.className = "news-qa-answer";
   const answerBody = document.createElement("div");
@@ -32609,9 +32638,14 @@ function renderPdfQa(data) {
     renderMarkdown(answer, true, null, { highlight: true })
   );
   answerEl.appendChild(answerBody);
-  newsQaBodyEl.append(questionEl, answerEl);
-  newsQaBodyEl._answerText = answer;
-  newsQaBodyEl.hidden = false;
+  newsQaBodyEl.appendChild(answerEl);
+  const page = Number(newsQaBodyEl._page) || 0;
+  if (newsQaNoteEl) {
+    newsQaNoteEl.textContent = page
+      ? `Answer from page ${page} revealed. Saved to this book's chat history.`
+      : "Answer revealed. Saved to this book's chat history.";
+  }
+  newsQaBodyEl.scrollTop = newsQaBodyEl.scrollHeight;
 }
 
 async function askRandomPdfQuestion(item = newsItem) {
@@ -32622,6 +32656,7 @@ async function askRandomPdfQuestion(item = newsItem) {
     newsQaBtnEl.disabled = true;
     newsQaBtnEl.textContent = "Asking…";
   }
+  if (newsQaAnswerBtnEl) newsQaAnswerBtnEl.hidden = true;
   if (newsQaNoteEl) {
     newsQaNoteEl.textContent =
       "Choosing a passage and writing a question…";
@@ -32630,6 +32665,7 @@ async function askRandomPdfQuestion(item = newsItem) {
     newsQaBodyEl.textContent = "";
     newsQaBodyEl.hidden = true;
     newsQaBodyEl._answerText = "";
+    newsQaBodyEl._page = 0;
   }
   try {
     const response = await fetch("/api/pdf_qa", {
@@ -32653,8 +32689,8 @@ async function askRandomPdfQuestion(item = newsItem) {
     if (newsQaNoteEl) {
       const page = Number(data?.page) || 0;
       newsQaNoteEl.textContent = page
-        ? `Random question from page ${page}. Saved to this book's chat history.`
-        : "Saved to this book's chat history.";
+        ? `Random question from page ${page}. Answer hidden; saved to this book's chat history.`
+        : "Random question ready. Answer hidden; saved to this book's chat history.";
     }
     if (Array.isArray(data?.items)) {
       pdfChatHistoryItems = data.items;
@@ -33527,6 +33563,11 @@ newsQaBtnEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
   askRandomPdfQuestion(newsItem);
+});
+newsQaAnswerBtnEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  revealPdfQaAnswer();
 });
 
 newsChatSendEl.addEventListener("click", (event) => {
