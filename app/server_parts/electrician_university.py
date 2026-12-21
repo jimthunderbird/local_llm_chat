@@ -20,7 +20,12 @@ from .books import (
     list_pdf_books,
     pdf_book_path,
 )
-from .pdfbook import learn_pdf_book, pdf_book_status
+from .pdfbook import learn_pdf_book, pdf_book_chunks, pdf_book_status
+from .state import ChatState
+
+# The aggregate Q&A modal asks questions across the whole electrician library,
+# so its chat session has a stable key that cannot collide with a real book.
+ELECTRICIAN_ALL_CHAT_NAME = "__electrician_all_books__"
 
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
@@ -140,6 +145,9 @@ ELECTRICIAN_BOOKS_BY_NAME = {item["name"]: item for item in ELECTRICIAN_BOOKS}
 
 _ELECTRICIAN_LEARN_LOCK = threading.Lock()
 _ELECTRICIAN_LEARN_THREAD: threading.Thread | None = None
+_ELECTRICIAN_CHAT_LOCK = threading.Lock()
+_ELECTRICIAN_CHAT_STATE: ChatState | None = None
+_ELECTRICIAN_CHAT_SIGNATURE = ""
 
 
 def _log(log, message: str) -> None:
@@ -326,6 +334,63 @@ def learn_electrician_books(progress=None) -> dict:
     return {"learned": learned, "skipped": skipped, "errors": errors}
 
 
+def electrician_all_chunks() -> tuple[list[chat.Chunk], str]:
+    """Return every learned electrician paragraph and a corpus signature.
+
+    The Q&A modal uses all learned NEETS modules and the NEC guide together,
+    not one book at a time. The signature lets an open modal pick up books
+    that finish learning in the background without losing its conversation.
+    """
+    chunks: list[chat.Chunk] = []
+    signature: list[str] = []
+    for book in ELECTRICIAN_BOOKS:
+        path = pdf_book_path(book["name"])
+        if path is None or not path.is_file():
+            signature.append(f"{book['name']}:missing")
+            continue
+        try:
+            status = pdf_book_status(book["name"])
+        except Exception:
+            status = {}
+        if not status.get("learned"):
+            signature.append(f"{book['name']}:pending")
+            continue
+        book_chunks = pdf_book_chunks(book["name"])
+        chunks.extend(book_chunks)
+        signature.append(f"{book['name']}:{len(book_chunks)}")
+    return chunks, "|".join(signature)
+
+
+def get_electrician_chat_state() -> ChatState:
+    """Return the shared Q&A session over all learned electrician books."""
+    global _ELECTRICIAN_CHAT_STATE, _ELECTRICIAN_CHAT_SIGNATURE
+    chunks, signature = electrician_all_chunks()
+    if not chunks:
+        raise RuntimeError(
+            "No electrician books have been learned yet. Let the Learn pass "
+            "finish, then ask again."
+        )
+    with _ELECTRICIAN_CHAT_LOCK:
+        session = _ELECTRICIAN_CHAT_STATE
+        if session is None:
+            session = ChatState(chunks=chunks)
+            session.pdf_name = ELECTRICIAN_ALL_CHAT_NAME
+            session.global_chunks = chunks
+            session.use_scoped_corpus_mode()
+            _ELECTRICIAN_CHAT_STATE = session
+            _ELECTRICIAN_CHAT_SIGNATURE = signature
+            return session
+        if signature != _ELECTRICIAN_CHAT_SIGNATURE:
+            # Keep the conversation, but let new answers retrieve from books
+            # that finished learning while this modal was open.
+            with session.lock:
+                session.chunks = chunks
+                session.global_chunks = chunks
+                chat.clear_bm25_cache()
+            _ELECTRICIAN_CHAT_SIGNATURE = signature
+        return session
+
+
 def start_electrician_learning() -> bool:
     """Start one background learning pass; return False if already running."""
     global _ELECTRICIAN_LEARN_THREAD
@@ -378,9 +443,12 @@ __all__ = [
     "ELECTRICIAN_BOOKS_BY_NAME",
     "ELECTRICIAN_KNOWLEDGE_DIR",
     "ELECTRICIAN_LEARN_LOG",
+    "ELECTRICIAN_ALL_CHAT_NAME",
+    "electrician_all_chunks",
     "electrician_book_entries",
     "electrician_university_status",
     "ensure_electrician_books",
+    "get_electrician_chat_state",
     "learn_electrician_books",
     "start_electrician_learning",
 ]

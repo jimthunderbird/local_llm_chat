@@ -4589,7 +4589,7 @@
     user-select: none;
   }
   .video-chat-head .video-action-title { flex: 1; }
-  #video-chat-close, #news-chat-close, #rust-university-close, #crg-chat-close, #learn-git-repo-close, #kindle-chat-close {
+  #video-chat-close, #news-chat-close, #rust-university-close, #crg-chat-close, #learn-git-repo-close, #kindle-chat-close, #electrician-chat-close {
     background: transparent;
     border: 0;
     color: var(--dim);
@@ -4598,7 +4598,7 @@
     cursor: pointer;
     padding: 0 2px;
   }
-  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover, #crg-chat-close:hover, #learn-git-repo-close:hover, #kindle-chat-close:hover { color: var(--text); }
+  #video-chat-close:hover, #news-chat-close:hover, #rust-university-close:hover, #crg-chat-close:hover, #learn-git-repo-close:hover, #kindle-chat-close:hover, #electrician-chat-close:hover { color: var(--text); }
   .video-chat-messages {
     display: flex;
     flex-direction: column;
@@ -4850,7 +4850,7 @@
     padding: 9px 11px 11px;
     border-top: 1px solid #223344;
   }
-  #video-chat-input, #news-chat-input, #rust-university-input, #crg-chat-input, #learn-git-repo-input, #kindle-chat-input {
+  #video-chat-input, #news-chat-input, #rust-university-input, #crg-chat-input, #learn-git-repo-input, #kindle-chat-input, #electrician-chat-input {
     flex: 1;
     min-height: 42px;
     max-height: 130px;
@@ -4864,8 +4864,8 @@
     font-size: 12px;
     line-height: 1.4;
   }
-  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus, #crg-chat-input:focus, #learn-git-repo-input:focus, #kindle-chat-input:focus { outline: 1px solid var(--accent-2); }
-  #video-chat-send, #news-chat-send, #rust-university-send, #crg-chat-send, #learn-git-repo-send, #kindle-chat-send {
+  #video-chat-input:focus, #news-chat-input:focus, #rust-university-input:focus, #crg-chat-input:focus, #learn-git-repo-input:focus, #kindle-chat-input:focus, #electrician-chat-input:focus { outline: 1px solid var(--accent-2); }
+  #video-chat-send, #news-chat-send, #rust-university-send, #crg-chat-send, #learn-git-repo-send, #kindle-chat-send, #electrician-chat-send {
     flex: 0 0 auto;
     background: #142334;
     color: var(--text);
@@ -4876,8 +4876,8 @@
     font-size: 12px;
     cursor: pointer;
   }
-  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled), #crg-chat-send:hover:not(:disabled), #learn-git-repo-send:hover:not(:disabled), #kindle-chat-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
-  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled, #crg-chat-send:disabled, #learn-git-repo-send:disabled, #kindle-chat-send:disabled { opacity: .65; cursor: wait; }
+  #video-chat-send:hover:not(:disabled), #news-chat-send:hover:not(:disabled), #rust-university-send:hover:not(:disabled), #crg-chat-send:hover:not(:disabled), #learn-git-repo-send:hover:not(:disabled), #kindle-chat-send:hover:not(:disabled), #electrician-chat-send:hover:not(:disabled) { border-color: var(--accent-2); color: #fff; }
+  #video-chat-send:disabled, #news-chat-send:disabled, #rust-university-send:disabled, #crg-chat-send:disabled, #learn-git-repo-send:disabled, #kindle-chat-send:disabled, #electrician-chat-send:disabled { opacity: .65; cursor: wait; }
   .video-player {
     position: relative;
     width: 100%;
@@ -5887,6 +5887,24 @@
     font-size: 10.5px;
     padding: 0 0 5px;
   }
+  .book-group-learn {
+    display: block;
+    margin: 9px 0 2px;
+    padding: 7px 16px;
+    color: #fff;
+    background: #1a3a56;
+    border: 1px solid #3b648a;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 11.5px;
+    letter-spacing: .03em;
+    cursor: pointer;
+  }
+  .book-group-learn:hover:not(:disabled) {
+    background: #21496b;
+    border-color: var(--accent-2);
+  }
+  .book-group-learn:disabled { cursor: wait; opacity: .68; }
   .book-availability {
     align-self: flex-start;
     padding: 1px 7px;
@@ -8416,6 +8434,22 @@
   </div>
 </div>
 
+<div id="electrician-chat" class="video-chat" hidden>
+  <div class="video-chat-head">
+    <span class="video-action-title">Electrician University Q&amp;A</span>
+    <button id="electrician-chat-close" type="button" title="Close chat">×</button>
+  </div>
+  <div id="electrician-chat-note" class="video-action-note" hidden></div>
+  <div id="electrician-chat-messages" class="video-chat-messages">
+    <div class="video-chat-empty">Ask a question and the answer will use all learned NEETS modules and the NEC guide.</div>
+  </div>
+  <div class="video-chat-compose">
+    <textarea id="electrician-chat-input" rows="2"
+              placeholder="Ask about any electrician book… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="electrician-chat-send" type="button">Send</button>
+  </div>
+</div>
+
 <div id="learn-git-repo-chat" class="video-chat" hidden>
   <div class="video-chat-head">
     <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
@@ -9034,6 +9068,12 @@ const rustUniversityInputEl = $("#rust-university-input");
 const rustUniversitySendEl = $("#rust-university-send");
 const rustUniversityCloseEl = $("#rust-university-close");
 const rustUniversityAnswerAgainEl = $("#rust-university-answer-again");
+const electricianChatEl = $("#electrician-chat");
+const electricianChatNoteEl = $("#electrician-chat-note");
+const electricianChatMessagesEl = $("#electrician-chat-messages");
+const electricianChatInputEl = $("#electrician-chat-input");
+const electricianChatSendEl = $("#electrician-chat-send");
+const electricianChatCloseEl = $("#electrician-chat-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -20480,6 +20520,8 @@ function addBookLibraryEvent(entry, data) {
           id: String(group?.id || ""),
           title: String(group?.title || ""),
           empty: String(group?.empty || ""),
+          allBooks: Boolean(group?.all_books),
+          learnLabel: String(group?.learn_label || "Learn"),
         }))
         .filter((group) => group.id)
       : [];
@@ -20696,6 +20738,51 @@ function renderBookLibraryGrid(entry, group, items) {
     cards.appendChild(renderDownloadedPdfCard(entry, item));
   }
   return cards;
+}
+
+// prompts/electrician_university.prompt task: underneath the electrician
+// book list, a Learn button opens a Q&A modal that uses every learned book
+// together instead of one reader at a time.
+function appendAllBooksLearnButton(section, group) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "book-group-learn";
+  button.textContent = group.learnLabel || "Learn";
+  button.title = "Learn every book in this library, then ask questions across all of them";
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    learnAllBooksAndOpenChat(button);
+  });
+  section.appendChild(button);
+}
+
+async function learnAllBooksAndOpenChat(button) {
+  if (button.disabled) return;
+  const label = button.textContent || "Learn";
+  button.disabled = true;
+  button.textContent = "Learning…";
+  let status = null;
+  try {
+    const response = await fetch("/api/electrician_learn", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload?.error || `HTTP ${response.status}`);
+    }
+    status = payload;
+  } catch (error) {
+    toast(`Could not start learning: ${error?.message || error}`);
+  } finally {
+    if (button.isConnected) {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+  openElectricianChat(status);
 }
 
 function buildPdfBooksRefreshButton(entry) {
@@ -20997,6 +21084,7 @@ function renderBookLibrary(entry) {
 
       if (groupItems.length) {
         section.appendChild(renderBookLibraryGrid(entry, group, groupItems));
+        if (group.allBooks) appendAllBooksLearnButton(section, group);
       } else {
         const empty = document.createElement("div");
         empty.className = "book-group-empty";
@@ -33116,6 +33204,236 @@ function closeNewsChatPanel() {
   resetNewsChat(true);
 }
 
+/* The Learn button under the electrician library opens this Q&A-only modal.
+ * It shares the streaming chat styling but its server session retrieves from
+ * every learned NEETS module and the NEC guide at once. */
+let electricianChatController = null;
+let electricianChatBusy = false;
+let electricianChatGeneration = 0;
+let electricianChatFresh = true;
+
+function electricianChatClearMessages() {
+  if (!electricianChatMessagesEl) return;
+  electricianChatMessagesEl.textContent = "";
+  const empty = document.createElement("div");
+  empty.className = "video-chat-empty";
+  empty.textContent =
+    "Ask a question and the answer will use all learned NEETS modules and "
+    + "the NEC guide.";
+  electricianChatMessagesEl.appendChild(empty);
+}
+
+function electricianChatScrollToBottom() {
+  if (!electricianChatMessagesEl) return;
+  electricianChatMessagesEl.scrollTop = electricianChatMessagesEl.scrollHeight;
+}
+
+function electricianChatAppendUser(text) {
+  electricianChatMessagesEl?.querySelector(".video-chat-empty")?.remove();
+  const node = document.createElement("div");
+  node.className = "video-chat-msg user";
+  node.textContent = text;
+  electricianChatMessagesEl?.appendChild(node);
+  electricianChatScrollToBottom();
+}
+
+function electricianChatAppendAssistant() {
+  electricianChatMessagesEl?.querySelector(".video-chat-empty")?.remove();
+  const message = {
+    el: document.createElement("div"),
+    text: "",
+    error: "",
+    thinking: true,
+    streaming: true,
+    renderPending: false,
+  };
+  message.el.className = "video-chat-msg assistant";
+  message.el._electricianChatMessage = message;
+  electricianChatMessagesEl?.appendChild(message.el);
+  electricianChatRenderMessage(message);
+  return message;
+}
+
+function electricianChatRenderMessage(message) {
+  if (!message?.el) return;
+  message.el.classList.toggle("is-streaming", Boolean(message.streaming));
+  message.el.textContent = "";
+  if (message.text) {
+    const body = document.createElement("div");
+    body.className = "markdown";
+    body.dataset.clickable = "true";
+    body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
+    message.el.appendChild(body);
+  }
+  if (message.thinking && !message.text && !message.error) {
+    const thinking = document.createElement("div");
+    thinking.className = "video-chat-thinking";
+    thinking.textContent = "thinking…";
+    message.el.appendChild(thinking);
+  }
+  if (message.error) {
+    const error = document.createElement("div");
+    error.className = "video-chat-error";
+    error.textContent = message.error;
+    message.el.appendChild(error);
+  }
+}
+
+function scheduleElectricianChatRender(message) {
+  if (!message || message.renderPending) return;
+  message.renderPending = true;
+  window.setTimeout(() => {
+    message.renderPending = false;
+    electricianChatRenderMessage(message);
+  }, 55);
+}
+
+function resetElectricianChat() {
+  electricianChatGeneration += 1;
+  if (electricianChatController) {
+    electricianChatController.abort();
+    electricianChatController = null;
+  }
+  electricianChatBusy = false;
+  electricianChatFresh = true;
+  if (electricianChatSendEl) electricianChatSendEl.disabled = false;
+  if (electricianChatInputEl) electricianChatInputEl.value = "";
+  if (electricianChatNoteEl) {
+    electricianChatNoteEl.hidden = true;
+    electricianChatNoteEl.textContent = "";
+  }
+  electricianChatClearMessages();
+}
+
+function openElectricianChat(status = null) {
+  if (!electricianChatEl) return;
+  resetElectricianChat();
+  openChatModal(
+    electricianChatEl,
+    "Electrician University",
+    "All learned books"
+  );
+  if (electricianChatNoteEl && status) {
+    const learned = Number(status.learned) || 0;
+    const total = Number(status.total) || 0;
+    const pending = Array.isArray(status.pending) ? status.pending.length : 0;
+    let note = `${learned} of ${total} book(s) learned.`;
+    if (pending) {
+      note += pending === 1
+        ? " One book is still learning; answers use the books learned so far."
+        : ` ${pending} books are still learning; answers use the books learned so far.`;
+    }
+    electricianChatNoteEl.textContent = note;
+    electricianChatNoteEl.hidden = false;
+  }
+  electricianChatScrollToBottom();
+  electricianChatInputEl?.focus({ preventScroll: true });
+}
+
+function sendElectricianChatMessage() {
+  const question = String(electricianChatInputEl?.value || "").trim();
+  if (!question || electricianChatBusy) return;
+  const generation = electricianChatGeneration;
+  const reset = electricianChatFresh;
+  electricianChatFresh = false;
+  electricianChatBusy = true;
+  if (electricianChatInputEl) electricianChatInputEl.value = "";
+  if (electricianChatSendEl) electricianChatSendEl.disabled = true;
+  electricianChatAppendUser(question);
+  const message = electricianChatAppendAssistant();
+  electricianChatScrollToBottom();
+  const controller = new AbortController();
+  electricianChatController = controller;
+
+  const isCurrent = () => generation === electricianChatGeneration;
+  streamSSE(
+    "/api/electrician_chat",
+    { question, reset },
+    {
+      delta: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.text += String(data?.text || "");
+        scheduleElectricianChatRender(message);
+      },
+      reset: () => {
+        if (!isCurrent()) return;
+        message.text = "";
+        message.error = "";
+        scheduleElectricianChatRender(message);
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.streaming = false;
+        message.error = data?.message || "Unknown server error.";
+        scheduleElectricianChatRender(message);
+      },
+      done: () => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.streaming = false;
+        electricianChatRenderMessage(message);
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      electricianChatRenderMessage(message);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (electricianChatController === controller) {
+        electricianChatController = null;
+      }
+      electricianChatBusy = false;
+      if (electricianChatSendEl) electricianChatSendEl.disabled = false;
+      message.thinking = false;
+      message.streaming = false;
+      electricianChatRenderMessage(message);
+      electricianChatInputEl?.focus({ preventScroll: true });
+    });
+}
+
+electricianChatSendEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  sendElectricianChatMessage();
+});
+electricianChatInputEl?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  sendElectricianChatMessage();
+});
+electricianChatCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  resetElectricianChat();
+  closeChatModal();
+});
+electricianChatMessagesEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest?.(".word");
+  if (!wordEl) return;
+  const markdownEl = wordEl.closest(
+    '.video-chat-msg.assistant .markdown[data-clickable="true"]'
+  );
+  if (!markdownEl) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  const messageEl = wordEl.closest(".video-chat-msg.assistant");
+  const message = messageEl?._electricianChatMessage;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    String(message?.text || ""),
+    wordEl
+  );
+});
+
 /* One large chat modal hosts the news/article/PDF/video/Gutenberg chats. The
  * existing chat panel is moved into the modal and returned to its original
  * column when the modal closes. */
@@ -33194,6 +33512,7 @@ function closeChatModal() {
   }
   resetPdfChatHistoryState();
   if (panel === rustUniversityEl) resetRustUniversityChat();
+  if (panel === electricianChatEl) resetElectricianChat();
   if (panel === learnGitRepoEl) resetLearnGitRepoChat();
   if (panel === tutorialFinderEl) resetTutorialFinderAgent();
   if (panel === windyWebcamPanelEl) resetWindyWebcamPanel();

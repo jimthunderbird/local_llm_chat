@@ -647,6 +647,12 @@ class HandlerBooksMixin:
                             "No electrician books are available yet. Check "
                             "the download log above."
                         ),
+                        # prompts/electrician_university.prompt asks for a
+                        # Learn button under the book list. The button opens
+                        # one Q&A modal that retrieves across every learned
+                        # NEETS module and the NEC guide together.
+                        "all_books": True,
+                        "learn_label": "Learn",
                     },
                 ],
             },
@@ -693,8 +699,8 @@ class HandlerBooksMixin:
             f"book(s) available in {ELECTRICIAN_BOOKS_DIR}; "
             f"{status['learned']} learned."
             f"{learning_note}\n"
-            "Click a book to read it page by page, then use Learn and Chat "
-            "inside the reader for follow-up questions and random Q&A."
+            "Click a book to read it page by page, or click the Learn button "
+            "under the list to ask questions across every learned book."
         )
         if result["errors"]:
             message += (
@@ -913,6 +919,77 @@ class HandlerBooksMixin:
                         "done",
                         {
                             "history_entry_id": anchor or new_entry_id,
+                            "state": session.snapshot(),
+                            "benchmark": (
+                                chat.format_benchmark_line(
+                                    session.latest_benchmark
+                                )
+                                if session.latest_benchmark is not None
+                                else ""
+                            ),
+                        },
+                    )
+                except ClientDisconnected:
+                    pass
+                except Exception as exc:
+                    try:
+                        self._sse("error", {"message": str(exc)})
+                        self._sse("done", {"state": session.snapshot()})
+                    except ClientDisconnected:
+                        pass
+        finally:
+            self.state = previous_state
+
+    def _handle_electrician_learn_all(self) -> None:
+        """Start one background learning pass for the electrician library."""
+        from .electrician_university import (
+            electrician_university_status,
+            start_electrician_learning,
+        )
+
+        started = start_electrician_learning()
+        status = electrician_university_status()
+        self._send_json({"started": started, **status})
+
+    def _handle_electrician_chat(
+        self, question: str, reset: bool = False
+    ) -> None:
+        """Stream an answer from every learned electrician book together.
+
+        prompts/electrician_university.prompt: the Learn button under the
+        library opens a Q&A modal whose knowledge comes from all the learned
+        NEETS modules and the NEC quick reference, not one selected book.
+        """
+        from .electrician_university import get_electrician_chat_state
+
+        try:
+            session = get_electrician_chat_state()
+        except (RuntimeError, ValueError) as exc:
+            self._begin_sse()
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+            return
+
+        previous_state = self.state
+        self.state = session
+        try:
+            with session.lock:
+                if reset:
+                    session.reset_conversation()
+                    session.cache.clear()
+                    session.latest_answer = None
+                    session.latest_sources = []
+                    session.latest_benchmark = None
+                self._begin_sse()
+                try:
+                    self._sse("meta", session.snapshot())
+                    self._run_question(question)
+                    self._sse(
+                        "done",
+                        {
                             "state": session.snapshot(),
                             "benchmark": (
                                 chat.format_benchmark_line(

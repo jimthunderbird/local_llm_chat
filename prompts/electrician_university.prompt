@@ -10,6 +10,14 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 knowledge_model: qwen4:35b-a3b
 
 task (completed) {
+  underneath the list of pdf books, present a button "Learn" {
+    when clicked {
+      pop up a question and answer modal similar to the per-book modal, except it will use "all" knowledge learned from {pdf_books}
+    }  
+  }
+}
+
+task (completed) {
   move the downloaded {pdf_books} to updated {books_directory} and learned knowledges to updated {knowledge_directory}
 }
 

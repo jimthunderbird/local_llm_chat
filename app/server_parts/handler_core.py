@@ -2206,6 +2206,26 @@ class HandlerCoreMixin:
                 ).strip(),
             )
             return
+        if parsed.path == "/api/electrician_learn":
+            # prompts/electrician_university.prompt task: the Learn button
+            # under the library starts the all-books learning pass. Read the
+            # optional JSON body so it cannot be parsed as another request.
+            if self._read_json() is None:
+                return
+            self._handle_electrician_learn_all()
+            return
+        if parsed.path == "/api/electrician_chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            question = str(payload.get("question") or "").strip()
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_electrician_chat(
+                question, reset=bool(payload.get("reset"))
+            )
+            return
         if parsed.path == "/api/dict":
             payload = self._read_json()
             if payload is None:
