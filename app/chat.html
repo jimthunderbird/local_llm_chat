@@ -7644,6 +7644,41 @@
     font-size: 13px;
     line-height: 1.6;
   }
+  .electrician-chat-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 11px 0;
+  }
+  #electrician-chat-random {
+    border: 1px solid #30465d;
+    background: #142334;
+    color: var(--accent-2);
+    border-radius: 5px;
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  #electrician-chat-random:hover:not(:disabled) {
+    border-color: var(--accent-2);
+    color: #fff;
+  }
+  #electrician-chat-random:disabled { opacity: .6; cursor: wait; }
+  .electrician-chat-random-note { color: var(--dim); font-size: 11px; }
+  .electrician-qa-reveal {
+    align-self: flex-start;
+    border: 1px solid #30465d;
+    background: #142334;
+    color: var(--accent-2);
+    border-radius: 5px;
+    padding: 4px 9px;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .electrician-qa-reveal:hover { border-color: var(--accent-2); color: #fff; }
   #periodic-panel,
   #periodic-element-panel {
     position: fixed;
@@ -8440,6 +8475,11 @@
     <button id="electrician-chat-close" type="button" title="Close chat">×</button>
   </div>
   <div id="electrician-chat-note" class="video-action-note" hidden></div>
+  <div class="electrician-chat-toolbar">
+    <button id="electrician-chat-random" type="button"
+            title="Ask a question about a random passage from any learned electrician book">Ask me a random question</button>
+    <span id="electrician-chat-random-note" class="electrician-chat-random-note" hidden></span>
+  </div>
   <div id="electrician-chat-messages" class="video-chat-messages">
     <div class="video-chat-empty">Ask a question and the answer will use all learned NEETS modules and the NEC guide.</div>
   </div>
@@ -9074,6 +9114,8 @@ const electricianChatMessagesEl = $("#electrician-chat-messages");
 const electricianChatInputEl = $("#electrician-chat-input");
 const electricianChatSendEl = $("#electrician-chat-send");
 const electricianChatCloseEl = $("#electrician-chat-close");
+const electricianChatRandomEl = $("#electrician-chat-random");
+const electricianChatRandomNoteEl = $("#electrician-chat-random-note");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -33211,6 +33253,382 @@ let electricianChatController = null;
 let electricianChatBusy = false;
 let electricianChatGeneration = 0;
 let electricianChatFresh = true;
+let electricianChatHistoryAnchor = "";
+let electricianChatHistoryItems = [];
+let electricianChatHistorySelectedIds = new Set();
+let electricianChatHistoryActiveIndex = -1;
+let electricianChatHistoryLoadToken = 0;
+let electricianRandomBusy = false;
+
+function resetElectricianChatHistoryState() {
+  electricianChatHistoryAnchor = "";
+  electricianChatHistoryItems = [];
+  electricianChatHistorySelectedIds = new Set();
+  electricianChatHistoryActiveIndex = -1;
+  electricianChatHistoryLoadToken += 1;
+  if (chatHistoryListEl) chatHistoryListEl.textContent = "";
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
+  if (chatHistoryEl) chatHistoryEl.hidden = true;
+}
+
+function renderElectricianChatHistory(errorMessage = "") {
+  if (!chatHistoryListEl) return;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  chatHistoryListEl.textContent = "";
+  electricianChatHistoryActiveIndex = -1;
+  const selectableIds = new Set(
+    electricianChatHistoryItems
+      .map((entry) => String(entry?.id || ""))
+      .filter(Boolean)
+  );
+  for (const id of Array.from(electricianChatHistorySelectedIds)) {
+    if (!selectableIds.has(id)) electricianChatHistorySelectedIds.delete(id);
+  }
+  if (errorMessage) {
+    const error = document.createElement("div");
+    error.className = "chat-history-empty";
+    error.textContent = `Could not load saved questions: ${errorMessage}`;
+    chatHistoryListEl.appendChild(error);
+    return;
+  }
+  if (!electricianChatHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent =
+      "No saved questions yet. Ask a question or try a random question.";
+    chatHistoryListEl.appendChild(empty);
+    return;
+  }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      electricianChatHistorySelectedIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    electricianChatHistorySelectedIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0 || electricianChatBusy;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) electricianChatHistorySelectedIds.add(id);
+      else electricianChatHistorySelectedIds.delete(id);
+    }
+    renderElectricianChatHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = electricianChatBusy
+    || electricianChatHistorySelectedIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeElectricianChatHistoryItems(
+      Array.from(electricianChatHistorySelectedIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  chatHistoryListEl.appendChild(toolbar);
+
+  electricianChatHistoryItems.forEach((entry, index) => {
+    const id = String(entry?.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = electricianChatHistorySelectedIds.has(id);
+      checkbox.disabled = electricianChatBusy;
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${entry.question || "saved question"}`
+      );
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) electricianChatHistorySelectedIds.add(id);
+        else electricianChatHistorySelectedIds.delete(id);
+        renderElectricianChatHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
+    const question = document.createElement("span");
+    question.className = "chat-history-question";
+    question.textContent = String(entry.question || "(untitled question)");
+    open.appendChild(question);
+    const meta = document.createElement("span");
+    meta.className = "chat-history-time";
+    const followUps = Array.isArray(entry.follow_ups)
+      ? entry.follow_ups.length
+      : 0;
+    const stamp = formatPdfHistoryTime(entry.updated_at || entry.timestamp);
+    meta.textContent = [
+      stamp,
+      followUps ? `${followUps} follow-up${followUps === 1 ? "" : "s"}` : "",
+    ].filter(Boolean).join(" · ");
+    open.appendChild(meta);
+    open.disabled = electricianChatBusy;
+    open.addEventListener("click", () => {
+      showElectricianHistoryThread(entry, index);
+    });
+    main.appendChild(open);
+    if (id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved question";
+      deleteBtn.disabled = electricianChatBusy;
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeElectricianChatHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
+    if (
+      id === electricianChatHistoryAnchor
+    ) {
+      row.classList.add("is-active");
+      electricianChatHistoryActiveIndex = index;
+    }
+    chatHistoryListEl.appendChild(row);
+  });
+}
+
+async function loadElectricianChatHistory() {
+  const token = ++electricianChatHistoryLoadToken;
+  if (chatHistoryEl) chatHistoryEl.hidden = false;
+  if (chatHistoryHeadLabelEl) chatHistoryHeadLabelEl.textContent = "Questions";
+  if (chatHistoryListEl) {
+    chatHistoryListEl.textContent = "Loading saved questions…";
+  }
+  try {
+    const response = await fetch("/api/electrician_chat_history", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (token !== electricianChatHistoryLoadToken) return;
+    electricianChatHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : [];
+    renderElectricianChatHistory();
+  } catch (error) {
+    if (token !== electricianChatHistoryLoadToken) return;
+    electricianChatHistoryItems = [];
+    renderElectricianChatHistory(error?.message || String(error));
+  }
+}
+
+async function removeElectricianChatHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length || electricianChatBusy) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved question${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/electrician_chat_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (selected.includes(electricianChatHistoryAnchor)) {
+      electricianChatHistoryAnchor = "";
+      electricianChatFresh = true;
+      electricianChatClearMessages();
+    }
+    for (const id of selected) electricianChatHistorySelectedIds.delete(id);
+    electricianChatHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : electricianChatHistoryItems.filter(
+          (entry) => !selected.includes(String(entry?.id || ""))
+        );
+    renderElectricianChatHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(`Removed ${removed} saved question${removed === 1 ? "" : "s"}.`);
+  } catch (error) {
+    toast(`Could not remove history: ${error?.message || String(error)}`);
+    renderElectricianChatHistory();
+  }
+}
+
+function electricianChatAppendSavedAnswer(text) {
+  const message = electricianChatAppendAssistant();
+  if (!message) return;
+  message.text = String(text || "");
+  message.thinking = false;
+  message.streaming = false;
+  message.renderPending = false;
+  electricianChatRenderMessage(message);
+}
+
+function showElectricianHistoryThread(thread, index = -1) {
+  if (!thread || electricianChatBusy) {
+    if (electricianChatBusy) {
+      toast("Wait for the current answer to finish.");
+    }
+    return;
+  }
+  electricianChatGeneration += 1;
+  if (electricianChatController) {
+    electricianChatController.abort();
+    electricianChatController = null;
+  }
+  electricianChatHistoryAnchor = String(thread.id || "");
+  electricianChatHistoryActiveIndex = index;
+  electricianChatFresh = false;
+  electricianChatClearMessages();
+  electricianChatAppendUser(String(thread.question || ""));
+  electricianChatAppendSavedAnswer(String(thread.answer || ""));
+  for (const followUp of thread.follow_ups || []) {
+    if (!followUp || typeof followUp !== "object") continue;
+    electricianChatAppendUser(String(followUp.question || ""));
+    electricianChatAppendSavedAnswer(String(followUp.answer || ""));
+  }
+  renderElectricianChatHistory();
+  if (electricianChatMessagesEl) electricianChatMessagesEl.scrollTop = 0;
+}
+
+function startNewElectricianQuestion() {
+  if (electricianChatBusy) {
+    toast("Wait for the current answer to finish.");
+    return;
+  }
+  electricianChatGeneration += 1;
+  if (electricianChatController) {
+    electricianChatController.abort();
+    electricianChatController = null;
+  }
+  electricianChatHistoryAnchor = "";
+  electricianChatHistoryActiveIndex = -1;
+  electricianChatFresh = true;
+  electricianChatClearMessages();
+  renderElectricianChatHistory();
+  electricianChatInputEl?.focus({ preventScroll: true });
+}
+
+function electricianChatAppendRandomQa(data) {
+  const question = String(data?.question || "").trim();
+  const answer = String(data?.answer || "").trim();
+  if (!question || !answer) return;
+  electricianChatAppendUser(question);
+  const wrapper = document.createElement("div");
+  wrapper.className = "video-chat-msg assistant";
+  const reveal = document.createElement("button");
+  reveal.type = "button";
+  reveal.className = "electrician-qa-reveal";
+  reveal.textContent = "Show answer";
+  reveal.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    reveal.remove();
+    const body = document.createElement("div");
+    body.className = "markdown";
+    body.dataset.clickable = "true";
+    body.appendChild(
+      renderMarkdown(answer, true, null, { highlight: true })
+    );
+    wrapper._electricianChatMessage = { text: answer };
+    wrapper.appendChild(body);
+    if (electricianChatRandomNoteEl) {
+      electricianChatRandomNoteEl.hidden = false;
+      electricianChatRandomNoteEl.textContent =
+        "Answer revealed. Ask a follow-up below.";
+    }
+    electricianChatScrollToBottom();
+  });
+  wrapper.appendChild(reveal);
+  electricianChatMessagesEl?.appendChild(wrapper);
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      "Random question ready. Reveal the answer or ask a follow-up.";
+  }
+  electricianChatScrollToBottom();
+}
+
+async function askRandomElectricianQuestion() {
+  if (electricianRandomBusy || electricianChatBusy) return;
+  electricianRandomBusy = true;
+  if (electricianChatRandomEl) {
+    electricianChatRandomEl.disabled = true;
+    electricianChatRandomEl.textContent = "Choosing a passage…";
+  }
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      "Choosing a passage and writing a question…";
+  }
+  try {
+    const response = await fetch("/api/electrician_random_qa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    electricianChatGeneration += 1;
+    if (electricianChatController) {
+      electricianChatController.abort();
+      electricianChatController = null;
+    }
+    electricianChatFresh = false;
+    electricianChatHistoryAnchor = String(data?.id || "");
+    electricianChatHistoryActiveIndex = -1;
+    electricianChatClearMessages();
+    electricianChatAppendRandomQa(data);
+    if (Array.isArray(data?.items)) {
+      electricianChatHistoryItems = data.items;
+      renderElectricianChatHistory();
+    }
+  } catch (error) {
+    if (electricianChatRandomNoteEl) {
+      electricianChatRandomNoteEl.hidden = false;
+      electricianChatRandomNoteEl.textContent =
+        `Could not create a random question: ${error?.message || error}`;
+    }
+  } finally {
+    electricianRandomBusy = false;
+    if (electricianChatRandomEl) {
+      electricianChatRandomEl.disabled = false;
+      electricianChatRandomEl.textContent = "Ask me another random question";
+    }
+  }
+}
 
 function electricianChatClearMessages() {
   if (!electricianChatMessagesEl) return;
@@ -33296,11 +33714,20 @@ function resetElectricianChat() {
   }
   electricianChatBusy = false;
   electricianChatFresh = true;
+  resetElectricianChatHistoryState();
   if (electricianChatSendEl) electricianChatSendEl.disabled = false;
   if (electricianChatInputEl) electricianChatInputEl.value = "";
   if (electricianChatNoteEl) {
     electricianChatNoteEl.hidden = true;
     electricianChatNoteEl.textContent = "";
+  }
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = true;
+    electricianChatRandomNoteEl.textContent = "";
+  }
+  if (electricianChatRandomEl) {
+    electricianChatRandomEl.disabled = false;
+    electricianChatRandomEl.textContent = "Ask me a random question";
   }
   electricianChatClearMessages();
 }
@@ -33327,6 +33754,7 @@ function openElectricianChat(status = null) {
     electricianChatNoteEl.hidden = false;
   }
   electricianChatScrollToBottom();
+  loadElectricianChatHistory();
   electricianChatInputEl?.focus({ preventScroll: true });
 }
 
@@ -33334,7 +33762,8 @@ function sendElectricianChatMessage() {
   const question = String(electricianChatInputEl?.value || "").trim();
   if (!question || electricianChatBusy) return;
   const generation = electricianChatGeneration;
-  const reset = electricianChatFresh;
+  const followUpEntryId = electricianChatHistoryAnchor;
+  const reset = electricianChatFresh && !followUpEntryId;
   electricianChatFresh = false;
   electricianChatBusy = true;
   if (electricianChatInputEl) electricianChatInputEl.value = "";
@@ -33348,7 +33777,7 @@ function sendElectricianChatMessage() {
   const isCurrent = () => generation === electricianChatGeneration;
   streamSSE(
     "/api/electrician_chat",
-    { question, reset },
+    { question, reset, history_entry_id: followUpEntryId },
     {
       delta: (data) => {
         if (!isCurrent()) return;
@@ -33362,6 +33791,17 @@ function sendElectricianChatMessage() {
         message.error = "";
         scheduleElectricianChatRender(message);
       },
+      electrician_history: (data) => {
+        if (!isCurrent()) return;
+        electricianChatHistoryItems = Array.isArray(data?.items)
+          ? data.items
+          : electricianChatHistoryItems;
+        const activeId = String(data?.thread_id || "");
+        if (activeId) {
+          electricianChatHistoryAnchor = activeId;
+        }
+        renderElectricianChatHistory();
+      },
       error: (data) => {
         if (!isCurrent()) return;
         message.thinking = false;
@@ -33369,11 +33809,13 @@ function sendElectricianChatMessage() {
         message.error = data?.message || "Unknown server error.";
         scheduleElectricianChatRender(message);
       },
-      done: () => {
+      done: (data) => {
         if (!isCurrent()) return;
         message.thinking = false;
         message.streaming = false;
         electricianChatRenderMessage(message);
+        const savedId = String(data?.history_entry_id || "").trim();
+        if (savedId) electricianChatHistoryAnchor = savedId;
       },
     },
     controller.signal
@@ -33402,6 +33844,11 @@ function sendElectricianChatMessage() {
 electricianChatSendEl?.addEventListener("click", (event) => {
   event.preventDefault();
   sendElectricianChatMessage();
+});
+electricianChatRandomEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  askRandomElectricianQuestion();
 });
 electricianChatInputEl?.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -34245,6 +34692,10 @@ chatHistoryCurrentEl?.addEventListener("click", (event) => {
     startNewLearnGitRepoQuestion();
     return;
   }
+  if (chatModalPanel === electricianChatEl) {
+    startNewElectricianQuestion();
+    return;
+  }
   if (chatModalPanel === newsChatEl && newsItem?.pdf) {
     startNewPdfQuestion();
     return;
@@ -34282,6 +34733,32 @@ chatHistoryEl?.addEventListener("keydown", (event) => {
     openLearnGitRepoHistoryEntry(repoEntry, repoRow, repoIndex);
     repoOpen.focus({ preventScroll: true });
     repoRow.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (chatModalPanel === electricianChatEl) {
+    if (electricianChatBusy || !electricianChatHistoryItems.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const direction = event.key === "ArrowUp" ? -1 : 1;
+    let index = electricianChatHistoryActiveIndex;
+    if (index < 0) index = 0;
+    else {
+      index = Math.max(
+        0,
+        Math.min(
+          electricianChatHistoryItems.length - 1,
+          index + direction
+        )
+      );
+    }
+    const entry = electricianChatHistoryItems[index];
+    const row = chatHistoryListEl
+      ?.querySelectorAll(".chat-history-item")?.[index];
+    if (!entry || !row) return;
+    showElectricianHistoryThread(entry, index);
+    const open = row.querySelector(".rust-history-open") || row;
+    open.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
     return;
   }
   if (newsChatBusy || !pdfChatHistoryItems.length) return;

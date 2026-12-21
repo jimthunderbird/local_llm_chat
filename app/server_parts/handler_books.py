@@ -951,16 +951,68 @@ class HandlerBooksMixin:
         status = electrician_university_status()
         self._send_json({"started": started, **status})
 
+    def _send_electrician_chat_history(self) -> None:
+        """Return the aggregate electrician Q&A history."""
+        from .electrician_university import load_electrician_chat_history
+
+        try:
+            items = load_electrician_chat_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the electrician chat history: {exc}", 502
+            )
+            return
+        self._send_json({"items": items})
+
+    def _handle_electrician_chat_history_delete(self, ids: list[str]) -> None:
+        """Delete saved aggregate electrician question threads."""
+        from .electrician_university import (
+            delete_electrician_chat_history,
+            load_electrician_chat_history,
+        )
+
+        try:
+            removed = delete_electrician_chat_history(ids)
+            items = load_electrician_chat_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not delete the electrician chat history: {exc}", 502
+            )
+            return
+        self._send_json({"removed": removed, "items": items})
+
+    def _handle_electrician_random_qa(self) -> None:
+        """Generate one random question across all learned electrician books."""
+        from .electrician_university import random_electrician_qa
+
+        try:
+            result = random_electrician_qa()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not create a random question: {exc}", 502
+            )
+            return
+        self._send_json(result)
+
     def _handle_electrician_chat(
-        self, question: str, reset: bool = False
+        self,
+        question: str,
+        reset: bool = False,
+        history_entry_id: str = "",
     ) -> None:
         """Stream an answer from every learned electrician book together.
 
         prompts/electrician_university.prompt: the Learn button under the
         library opens a Q&A modal whose knowledge comes from all the learned
-        NEETS modules and the NEC quick reference, not one selected book.
+        NEETS modules and the NEC quick reference, not one selected book. The
+        same modal keeps saved question threads, supports deletion, random
+        questions, and follow-ups in a saved thread.
         """
-        from .electrician_university import get_electrician_chat_state
+        from .electrician_university import (
+            append_electrician_chat_history,
+            get_electrician_chat_history_entry,
+            get_electrician_chat_state,
+        )
 
         try:
             session = get_electrician_chat_state()
@@ -977,19 +1029,94 @@ class HandlerBooksMixin:
         self.state = session
         try:
             with session.lock:
-                if reset:
+                followup_entry = (
+                    get_electrician_chat_history_entry(history_entry_id)
+                    if history_entry_id
+                    else None
+                )
+                anchor = str(history_entry_id or "").strip()
+                if anchor and followup_entry is None:
+                    # A stale id must not suppress saving the new turn.
+                    anchor = ""
+                anchor_changed = (
+                    bool(anchor)
+                    and getattr(session, "electrician_history_anchor", "")
+                    != anchor
+                )
+                if reset or anchor_changed:
                     session.reset_conversation()
                     session.cache.clear()
                     session.latest_answer = None
                     session.latest_sources = []
                     session.latest_benchmark = None
+                    session.electrician_history_anchor = anchor
+                if followup_entry is not None and (reset or anchor_changed):
+                    # Rebuild the thread's turns so a follow-up question such
+                    # as "why is that dangerous?" resolves against the saved
+                    # discussion even after reopening the modal.
+                    seeded = [
+                        (
+                            followup_entry.get("question") or "",
+                            followup_entry.get("answer") or "",
+                        )
+                    ]
+                    for item in followup_entry.get("follow_ups") or []:
+                        if isinstance(item, dict):
+                            seeded.append(
+                                (
+                                    item.get("question") or "",
+                                    item.get("answer") or "",
+                                )
+                            )
+                    for turn_id, (q, a) in enumerate(seeded, start=1):
+                        if not str(q).strip():
+                            continue
+                        session.conversation.append(
+                            {
+                                "turn_id": turn_id,
+                                "question": str(q).strip(),
+                                "resolved_question": str(q).strip(),
+                                "answer": str(a).strip(),
+                                "engine": "electrician",
+                                "topic_entity": "",
+                                "attempts": [],
+                                "rewrite": {},
+                            }
+                        )
+                    session.turn_seq = len(session.conversation)
+                    session.conversation_revision += 1
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
                     self._run_question(question)
+                    answer = session.latest_answer
+                    new_entry_id = ""
+                    if answer:
+                        try:
+                            if not anchor:
+                                new_entry_id = (
+                                    f"{int(time.time() * 1000)}-"
+                                    f"{uuid.uuid4().hex[:10]}"
+                                )
+                            history = append_electrician_chat_history(
+                                question,
+                                answer,
+                                history_entry_id=anchor,
+                                entry_id=new_entry_id,
+                            )
+                            self._sse(
+                                "electrician_history",
+                                {
+                                    "items": history,
+                                    "thread_id": anchor or new_entry_id,
+                                },
+                            )
+                        except Exception:
+                            pass
                     self._sse(
                         "done",
                         {
+                            "history_entry_id": anchor or new_entry_id,
                             "state": session.snapshot(),
                             "benchmark": (
                                 chat.format_benchmark_line(

@@ -13,6 +13,8 @@ and a background "learn every book" pass.
 
 from __future__ import annotations
 
+import random
+
 from .core import *
 from .books import (
     ELECTRICIAN_BOOKS_DIR,
@@ -20,7 +22,13 @@ from .books import (
     list_pdf_books,
     pdf_book_path,
 )
-from .pdfbook import learn_pdf_book, pdf_book_chunks, pdf_book_status
+from .pdfbook import (
+    PDF_RANDOM_QA_PROMPT,
+    _parse_pdf_qa_reply,
+    learn_pdf_book,
+    pdf_book_chunks,
+    pdf_book_status,
+)
 from .state import ChatState
 
 # The aggregate Q&A modal asks questions across the whole electrician library,
@@ -30,6 +38,15 @@ ELECTRICIAN_ALL_CHAT_NAME = "__electrician_all_books__"
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
 )
+
+# prompts/electrician_university.prompt asks the all-books Learn modal to
+# keep saved question threads, delete them, and present random questions like
+# the per-book PDF modal. The aggregate library has no single PDF file, so its
+# history lives beside the learned knowledge instead of under pdf_books.
+ELECTRICIAN_CHAT_HISTORY_PATH = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "chat_history.json"
+)
+ELECTRICIAN_CHAT_HISTORY_LIMIT = 500
 ELECTRICIAN_DOWNLOAD_TIMEOUT = 120
 ELECTRICIAN_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -415,6 +432,249 @@ def start_electrician_learning() -> bool:
         return True
 
 
+def _electrician_history_entry_id(entry: dict) -> str:
+    """Return a stable id for one saved electrician question thread."""
+    existing = str(entry.get("id") or "").strip()
+    if existing:
+        return existing
+    raw = f"{entry.get('timestamp') or ''}\n{entry.get('question') or ''}"
+    return "electrician-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _electrician_history_follow_ups(entry: dict) -> list[dict]:
+    """Return the normalized follow-up turns of one saved thread."""
+    follow_ups = entry.get("follow_ups")
+    if not isinstance(follow_ups, list):
+        return []
+    items: list[dict] = []
+    for item in follow_ups:
+        if not isinstance(item, dict):
+            continue
+        question = " ".join(str(item.get("question") or "").split())
+        answer = str(item.get("answer") or "").strip()
+        if not question:
+            continue
+        items.append(
+            {
+                "question": question,
+                "answer": answer,
+                "timestamp": str(item.get("timestamp") or ""),
+            }
+        )
+    return items
+
+
+def load_electrician_chat_history() -> list[dict]:
+    """Return the aggregate electrician Q&A history, newest first."""
+    path = ELECTRICIAN_CHAT_HISTORY_PATH
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    entries = raw.get("entries") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        return []
+    items: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        question = " ".join(str(entry.get("question") or "").split())
+        answer = str(entry.get("answer") or "").strip()
+        if not question:
+            continue
+        items.append(
+            {
+                "id": _electrician_history_entry_id(entry),
+                "question": question,
+                "answer": answer,
+                "timestamp": str(entry.get("timestamp") or ""),
+                "updated_at": str(entry.get("updated_at") or ""),
+                "follow_ups": _electrician_history_follow_ups(entry),
+            }
+        )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    return items
+
+
+def _write_electrician_chat_history(items: list[dict]) -> None:
+    """Atomically write the normalized aggregate history."""
+    path = ELECTRICIAN_CHAT_HISTORY_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"name": ELECTRICIAN_ALL_CHAT_NAME, "entries": items}
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def append_electrician_chat_history(
+    question: str,
+    answer: str,
+    history_entry_id: str = "",
+    entry_id: str = "",
+) -> list[dict]:
+    """Append one turn to a saved thread, or start a new thread."""
+    question = " ".join(str(question or "").split())
+    answer = str(answer or "").strip()
+    if not question or not answer:
+        return load_electrician_chat_history()
+    items = load_electrician_chat_history()
+    target_id = str(history_entry_id or "").strip()
+    if target_id:
+        for entry in items:
+            if str(entry.get("id") or "") != target_id:
+                continue
+            follow_ups = entry.get("follow_ups")
+            if not isinstance(follow_ups, list):
+                follow_ups = []
+            follow_ups.append(
+                {
+                    "question": question,
+                    "answer": answer,
+                    "timestamp": datetime.now(timezone.utc).isoformat(
+                        timespec="seconds"
+                    ),
+                }
+            )
+            entry["follow_ups"] = follow_ups
+            entry["updated_at"] = datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            )
+            _write_electrician_chat_history(items)
+            return items
+    new_id = str(entry_id or "").strip() or (
+        f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}"
+    )
+    items.append(
+        {
+            "id": new_id,
+            "question": question,
+            "answer": answer,
+            "timestamp": datetime.now(timezone.utc).isoformat(
+                timespec="seconds"
+            ),
+            "updated_at": "",
+            "follow_ups": [],
+        }
+    )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    items = items[:ELECTRICIAN_CHAT_HISTORY_LIMIT]
+    _write_electrician_chat_history(items)
+    return items
+
+
+def delete_electrician_chat_history(entry_ids) -> int:
+    """Delete saved aggregate threads by id and return how many were removed."""
+    wanted = {
+        str(entry_id or "").strip()
+        for entry_id in (entry_ids or [])
+        if str(entry_id or "").strip()
+    }
+    if not wanted:
+        return 0
+    items = load_electrician_chat_history()
+    kept = [
+        entry for entry in items
+        if str(entry.get("id") or "") not in wanted
+    ]
+    removed = len(items) - len(kept)
+    if removed:
+        _write_electrician_chat_history(kept)
+    return removed
+
+
+def get_electrician_chat_history_entry(entry_id: str) -> dict | None:
+    """Return one saved aggregate thread by id."""
+    wanted = str(entry_id or "").strip()
+    if not wanted:
+        return None
+    for entry in load_electrician_chat_history():
+        if str(entry.get("id") or "") == wanted:
+            return entry
+    return None
+
+
+def random_electrician_qa() -> dict:
+    """Generate and save one random question across the learned library.
+
+    The question samples passages from up to three different books so the
+    aggregate Q&A mode is not tied to whichever NEETS module happens to be
+    first in the catalogue.
+    """
+    chunks, _signature = electrician_all_chunks()
+    if not chunks:
+        raise RuntimeError(
+            "No electrician books have been learned yet. Let the Learn pass "
+            "finish, then ask again."
+        )
+    candidates = list(chunks)
+    random.shuffle(candidates)
+    passages: list[str] = []
+    books_seen: set[str] = set()
+    for chunk in candidates:
+        if chunk.video_id in books_seen:
+            continue
+        try:
+            text = chat._read_paragraph_cached(str(chunk.trunk_path))
+        except Exception:
+            continue
+        text = re.sub(r"<[^>]+>", " ", str(text or ""))
+        text = " ".join(text.split())
+        if len(text) < 120:
+            continue
+        passages.append(text[:1800])
+        books_seen.add(chunk.video_id)
+        if len(passages) >= 3:
+            break
+    if not passages:
+        raise RuntimeError(
+            "The learned electrician books do not have enough extractable "
+            "text for a random question."
+        )
+    prompt = PDF_RANDOM_QA_PROMPT.format(
+        title="Electrician University (all learned NEETS modules and NEC guide)",
+        page="multiple",
+        passage="\n\n".join(passages),
+    )
+    question = ""
+    answer = ""
+    for attempt in range(2):
+        try:
+            reply = chat.generate_text(
+                prompt,
+                model=chat.ANSWER_MODEL,
+                temperature=0.45 + 0.2 * attempt,
+                num_predict=420,
+            )
+        except RuntimeError:
+            if attempt:
+                raise
+            continue
+        parsed = _parse_pdf_qa_reply(reply)
+        if parsed is not None:
+            question, answer = parsed
+            break
+    if not question or not answer:
+        raise RuntimeError(
+            "The local model did not return a question and answer."
+        )
+    entry_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}"
+    items = append_electrician_chat_history(
+        question, answer, entry_id=entry_id
+    )
+    return {
+        "id": entry_id,
+        "question": question,
+        "answer": answer,
+        "items": items,
+    }
+
+
 def electrician_book_entries() -> list[dict]:
     """Return the present electrician books in module order."""
     by_name = {
@@ -445,10 +705,16 @@ __all__ = [
     "ELECTRICIAN_LEARN_LOG",
     "ELECTRICIAN_ALL_CHAT_NAME",
     "electrician_all_chunks",
+    "ELECTRICIAN_CHAT_HISTORY_PATH",
+    "append_electrician_chat_history",
+    "delete_electrician_chat_history",
     "electrician_book_entries",
     "electrician_university_status",
     "ensure_electrician_books",
+    "get_electrician_chat_history_entry",
     "get_electrician_chat_state",
     "learn_electrician_books",
+    "load_electrician_chat_history",
+    "random_electrician_qa",
     "start_electrician_learning",
 ]

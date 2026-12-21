@@ -1197,6 +1197,9 @@ class HandlerCoreMixin:
             except ValueError as exc:
                 self._send_error_json(str(exc), 404)
             return
+        if path == "/api/electrician_chat_history":
+            self._send_electrician_chat_history()
+            return
         if path == "/api/pdf_book_page_image":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2214,6 +2217,28 @@ class HandlerCoreMixin:
                 return
             self._handle_electrician_learn_all()
             return
+        if parsed.path == "/api/electrician_random_qa":
+            # prompts/electrician_university.prompt: the Learn modal can
+            # present a random question drawn from all learned books.
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_electrician_random_qa()
+            return
+        if parsed.path == "/api/electrician_chat_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids:
+                self._send_error_json(
+                    "Missing saved-question ids", 400
+                )
+                return
+            self._handle_electrician_chat_history_delete(
+                [str(entry_id) for entry_id in ids]
+            )
+            return
         if parsed.path == "/api/electrician_chat":
             payload = self._read_json()
             if payload is None:
@@ -2223,7 +2248,11 @@ class HandlerCoreMixin:
                 self._send_error_json("Missing question", 400)
                 return
             self._handle_electrician_chat(
-                question, reset=bool(payload.get("reset"))
+                question,
+                reset=bool(payload.get("reset")),
+                history_entry_id=str(
+                    payload.get("history_entry_id") or ""
+                ).strip(),
             )
             return
         if parsed.path == "/api/dict":

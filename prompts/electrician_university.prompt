@@ -13,6 +13,7 @@ task (completed) {
   underneath the list of pdf books, present a button "Learn" {
     when clicked {
       pop up a question and answer modal similar to the per-book modal, except it will use "all" knowledge learned from {pdf_books}
+      - it should allow chat history deletion, follow-up question, random question presentation and follow-up questions 
     }  
   }
 }
