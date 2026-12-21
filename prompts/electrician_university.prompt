@@ -9,12 +9,20 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 
 knowledge_model: qwen4:35b-a3b
 
+task.case_study (completed) {
+  on the right the "Learn" button underneath the list of pdf books, add a new button "Case Study" {
+    when clicked {
+      a question and answer modal will show up, but this time, the question will be a simulated real life case that we will be handling as a electrician, the {knowledge_model} will have conversation with the user similar to a chatbot to guide the user to apply the knowledges in {pdf_books} to study and case and solve problems
+    }
+  }
+}
+
 task (completed) {
   underneath the list of pdf books, present a button "Learn" {
     when clicked {
       pop up a question and answer modal similar to the per-book modal, except it will use "all" knowledge learned from {pdf_books}
-      - it should allow chat history deletion, follow-up question, random question presentation and follow-up questions 
-    }  
+      - it should allow chat history deletion, follow-up question, random question presentation and follow-up questions
+    }
   }
 }
 
@@ -30,7 +38,7 @@ task (completed) {
       pop up a book modal {
         - it should allow me a ask new question
         - for each question, it should allow me to ask follow-up questions
-        - it should also has an option to present me a random question, then show me the answer, and allow me ask follow-up questions to that question 
+        - it should also has an option to present me a random question, then show me the answer, and allow me ask follow-up questions to that question
       }
     }
 }

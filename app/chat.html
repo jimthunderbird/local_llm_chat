@@ -5887,6 +5887,12 @@
     font-size: 10.5px;
     padding: 0 0 5px;
   }
+  .book-group-actions {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin: 9px 0 2px;
+  }
   .book-group-learn {
     display: block;
     margin: 9px 0 2px;
@@ -5900,11 +5906,23 @@
     letter-spacing: .03em;
     cursor: pointer;
   }
+  .book-group-actions .book-group-learn {
+    margin: 0;
+    flex: 1 1 auto;
+  }
   .book-group-learn:hover:not(:disabled) {
     background: #21496b;
     border-color: var(--accent-2);
   }
   .book-group-learn:disabled { cursor: wait; opacity: .68; }
+  .book-group-case-study {
+    background: #3a2a56;
+    border-color: #5a4a7a;
+  }
+  .book-group-case-study:hover:not(:disabled) {
+    background: #4a376b;
+    border-color: #8a6fbd;
+  }
   .book-availability {
     align-self: flex-start;
     padding: 1px 7px;
@@ -20784,8 +20802,12 @@ function renderBookLibraryGrid(entry, group, items) {
 
 // prompts/electrician_university.prompt task: underneath the electrician
 // book list, a Learn button opens a Q&A modal that uses every learned book
-// together instead of one reader at a time.
+// together instead of one reader at a time. task.case_study puts a Case Study
+// button to its right for a guided, simulated field-troubleshooting chat.
 function appendAllBooksLearnButton(section, group) {
+  const actions = document.createElement("div");
+  actions.className = "book-group-actions";
+
   const button = document.createElement("button");
   button.type = "button";
   button.className = "book-group-learn";
@@ -20796,7 +20818,41 @@ function appendAllBooksLearnButton(section, group) {
     event.stopPropagation();
     learnAllBooksAndOpenChat(button);
   });
-  section.appendChild(button);
+  actions.appendChild(button);
+
+  const caseStudy = document.createElement("button");
+  caseStudy.type = "button";
+  caseStudy.className = "book-group-learn book-group-case-study";
+  caseStudy.textContent = "Case Study";
+  caseStudy.title =
+    "Practice a simulated real-life electrical case with a mentor-style chat";
+  caseStudy.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startCaseStudyAndOpenChat(caseStudy);
+  });
+  actions.appendChild(caseStudy);
+
+  section.appendChild(actions);
+}
+
+async function startCaseStudyAndOpenChat(button) {
+  if (button?.disabled) return;
+  if (button) {
+    button.disabled = true;
+    const label = button.textContent || "Case Study";
+    button.textContent = "Starting…";
+    try {
+      openElectricianChat(null, { mode: "case" });
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    }
+    return;
+  }
+  openElectricianChat(null, { mode: "case" });
 }
 
 async function learnAllBooksAndOpenChat(button) {
@@ -33253,6 +33309,9 @@ let electricianChatController = null;
 let electricianChatBusy = false;
 let electricianChatGeneration = 0;
 let electricianChatFresh = true;
+let electricianChatMode = "learn";
+let electricianCaseStudyText = "";
+let electricianCaseStudyFresh = true;
 let electricianChatHistoryAnchor = "";
 let electricianChatHistoryItems = [];
 let electricianChatHistorySelectedIds = new Set();
@@ -33579,6 +33638,11 @@ function electricianChatAppendRandomQa(data) {
 }
 
 async function askRandomElectricianQuestion() {
+  if (electricianChatMode === "case") {
+    if (electricianChatBusy) return;
+    await startElectricianCaseStudy();
+    return;
+  }
   if (electricianRandomBusy || electricianChatBusy) return;
   electricianRandomBusy = true;
   if (electricianChatRandomEl) {
@@ -33630,14 +33694,39 @@ async function askRandomElectricianQuestion() {
   }
 }
 
+function updateElectricianChatModeUi() {
+  const caseMode = electricianChatMode === "case";
+  if (electricianChatRandomEl) {
+    electricianChatRandomEl.textContent = caseMode
+      ? "New case study"
+      : "Ask me a random question";
+    electricianChatRandomEl.title = caseMode
+      ? "Start a new simulated field case study"
+      : "Ask a question about a random passage from any learned electrician book";
+  }
+  if (electricianChatInputEl) {
+    electricianChatInputEl.placeholder = caseMode
+      ? "Describe what you would check or do next… (Enter to send, Shift+Enter for a new line)"
+      : "Ask about any electrician book… (Enter to send, Shift+Enter for a new line)";
+  }
+  const title = electricianChatEl?.querySelector(".video-action-title");
+  if (title) {
+    title.textContent = caseMode
+      ? "Electrician University Case Study"
+      : "Electrician University Q&A";
+  }
+}
+
 function electricianChatClearMessages() {
   if (!electricianChatMessagesEl) return;
   electricianChatMessagesEl.textContent = "";
   const empty = document.createElement("div");
   empty.className = "video-chat-empty";
-  empty.textContent =
-    "Ask a question and the answer will use all learned NEETS modules and "
-    + "the NEC guide.";
+  empty.textContent = electricianChatMode === "case"
+    ? "A simulated field problem will appear here. Talk through your "
+      + "diagnosis and the model will mentor you toward a safe solution."
+    : "Ask a question and the answer will use all learned NEETS modules and "
+      + "the NEC guide.";
   electricianChatMessagesEl.appendChild(empty);
 }
 
@@ -33714,6 +33803,9 @@ function resetElectricianChat() {
   }
   electricianChatBusy = false;
   electricianChatFresh = true;
+  electricianChatMode = "learn";
+  electricianCaseStudyText = "";
+  electricianCaseStudyFresh = true;
   resetElectricianChatHistoryState();
   if (electricianChatSendEl) electricianChatSendEl.disabled = false;
   if (electricianChatInputEl) electricianChatInputEl.value = "";
@@ -33727,18 +33819,23 @@ function resetElectricianChat() {
   }
   if (electricianChatRandomEl) {
     electricianChatRandomEl.disabled = false;
-    electricianChatRandomEl.textContent = "Ask me a random question";
   }
+  updateElectricianChatModeUi();
   electricianChatClearMessages();
 }
 
-function openElectricianChat(status = null) {
+function openElectricianChat(status = null, options = {}) {
   if (!electricianChatEl) return;
+  const mode = options?.mode === "case" ? "case" : "learn";
   resetElectricianChat();
+  electricianChatMode = mode;
+  updateElectricianChatModeUi();
   openChatModal(
     electricianChatEl,
-    "Electrician University",
-    "All learned books"
+    mode === "case"
+      ? "Electrician University Case Study"
+      : "Electrician University",
+    mode === "case" ? "Guided troubleshooting practice" : "All learned books"
   );
   if (electricianChatNoteEl && status) {
     const learned = Number(status.learned) || 0;
@@ -33754,13 +33851,163 @@ function openElectricianChat(status = null) {
     electricianChatNoteEl.hidden = false;
   }
   electricianChatScrollToBottom();
-  loadElectricianChatHistory();
+  if (mode === "case") {
+    if (electricianChatNoteEl) {
+      electricianChatNoteEl.textContent =
+        "A simulated field problem will be presented. Respond as the "
+        + "electrician on the job and the mentor will guide you.";
+      electricianChatNoteEl.hidden = false;
+    }
+    startElectricianCaseStudy();
+  } else {
+    loadElectricianChatHistory();
+  }
   electricianChatInputEl?.focus({ preventScroll: true });
+}
+
+async function startElectricianCaseStudy() {
+  if (!electricianChatEl || electricianChatMode !== "case") return;
+  const generation = ++electricianChatGeneration;
+  if (electricianChatController) {
+    electricianChatController.abort();
+    electricianChatController = null;
+  }
+  electricianChatBusy = true;
+  electricianCaseStudyText = "";
+  electricianCaseStudyFresh = true;
+  electricianChatHistoryAnchor = "";
+  electricianChatClearMessages();
+  const message = electricianChatAppendAssistant();
+  if (electricianChatSendEl) electricianChatSendEl.disabled = true;
+  if (electricianChatRandomEl) electricianChatRandomEl.disabled = true;
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      "Writing a realistic case study from the learned books…";
+  }
+  try {
+    const response = await fetch("/api/electrician_case_study_start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (generation !== electricianChatGeneration) return;
+    const scenario = String(data?.case_study || "").trim();
+    if (!scenario) throw new Error("The server returned an empty case study.");
+    electricianCaseStudyText = scenario;
+    message.thinking = false;
+    message.streaming = false;
+    message.text = scenario;
+    electricianChatRenderMessage(message);
+    if (electricianChatRandomNoteEl) {
+      electricianChatRandomNoteEl.textContent =
+        "Case study ready. Describe what you would check or do next.";
+    }
+    electricianChatScrollToBottom();
+  } catch (error) {
+    if (generation !== electricianChatGeneration) return;
+    message.thinking = false;
+    message.streaming = false;
+    message.error = `Could not create a case study: ${
+      error?.message || error
+    }`;
+    electricianChatRenderMessage(message);
+    if (electricianChatRandomNoteEl) {
+      electricianChatRandomNoteEl.textContent =
+        "Could not create a case study. Try again.";
+    }
+  } finally {
+    if (generation !== electricianChatGeneration) return;
+    electricianChatBusy = false;
+    if (electricianChatSendEl) electricianChatSendEl.disabled = false;
+    if (electricianChatRandomEl) electricianChatRandomEl.disabled = false;
+    electricianChatInputEl?.focus({ preventScroll: true });
+  }
+}
+
+function sendElectricianCaseStudyMessage(question) {
+  if (!electricianCaseStudyText) {
+    toast("Wait for the case study to finish loading.");
+    return;
+  }
+  const generation = electricianChatGeneration;
+  const reset = electricianCaseStudyFresh;
+  electricianCaseStudyFresh = false;
+  electricianChatBusy = true;
+  if (electricianChatInputEl) electricianChatInputEl.value = "";
+  if (electricianChatSendEl) electricianChatSendEl.disabled = true;
+  electricianChatAppendUser(question);
+  const message = electricianChatAppendAssistant();
+  electricianChatScrollToBottom();
+  const controller = new AbortController();
+  electricianChatController = controller;
+
+  const isCurrent = () => generation === electricianChatGeneration;
+  streamSSE(
+    "/api/electrician_case_study_chat",
+    { question, case_study: electricianCaseStudyText, reset },
+    {
+      delta: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.text += String(data?.text || "");
+        scheduleElectricianChatRender(message);
+      },
+      reset: () => {
+        if (!isCurrent()) return;
+        message.text = "";
+        message.error = "";
+        scheduleElectricianChatRender(message);
+      },
+      error: (data) => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.streaming = false;
+        message.error = data?.message || "Unknown server error.";
+        scheduleElectricianChatRender(message);
+      },
+      done: () => {
+        if (!isCurrent()) return;
+        message.thinking = false;
+        message.streaming = false;
+        electricianChatRenderMessage(message);
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (!isCurrent() || error?.name === "AbortError") return;
+      message.thinking = false;
+      message.streaming = false;
+      message.error = error?.message || String(error);
+      electricianChatRenderMessage(message);
+    })
+    .finally(() => {
+      if (!isCurrent()) return;
+      if (electricianChatController === controller) {
+        electricianChatController = null;
+      }
+      electricianChatBusy = false;
+      if (electricianChatSendEl) electricianChatSendEl.disabled = false;
+      message.thinking = false;
+      message.streaming = false;
+      electricianChatRenderMessage(message);
+      electricianChatInputEl?.focus({ preventScroll: true });
+    });
 }
 
 function sendElectricianChatMessage() {
   const question = String(electricianChatInputEl?.value || "").trim();
   if (!question || electricianChatBusy) return;
+  if (electricianChatMode === "case") {
+    sendElectricianCaseStudyMessage(question);
+    return;
+  }
   const generation = electricianChatGeneration;
   const followUpEntryId = electricianChatHistoryAnchor;
   const reset = electricianChatFresh && !followUpEntryId;

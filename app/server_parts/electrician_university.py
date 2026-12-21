@@ -35,6 +35,44 @@ from .state import ChatState
 # so its chat session has a stable key that cannot collide with a real book.
 ELECTRICIAN_ALL_CHAT_NAME = "__electrician_all_books__"
 
+# prompts/electrician_university.prompt task.case_study: the Case Study button
+# opens a guided troubleshooting session over a simulated field problem. It
+# keeps its own conversation so it never mixes with the Learn Q&A history.
+ELECTRICIAN_CASE_STUDY_CHAT_NAME = "__electrician_case_study__"
+
+ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT = """You are a master electrician and vocational instructor writing one realistic case study for an apprentice who is studying the NEETS modules and the National Electrical Code.
+
+Use the reference passages below only for technical grounding and realism. Invent one specific field-service scenario: describe the setting (for example a small commercial kitchen, a residential service panel, or a pump station), the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
+
+Do not solve the case. Do not list a diagnosis or a step-by-step procedure. Finish with two or three open questions that ask the apprentice how they would proceed.
+
+<reference_passages>
+{passages}
+</reference_passages>
+
+Case study:
+"""
+
+ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT = """You are a licensed master electrician and patient instructor leading an apprentice through a realistic field case study. Stay in character as the mentor: practical, safety-first, and encouraging.
+
+<case_study>
+{case_study}
+</case_study>
+
+<conversation_so_far>
+{history}
+</conversation_so_far>
+
+<reference_context>
+{context}
+</reference_context>
+
+The apprentice's latest message is:
+{question}
+
+Reply as the instructor. Guide the apprentice toward the next diagnostic or safety step instead of giving the whole solution. Acknowledge correct reasoning, correct unsafe or code-violating reasoning immediately, and ask one focused follow-up question at a time. When the apprentice is stuck, give a small hint. Keep the reply under 220 words unless they ask for a full debrief.
+"""
+
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
 )
@@ -165,6 +203,9 @@ _ELECTRICIAN_LEARN_THREAD: threading.Thread | None = None
 _ELECTRICIAN_CHAT_LOCK = threading.Lock()
 _ELECTRICIAN_CHAT_STATE: ChatState | None = None
 _ELECTRICIAN_CHAT_SIGNATURE = ""
+_ELECTRICIAN_CASE_STUDY_LOCK = threading.Lock()
+_ELECTRICIAN_CASE_STUDY_STATE: ChatState | None = None
+_ELECTRICIAN_CASE_STUDY_SIGNATURE = ""
 
 
 def _log(log, message: str) -> None:
@@ -408,6 +449,51 @@ def get_electrician_chat_state() -> ChatState:
         return session
 
 
+def get_electrician_case_study_state() -> ChatState:
+    """Return the separate guided-case-study conversation state."""
+    global _ELECTRICIAN_CASE_STUDY_STATE, _ELECTRICIAN_CASE_STUDY_SIGNATURE
+    chunks, signature = electrician_all_chunks()
+    if not chunks:
+        raise RuntimeError(
+            "No electrician books have been learned yet. Let the Learn pass "
+            "finish, then start a case study."
+        )
+    with _ELECTRICIAN_CASE_STUDY_LOCK:
+        session = _ELECTRICIAN_CASE_STUDY_STATE
+        if session is None:
+            session = ChatState(chunks=chunks)
+            session.pdf_name = ELECTRICIAN_CASE_STUDY_CHAT_NAME
+            session.global_chunks = chunks
+            session.use_scoped_corpus_mode()
+            session.case_study_text = ""
+            _ELECTRICIAN_CASE_STUDY_STATE = session
+            _ELECTRICIAN_CASE_STUDY_SIGNATURE = signature
+            return session
+        if signature != _ELECTRICIAN_CASE_STUDY_SIGNATURE:
+            with session.lock:
+                session.chunks = chunks
+                session.global_chunks = chunks
+                chat.clear_bm25_cache()
+            _ELECTRICIAN_CASE_STUDY_SIGNATURE = signature
+        return session
+
+
+def electrician_case_study_context(query: str, limit: int = 8) -> str:
+    """Return reference paragraphs from the learned books for a case turn."""
+    chunks, _signature = electrician_all_chunks()
+    if not chunks:
+        return ""
+    ranked = chat.top_chunks(
+        query,
+        chunks,
+        limit=limit,
+        max_context_tokens=chat.MAX_CONTEXT_TOKENS,
+    )
+    if not ranked:
+        return ""
+    return chat.build_context([chunk for chunk, _score in ranked])
+
+
 def start_electrician_learning() -> bool:
     """Start one background learning pass; return False if already running."""
     global _ELECTRICIAN_LEARN_THREAD
@@ -599,13 +685,8 @@ def get_electrician_chat_history_entry(entry_id: str) -> dict | None:
     return None
 
 
-def random_electrician_qa() -> dict:
-    """Generate and save one random question across the learned library.
-
-    The question samples passages from up to three different books so the
-    aggregate Q&A mode is not tied to whichever NEETS module happens to be
-    first in the catalogue.
-    """
+def _electrician_sample_passages(limit: int = 3) -> list[str]:
+    """Return cleaned passages from up to ``limit`` different books."""
     chunks, _signature = electrician_all_chunks()
     if not chunks:
         raise RuntimeError(
@@ -629,13 +710,50 @@ def random_electrician_qa() -> dict:
             continue
         passages.append(text[:1800])
         books_seen.add(chunk.video_id)
-        if len(passages) >= 3:
+        if len(passages) >= limit:
             break
     if not passages:
         raise RuntimeError(
             "The learned electrician books do not have enough extractable "
             "text for a random question."
         )
+    return passages
+
+
+def start_electrician_case_study() -> dict:
+    """Write one simulated field case study grounded in the learned books.
+
+    prompts/electrician_university.prompt task.case_study: the Case Study
+    button presents a realistic electrical problem, then the local knowledge
+    model mentors the user through diagnosing and solving it. The case itself
+    is generated from passages across several books so it is not tied to one
+    NEETS module.
+    """
+    passages = _electrician_sample_passages(3)
+    prompt = ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT.format(
+        passages="\n\n".join(passages)
+    )
+    scenario = chat.generate_text(
+        prompt,
+        model=chat.ANSWER_MODEL,
+        temperature=0.75,
+        num_predict=480,
+    ).strip()
+    if not scenario:
+        raise RuntimeError(
+            "The local model did not return a case study. Try again."
+        )
+    return {"case_study": scenario}
+
+
+def random_electrician_qa() -> dict:
+    """Generate and save one random question across the learned library.
+
+    The question samples passages from up to three different books so the
+    aggregate Q&A mode is not tied to whichever NEETS module happens to be
+    first in the catalogue.
+    """
+    passages = _electrician_sample_passages(3)
     prompt = PDF_RANDOM_QA_PROMPT.format(
         title="Electrician University (all learned NEETS modules and NEC guide)",
         page="multiple",
@@ -701,20 +819,25 @@ __all__ = [
     "ELECTRICIAN_BOOKS",
     "ELECTRICIAN_BOOKS_DIR",
     "ELECTRICIAN_BOOKS_BY_NAME",
+    "ELECTRICIAN_CASE_STUDY_CHAT_NAME",
+    "ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT",
     "ELECTRICIAN_KNOWLEDGE_DIR",
     "ELECTRICIAN_LEARN_LOG",
     "ELECTRICIAN_ALL_CHAT_NAME",
     "electrician_all_chunks",
+    "electrician_case_study_context",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
     "append_electrician_chat_history",
     "delete_electrician_chat_history",
     "electrician_book_entries",
     "electrician_university_status",
     "ensure_electrician_books",
+    "get_electrician_case_study_state",
     "get_electrician_chat_history_entry",
     "get_electrician_chat_state",
     "learn_electrician_books",
     "load_electrician_chat_history",
     "random_electrician_qa",
+    "start_electrician_case_study",
     "start_electrician_learning",
 ]

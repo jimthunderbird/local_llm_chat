@@ -994,6 +994,131 @@ class HandlerBooksMixin:
             return
         self._send_json(result)
 
+    def _handle_electrician_case_study_start(self) -> None:
+        """Create one simulated electrician field case study."""
+        from .electrician_university import start_electrician_case_study
+
+        try:
+            result = start_electrician_case_study()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not create a case study: {exc}", 502
+            )
+            return
+        self._send_json(result)
+
+    def _handle_electrician_case_study_chat(
+        self,
+        case_study: str,
+        question: str,
+        reset: bool = False,
+    ) -> None:
+        """Stream an in-character mentoring reply for a case study turn.
+
+        prompts/electrician_university.prompt task.case_study: the local
+        knowledge model talks with the user like a mentor, guiding them to
+        apply the learned NEETS/NEC material to diagnose and solve a
+        simulated real-life electrical problem.
+        """
+        from .conversation import format_conversation
+        from .electrician_university import (
+            ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT,
+            electrician_case_study_context,
+            get_electrician_case_study_state,
+        )
+
+        try:
+            session = get_electrician_case_study_state()
+        except (RuntimeError, ValueError) as exc:
+            self._begin_sse()
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+            return
+
+        previous_state = self.state
+        self.state = session
+        try:
+            with session.lock:
+                scenario = str(case_study or "").strip()
+                if not scenario:
+                    self._begin_sse()
+                    try:
+                        self._sse(
+                            "error",
+                            {"message": "Missing case study text"},
+                        )
+                        self._sse("done", {})
+                    except ClientDisconnected:
+                        pass
+                    return
+                if (
+                    reset
+                    or getattr(session, "case_study_text", "") != scenario
+                ):
+                    session.reset_conversation()
+                    session.cache.clear()
+                    session.latest_answer = None
+                    session.latest_sources = []
+                    session.latest_benchmark = None
+                    session.case_study_text = scenario
+                history = format_conversation(session.conversation)
+                self._begin_sse()
+                try:
+                    context = electrician_case_study_context(
+                        f"{scenario}\n{question}", limit=8
+                    )
+                    prompt = ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT.format(
+                        case_study=scenario,
+                        history=history or "(The apprentice has not spoken yet.)",
+                        context=(
+                            context
+                            or "(No specific reference passage matched; "
+                            "rely on general electrical theory, safe work "
+                            "practices, and the NEC.)"
+                        ),
+                        question=question,
+                    )
+                    stats: dict = {}
+                    response = chat.stream_answer(
+                        prompt,
+                        model=chat.ANSWER_MODEL,
+                        metrics=stats,
+                        emit=lambda text: self._sse(
+                            "delta", {"text": text}
+                        ),
+                    )
+                    response = chat.strip_supporting_evidence(
+                        chat.strip_chunk_citations(response)
+                    )
+                    session.latest_answer = response
+                    session.latest_benchmark = stats
+                    session.record_turn(
+                        question,
+                        question,
+                        response,
+                        engine="electrician_case_study",
+                    )
+                    self._sse(
+                        "done",
+                        {
+                            "state": session.snapshot(),
+                            "benchmark": chat.format_benchmark_line(stats),
+                        },
+                    )
+                except ClientDisconnected:
+                    pass
+                except Exception as exc:
+                    try:
+                        self._sse("error", {"message": str(exc)})
+                        self._sse("done", {"state": session.snapshot()})
+                    except ClientDisconnected:
+                        pass
+        finally:
+            self.state = previous_state
+
     def _handle_electrician_chat(
         self,
         question: str,

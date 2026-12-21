@@ -2239,6 +2239,31 @@ class HandlerCoreMixin:
                 [str(entry_id) for entry_id in ids]
             )
             return
+        if parsed.path == "/api/electrician_case_study_start":
+            # prompts/electrician_university.prompt task.case_study: the Case
+            # Study button asks the model for one simulated field problem.
+            if self._read_json() is None:
+                return
+            self._handle_electrician_case_study_start()
+            return
+        if parsed.path == "/api/electrician_case_study_chat":
+            payload = self._read_json()
+            if payload is None:
+                return
+            question = str(payload.get("question") or "").strip()
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            case_study = str(payload.get("case_study") or "").strip()
+            if not case_study:
+                self._send_error_json("Missing case study", 400)
+                return
+            self._handle_electrician_case_study_chat(
+                case_study,
+                question,
+                reset=bool(payload.get("reset")),
+            )
+            return
         if parsed.path == "/api/electrician_chat":
             payload = self._read_json()
             if payload is None:
