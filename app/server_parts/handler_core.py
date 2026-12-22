@@ -2228,9 +2228,12 @@ class HandlerCoreMixin:
             payload = self._read_json()
             if payload is None:
                 return
-            question = str(payload.get("question") or "").strip()
-            context = str(payload.get("context") or "").strip()
-            paragraph = str(payload.get("paragraph") or "").strip()
+            question = payload.get("question")
+            context = payload.get("context")
+            paragraph = payload.get("paragraph")
+            question = question.strip() if isinstance(question, str) else ""
+            context = context.strip() if isinstance(context, str) else ""
+            paragraph = paragraph.strip() if isinstance(paragraph, str) else ""
             if not (context or paragraph):
                 self._send_error_json("Missing paragraph", 400)
                 return

@@ -34880,6 +34880,9 @@ function electricianChatLastWords(text, count = 400) {
 }
 
 function runElectricianLocalAnswer(question, context, paragraph, button) {
+  if (paragraph && paragraph.nodeType === 1) {
+    paragraph = String(paragraph.textContent || "").replace(/\s+/g, " ").trim();
+  }
   if (!String(context || "").trim()) context = paragraph;
   if (!String(context || "").trim()) {
     toast("Could not find the paragraph to answer.");
@@ -34971,7 +34974,7 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
     });
 }
 
-function electricianChatAttachLocalAnswerButton(message, paragraph, question, context) {
+function electricianChatAttachLocalAnswerButton(message, paragraphText, question, context) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "electrician-local-answer-btn";
@@ -34981,7 +34984,7 @@ function electricianChatAttachLocalAnswerButton(message, paragraph, question, co
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    runElectricianLocalAnswer(question, context, paragraph, button);
+    runElectricianLocalAnswer(question, context, paragraphText, button);
   });
   return button;
 }
@@ -35018,7 +35021,7 @@ function electricianChatAttachVideoReferences(message, body) {
     paragraph.appendChild(button);
     paragraph.appendChild(
       electricianChatAttachLocalAnswerButton(
-        message, paragraph, question, context
+        message, text, question, context
       )
     );
   }
