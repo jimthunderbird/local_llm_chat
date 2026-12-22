@@ -34769,12 +34769,12 @@ async function openElectricianVideoReferences(paragraph, context = "") {
   }
 }
 
-/* prompts/electrician_university.prompt task.local_instant_answer:
- * each paragraph's YouTube button gets a "Local Answer" companion. It finds
- * the question that produced this answer, takes the text ending at the
- * clicked paragraph (last 400 words), and streams qwen4:35b-a3b's reply into
- * a popup modal so the two answers can be compared side by side without
- * cluttering the conversation. */
+/* prompts/electrician_university.prompt task.better_local_answer (building
+ * on task.local_instant_answer): each paragraph's YouTube button gets a
+ * "Local Answer" companion. It sends the text ending at the clicked paragraph
+ * (last 400 words) and streams qwen4:35b-a3b's reply about the questions in
+ * that most current paragraph into a popup modal, so the two answers can be
+ * compared side by side without cluttering the conversation. */
 let electricianLocalAnswerController = null;
 let electricianLocalAnswerActiveButton = null;
 let electricianLocalAnswerToken = 0;
@@ -34802,7 +34802,7 @@ function electricianLocalAnswerUpdateMeta() {
   if (!electricianLocalAnswerMetaEl) return;
   const words = electricianLocalAnswerContextWords || 400;
   electricianLocalAnswerMetaEl.textContent =
-    `${electricianLocalAnswerModel} · ending ${words} words as context`;
+    `${electricianLocalAnswerModel} · ending ${words} words · answers the current paragraph`;
 }
 
 function electricianLocalAnswerRender() {
@@ -34880,12 +34880,12 @@ function electricianChatLastWords(text, count = 400) {
 }
 
 function runElectricianLocalAnswer(question, context, paragraph, button) {
-  if (!question) {
-    toast("Could not find the question for this answer.");
+  if (!String(context || "").trim()) context = paragraph;
+  if (!String(context || "").trim()) {
+    toast("Could not find the paragraph to answer.");
     return;
   }
-  if (!String(context || "").trim()) context = paragraph;
-  if (!String(context || "").trim()) return;
+  if (!String(paragraph || "").trim()) paragraph = String(context || "");
   if (electricianLocalAnswerController) {
     electricianLocalAnswerController.abort();
     electricianLocalAnswerController = null;
@@ -34976,8 +34976,8 @@ function electricianChatAttachLocalAnswerButton(message, paragraph, question, co
   button.type = "button";
   button.className = "electrician-local-answer-btn";
   button.innerHTML = '<svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M7 0 1 8h3l-1 6 6-8H6z" fill="currentColor"></path></svg><span>Local Answer</span>';
-  button.title = "Answer the question with qwen4:35b-a3b using the ending 400 words";
-  button.setAttribute("aria-label", "Answer locally with qwen4:35b-a3b");
+  button.title = "Answer the questions in this paragraph with qwen4:35b-a3b using the ending 400 words";
+  button.setAttribute("aria-label", "Answer this paragraph locally with qwen4:35b-a3b");
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();

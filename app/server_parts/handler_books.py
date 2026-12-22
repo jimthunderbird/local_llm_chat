@@ -1018,12 +1018,13 @@ class HandlerBooksMixin:
     def _handle_electrician_local_answer(
         self, question: str, context: str, paragraph: str = ""
     ) -> None:
-        """Stream a qwen4:35b-a3b answer from the trailing conversation.
+        """Stream a qwen4:35b-a3b answer about the current paragraph.
 
-        prompts/electrician_university.prompt task.local_instant_answer: the
-        "Local Answer" button next to each paragraph's YouTube icon re-asks
-        the current question with only the ending 400 words as context, so
-        the apprentice can compare the local model with the knowledge model.
+        prompts/electrician_university.prompt task.better_local_answer (which
+        builds on task.local_instant_answer): the "Local Answer" button next
+        to each paragraph's YouTube icon answers the questions in that most
+        current paragraph with only the ending 400 words as context, so the
+        apprentice can compare the local model with the knowledge model.
         """
         from .electrician_university import answer_electrician_locally
 

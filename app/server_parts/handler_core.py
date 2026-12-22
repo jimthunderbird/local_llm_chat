@@ -2221,20 +2221,23 @@ class HandlerCoreMixin:
             self._handle_electrician_learn_all()
             return
         if parsed.path == "/api/electrician_local_answer":
-            # prompts/electrician_university.prompt task.local_instant_answer:
-            # re-ask the current question with qwen4:35b-a3b using only the
-            # ending 400 words as context, streamed for side-by-side review.
+            # prompts/electrician_university.prompt task.better_local_answer:
+            # answer the questions in the most current paragraph with
+            # qwen4:35b-a3b using only the ending 400 words as context,
+            # streamed for side-by-side review.
             payload = self._read_json()
             if payload is None:
                 return
             question = str(payload.get("question") or "").strip()
-            if not question:
-                self._send_error_json("Missing question", 400)
+            context = str(payload.get("context") or "").strip()
+            paragraph = str(payload.get("paragraph") or "").strip()
+            if not (context or paragraph):
+                self._send_error_json("Missing paragraph", 400)
                 return
             self._handle_electrician_local_answer(
                 question,
-                str(payload.get("context") or ""),
-                str(payload.get("paragraph") or ""),
+                context,
+                paragraph,
             )
             return
         if parsed.path == "/api/electrician_random_qa":

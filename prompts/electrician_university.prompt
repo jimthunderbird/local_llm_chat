@@ -12,6 +12,12 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.better_local_answer (completed) {
+  reference task.local_instant_answer:
+  - when clicking on "Local Answer":
+    - use the current ending words - 400 words as context, try to give an answer to "questions in the most current paragraph" using knowledge_model.qwen4:35b-a3b
+}
+
 task.local_instant_answer (completed) {
   next to the youtube video icon, present a button with icon "Local Answer" {
     when clicked:

@@ -150,22 +150,29 @@ The apprentice's latest message is:
 Reply as the instructor. Guide the apprentice toward the next diagnostic or safety step instead of giving the whole solution. Acknowledge correct reasoning, correct unsafe or code-violating reasoning immediately, and ask one focused follow-up question at a time. When the apprentice is stuck, give a small hint. Keep the reply under 220 words unless they ask for a full debrief.
 """
 
-# prompts/electrician_university.prompt task.local_instant_answer: next to
-# each paragraph's YouTube button the Q&A modal can ask qwen4:35b-a3b to
-# answer the same question from only the last 400 words of the answer. That
-# keeps the comparison local and cheap while the cloud answer stays visible.
+# prompts/electrician_university.prompt task.local_instant_answer and
+# task.better_local_answer: next to each paragraph's YouTube button the Q&A
+# modal can ask qwen4:35b-a3b to answer the questions raised in the most
+# current paragraph, using only the last 400 words of the answer as context.
+# That keeps the comparison local and cheap while the cloud answer stays
+# visible.
 ELECTRICIAN_LOCAL_ANSWER_MODEL = "qwen4:35b-a3b"
 ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS = 400
 
-ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Answer the apprentice's question using the conversation context below. The context is only the final part of a longer answer, so it may be incomplete.
+ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
 <context>
 {context}
 </context>
 
-Question: {question}
+<most_current_paragraph>
+{paragraph}
+</most_current_paragraph>
 
-Give a clear, practical answer. If the context is not enough, say briefly what is missing and then give the best general answer you can from electrical theory, safe work practices, and the National Electrical Code. Do not mention that you are a local model.
+1. Identify the explicit and implicit questions in the most current paragraph.
+2. Answer those questions clearly and practically. If the paragraph raises no question, infer the question it is addressing and answer that.
+
+If the context is not enough, say briefly what is missing and then give the best general answer you can from electrical theory, safe work practices, and the National Electrical Code. Do not mention that you are a local model.
 
 Answer:
 """
@@ -1245,12 +1252,13 @@ def answer_electrician_locally(
     paragraph: str = "",
     emit=None,
 ) -> dict:
-    """Answer one question with qwen4:35b-a3b from the trailing 400 words.
+    """Answer the most current paragraph's questions from the trailing 400 words.
 
-    prompts/electrician_university.prompt task.local_instant_answer: the
-    "Local Answer" button sits next to every paragraph's YouTube button. It
-    sends the question plus the answer text ending at that paragraph, then
-    streams the local model's reply so the apprentice can compare it with the
+    prompts/electrician_university.prompt task.better_local_answer (which
+    builds on task.local_instant_answer): the "Local Answer" button sits next
+    to every paragraph's YouTube button. It sends the answer text ending at
+    that paragraph, then streams qwen4:35b-a3b's reply about the questions in
+    the most current paragraph so the apprentice can compare it with the
     knowledge model's answer already on screen.
     """
     question = " ".join(str(question or "").split())
@@ -1258,17 +1266,20 @@ def answer_electrician_locally(
     paragraph = " ".join(str(paragraph or "").split())
     if not context and paragraph:
         context = paragraph
-    if not question:
-        raise ValueError("Missing question")
     if not context:
         raise ValueError("Missing conversation context")
+    if not paragraph:
+        # The client normally sends the clicked paragraph explicitly. Fall
+        # back to the context itself so older clients still work.
+        paragraph = context
     # Keep only the trailing 400 words no matter what the client sent.
     words = context.split()
     if len(words) > ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:
         context = " ".join(words[-ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:])
     prompt = ELECTRICIAN_LOCAL_ANSWER_PROMPT.format(
         context=context,
-        question=question,
+        paragraph=paragraph,
+        question=question or paragraph,
     )
     stats: dict = {}
     answer = chat.stream_answer(
@@ -1284,6 +1295,7 @@ def answer_electrician_locally(
         "answer": answer,
         "model": ELECTRICIAN_LOCAL_ANSWER_MODEL,
         "context_words": len(context.split()),
+        "paragraph": paragraph,
         "benchmark": chat.format_benchmark_line(stats),
     }
 
