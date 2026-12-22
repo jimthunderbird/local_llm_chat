@@ -646,7 +646,17 @@ def _electrician_history_entry_id(entry: dict) -> str:
     existing = str(entry.get("id") or "").strip()
     if existing:
         return existing
-    raw = f"{entry.get('timestamp') or ''}\n{entry.get('question') or ''}"
+    # Saved case studies do not have a ``question`` field. Include the
+    # scenario so entries created before ids were persisted still get a
+    # stable, unique id instead of all hashing to the same empty value.
+    subject = (
+        entry.get("question")
+        or entry.get("case_study")
+        or entry.get("scenario")
+        or entry.get("case")
+        or ""
+    )
+    raw = f"{entry.get('timestamp') or ''}\n{subject}"
     return "electrician-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -808,17 +818,97 @@ def get_electrician_chat_history_entry(entry_id: str) -> dict | None:
     return None
 
 
+def _electrician_case_study_answer(value) -> str:
+    """Return text from a legacy turn/message answer value."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return str(
+            value.get("text") or value.get("content") or ""
+        ).strip()
+    if isinstance(value, list):
+        return "\n".join(
+            part for part in (
+                _electrician_case_study_answer(item) for item in value
+            ) if part
+        )
+    return str(value or "").strip()
+
+
 def _electrician_case_study_turns(entry: dict) -> list[dict]:
-    """Return the normalized conversation turns of one saved case study."""
-    turns = entry.get("turns")
-    if not isinstance(turns, list):
-        return []
+    """Return the normalized conversation turns of one saved case study.
+
+    Case studies saved by the first version of the feature use ``turns``.
+    Older/imported data may instead carry ``history``, a role/content
+    ``messages`` list, or a top-level ``question``/``answer`` pair with
+    ``follow_ups``. Accept all of them so an older case still opens with its
+    full mentor conversation instead of showing only the scenario.
+    """
+    raw_turns = entry.get("turns")
+    if not isinstance(raw_turns, list):
+        raw_turns = entry.get("history")
+    if not isinstance(raw_turns, list):
+        messages = entry.get("messages")
+        paired: list[dict] = []
+        if isinstance(messages, list):
+            pending_question = ""
+            for message in messages:
+                if not isinstance(message, dict):
+                    continue
+                role = str(message.get("role") or "").strip().lower()
+                text = _electrician_case_study_answer(
+                    message.get("content") or message.get("text")
+                )
+                if not text:
+                    continue
+                if role in {"user", "apprentice", "human"}:
+                    pending_question = " ".join(text.split())
+                elif pending_question:
+                    paired.append(
+                        {
+                            "question": pending_question,
+                            "answer": text,
+                            "timestamp": str(
+                                message.get("timestamp") or ""
+                            ),
+                        }
+                    )
+                    pending_question = ""
+        raw_turns = paired
+    if not isinstance(raw_turns, list):
+        raw_turns = []
+    if not raw_turns:
+        question = " ".join(
+            str(entry.get("question") or "").split()
+        )
+        if question:
+            raw_turns = [
+                {
+                    "question": question,
+                    "answer": entry.get("answer") or "",
+                    "timestamp": entry.get("timestamp") or "",
+                }
+            ]
+            follow_ups = entry.get("follow_ups")
+            if isinstance(follow_ups, list):
+                raw_turns.extend(follow_ups)
     items: list[dict] = []
-    for turn in turns:
+    for turn in raw_turns:
         if not isinstance(turn, dict):
             continue
-        question = " ".join(str(turn.get("question") or "").split())
-        answer = str(turn.get("answer") or "").strip()
+        question = " ".join(
+            str(
+                turn.get("question")
+                or turn.get("prompt")
+                or turn.get("user")
+                or ""
+            ).split()
+        )
+        answer = _electrician_case_study_answer(
+            turn.get("answer")
+            or turn.get("response")
+            or turn.get("assistant")
+        )
         if not question:
             continue
         items.append(
@@ -829,6 +919,23 @@ def _electrician_case_study_turns(entry: dict) -> list[dict]:
             }
         )
     return items
+
+
+def _electrician_case_study_category(entry: dict) -> str:
+    """Return a valid saved category, defaulting old entries sanely."""
+    category = str(
+        entry.get("category") or entry.get("case_category") or ""
+    ).strip()
+    if category in {
+        item["name"] for item in ELECTRICIAN_CASE_STUDY_CATEGORIES
+    }:
+        return category
+    return ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY
+
+
+def _electrician_case_study_model(entry: dict) -> str:
+    """Return the saved knowledge model, defaulting old entries to cloud."""
+    return resolve_electrician_knowledge_model(entry.get("model") or "")
 
 
 def load_electrician_case_study_history() -> list[dict]:
@@ -845,13 +952,20 @@ def load_electrician_case_study_history() -> list[dict]:
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        case_study = str(entry.get("case_study") or "").strip()
+        case_study = str(
+            entry.get("case_study")
+            or entry.get("scenario")
+            or entry.get("case")
+            or ""
+        ).strip()
         if not case_study:
             continue
         items.append(
             {
                 "id": _electrician_history_entry_id(entry),
                 "case_study": case_study,
+                "category": _electrician_case_study_category(entry),
+                "model": _electrician_case_study_model(entry),
                 "timestamp": str(entry.get("timestamp") or ""),
                 "updated_at": str(entry.get("updated_at") or ""),
                 "turns": _electrician_case_study_turns(entry),
@@ -883,6 +997,8 @@ def append_electrician_case_study_history(
     answer: str,
     history_entry_id: str = "",
     entry_id: str = "",
+    category: str = "",
+    model: str = "",
 ) -> list[dict]:
     """Append one mentor turn to a saved case study, or start a new one."""
     case_study = str(case_study or "").strip()
@@ -890,6 +1006,16 @@ def append_electrician_case_study_history(
     answer = str(answer or "").strip()
     if not case_study or not question or not answer:
         return load_electrician_case_study_history()
+    selected_category = (
+        _electrician_case_study_category({"category": category})
+        if str(category or "").strip()
+        else ""
+    )
+    selected_model = (
+        resolve_electrician_knowledge_model(model)
+        if str(model or "").strip()
+        else ""
+    )
     items = load_electrician_case_study_history()
     target_id = str(history_entry_id or "").strip()
     if target_id:
@@ -910,6 +1036,10 @@ def append_electrician_case_study_history(
             )
             entry["turns"] = turns
             entry["case_study"] = case_study
+            if selected_category:
+                entry["category"] = selected_category
+            if selected_model:
+                entry["model"] = selected_model
             entry["updated_at"] = datetime.now(timezone.utc).isoformat(
                 timespec="seconds"
             )
@@ -922,6 +1052,10 @@ def append_electrician_case_study_history(
         {
             "id": new_id,
             "case_study": case_study,
+            "category": selected_category
+            or ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY,
+            "model": selected_model
+            or ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL,
             "timestamp": datetime.now(timezone.utc).isoformat(
                 timespec="seconds"
             ),

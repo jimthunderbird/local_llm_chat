@@ -33890,8 +33890,20 @@ function showElectricianCaseStudyHistoryThread(thread, index = -1) {
   }
   electricianCaseStudyHistoryAnchor = String(thread.id || "");
   electricianCaseStudyHistoryActiveIndex = index;
-  electricianCaseStudyText = String(thread.case_study || "");
+  electricianCaseStudyText = String(
+    thread.case_study || thread.scenario || thread.case || ""
+  );
   electricianCaseStudyFresh = false;
+  electricianChatMode = "case";
+  const savedCategory = String(thread.category || "").trim();
+  if (savedCategory) {
+    electricianCaseStudyCategory = savedCategory;
+  }
+  const savedModel = String(thread.model || "").trim();
+  if (savedModel) {
+    electricianCaseStudyModel = savedModel;
+  }
+  updateElectricianChatModeUi();
   electricianChatClearMessages();
   const scenarioMessage = electricianChatAppendAssistant();
   if (scenarioMessage) {
@@ -34353,6 +34365,7 @@ function sendElectricianCaseStudyMessage(question) {
       reset,
       history_entry_id: electricianCaseStudyHistoryAnchor,
       model: electricianCaseStudyModel,
+      category: electricianCaseStudyCategory,
     },
     {
       delta: (data) => {

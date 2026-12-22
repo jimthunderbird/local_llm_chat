@@ -1050,6 +1050,7 @@ class HandlerBooksMixin:
         reset: bool = False,
         history_entry_id: str = "",
         model: str = "",
+        category: str = "",
     ) -> None:
         """Stream an in-character mentoring reply for a case study turn.
 
@@ -1205,6 +1206,8 @@ class HandlerBooksMixin:
                                 response,
                                 history_entry_id=anchor,
                                 entry_id=new_entry_id,
+                                category=category,
+                                model=mentor_model,
                             )
                             self._sse(
                                 "electrician_case_study_history",

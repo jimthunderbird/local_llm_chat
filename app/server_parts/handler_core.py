@@ -2288,6 +2288,7 @@ class HandlerCoreMixin:
                     payload.get("history_entry_id") or ""
                 ).strip(),
                 model=str(payload.get("model") or "").strip(),
+                category=str(payload.get("category") or "").strip(),
             )
             return
         if parsed.path == "/api/electrician_chat":

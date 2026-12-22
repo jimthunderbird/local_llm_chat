@@ -12,6 +12,10 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.case_study_loading_issue (completed) {
+  when clicking on older cases, those cases are not loading in the case study model
+}
+
 task.model_selection (completed) {
   in the case study model, present a dropdown for the {knowledge_model}, default is mimo-v2.6-flash:cloud
 }
