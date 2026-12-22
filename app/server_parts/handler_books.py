@@ -1015,6 +1015,43 @@ class HandlerBooksMixin:
             return
         self._send_json({"removed": removed, "items": items})
 
+    def _handle_electrician_local_answer(
+        self, question: str, context: str, paragraph: str = ""
+    ) -> None:
+        """Stream a qwen4:35b-a3b answer from the trailing conversation.
+
+        prompts/electrician_university.prompt task.local_instant_answer: the
+        "Local Answer" button next to each paragraph's YouTube icon re-asks
+        the current question with only the ending 400 words as context, so
+        the apprentice can compare the local model with the knowledge model.
+        """
+        from .electrician_university import answer_electrician_locally
+
+        self._begin_sse()
+        try:
+            result = answer_electrician_locally(
+                question,
+                context,
+                paragraph,
+                emit=lambda text: self._sse("delta", {"text": text}),
+            )
+            self._sse(
+                "done",
+                {
+                    "model": result.get("model"),
+                    "context_words": result.get("context_words"),
+                    "benchmark": result.get("benchmark"),
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
     def _handle_electrician_random_qa(self) -> None:
         """Generate one random question across all learned electrician books."""
         from .electrician_university import random_electrician_qa

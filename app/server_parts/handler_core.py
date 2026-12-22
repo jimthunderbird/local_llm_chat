@@ -2220,6 +2220,23 @@ class HandlerCoreMixin:
                 return
             self._handle_electrician_learn_all()
             return
+        if parsed.path == "/api/electrician_local_answer":
+            # prompts/electrician_university.prompt task.local_instant_answer:
+            # re-ask the current question with qwen4:35b-a3b using only the
+            # ending 400 words as context, streamed for side-by-side review.
+            payload = self._read_json()
+            if payload is None:
+                return
+            question = str(payload.get("question") or "").strip()
+            if not question:
+                self._send_error_json("Missing question", 400)
+                return
+            self._handle_electrician_local_answer(
+                question,
+                str(payload.get("context") or ""),
+                str(payload.get("paragraph") or ""),
+            )
+            return
         if parsed.path == "/api/electrician_random_qa":
             # prompts/electrician_university.prompt: the Learn modal can
             # present a random question drawn from all learned books.

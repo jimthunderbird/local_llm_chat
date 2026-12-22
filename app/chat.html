@@ -7753,6 +7753,44 @@
     border-color: var(--accent-2);
     color: #fff;
   }
+  .electrician-local-answer-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 18px;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid #4a3a1c;
+    border-radius: 4px;
+    background: #241c0e;
+    color: #f0c674;
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1;
+    vertical-align: middle;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .electrician-local-answer-btn svg {
+    display: block;
+    width: 9px;
+    height: 11px;
+  }
+  .electrician-local-answer-btn:hover:not(:disabled) {
+    border-color: #f0c674;
+    color: #fff;
+  }
+  .electrician-local-answer-btn:disabled {
+    opacity: .55;
+    cursor: wait;
+  }
+  .electrician-local-answer-label {
+    margin-bottom: 6px;
+    color: #f0c674;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .02em;
+  }
   #electrician-video-panel {
     position: fixed;
     inset: 0;
@@ -34356,6 +34394,12 @@ function electricianChatRenderMessage(message) {
   message.renderDeferred = false;
   message.el.classList.toggle("is-streaming", Boolean(message.streaming));
   message.el.textContent = "";
+  if (message.localAnswer) {
+    const label = document.createElement("div");
+    label.className = "electrician-local-answer-label";
+    label.textContent = `Local Answer · ${message.localModel || "qwen4:35b-a3b"}`;
+    message.el.appendChild(label);
+  }
   if (message.text) {
     const body = document.createElement("div");
     body.className = "markdown";
@@ -34364,8 +34408,9 @@ function electricianChatRenderMessage(message) {
     message.el.appendChild(body);
     // prompts/electrician_university.prompt task.you_video_instant_reference_button:
     // add the YouTube logo to each paragraph once the answer is finished (not
-    // while streaming, so the icon never jumps between renders).
-    if (!message.streaming) {
+    // while streaming, so the icon never jumps between renders). The local
+    // comparison answer never gets these buttons, so it cannot recurse.
+    if (!message.streaming && !message.localAnswer) {
       electricianChatAttachVideoReferences(message, body);
     }
   }
@@ -34641,15 +34686,161 @@ async function openElectricianVideoReferences(paragraph, context = "") {
   }
 }
 
+/* prompts/electrician_university.prompt task.local_instant_answer:
+ * each paragraph's YouTube button gets a "Local Answer" companion. It finds
+ * the question that produced this answer, takes the text ending at the
+ * clicked paragraph (last 400 words), and streams qwen4:35b-a3b's reply as
+ * another assistant message so the two answers can be compared. */
+let electricianLocalAnswerController = null;
+
+function electricianChatPreviousQuestion(message) {
+  let node = message?.el?.previousElementSibling;
+  while (node) {
+    if (node.classList?.contains("user")) {
+      return String(node.textContent || "").trim();
+    }
+    node = node.previousElementSibling;
+  }
+  const users = electricianChatMessagesEl?.querySelectorAll(
+    ".video-chat-msg.user"
+  );
+  return users?.length
+    ? String(users[users.length - 1].textContent || "").trim()
+    : "";
+}
+
+function electricianChatLastWords(text, count = 400) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  return words.length > count
+    ? words.slice(-count).join(" ")
+    : words.join(" ");
+}
+
+function runElectricianLocalAnswer(question, context, paragraph, button) {
+  if (!question) {
+    toast("Could not find the question for this answer.");
+    return;
+  }
+  if (!String(context || "").trim()) context = paragraph;
+  if (!String(context || "").trim()) return;
+  if (electricianLocalAnswerController) {
+    electricianLocalAnswerController.abort();
+    electricianLocalAnswerController = null;
+  }
+  const controller = new AbortController();
+  electricianLocalAnswerController = controller;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Answering…";
+  }
+  electricianChatMessagesEl?.querySelector(".video-chat-empty")?.remove();
+  const message = {
+    el: document.createElement("div"),
+    text: "",
+    error: "",
+    thinking: true,
+    streaming: true,
+    renderPending: false,
+    localAnswer: true,
+    localModel: "qwen4:35b-a3b",
+  };
+  message.el.className = "video-chat-msg assistant";
+  message.el._electricianChatMessage = message;
+  electricianChatMessagesEl?.appendChild(message.el);
+  electricianChatRenderMessage(message);
+  electricianChatScrollToBottom();
+
+  const finish = () => {
+    message.thinking = false;
+    message.streaming = false;
+    electricianChatRenderMessage(message);
+    electricianChatScrollToBottom();
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Local Answer";
+    }
+    if (electricianLocalAnswerController === controller) {
+      electricianLocalAnswerController = null;
+    }
+  };
+
+  streamSSE(
+    "/api/electrician_local_answer",
+    { question, context, paragraph },
+    {
+      delta: (data) => {
+        if (controller.signal.aborted) return;
+        message.thinking = false;
+        message.text += String(data?.text || "");
+        scheduleElectricianChatRender(message);
+      },
+      reset: () => {
+        if (controller.signal.aborted) return;
+        message.text = "";
+        message.error = "";
+        scheduleElectricianChatRender(message);
+      },
+      error: (data) => {
+        if (controller.signal.aborted) return;
+        message.thinking = false;
+        message.error = data?.message || "Unknown server error.";
+      },
+      done: (data) => {
+        if (controller.signal.aborted) return;
+        if (data?.model) message.localModel = String(data.model);
+        finish();
+      },
+    },
+    controller.signal
+  )
+    .catch((error) => {
+      if (error?.name === "AbortError") return;
+      message.thinking = false;
+      message.error = error?.message || String(error);
+      finish();
+    })
+    .finally(() => {
+      if (controller.signal.aborted && message.streaming) {
+        message.thinking = false;
+        message.streaming = false;
+        electricianChatRenderMessage(message);
+      }
+    });
+}
+
+function electricianChatAttachLocalAnswerButton(message, paragraph, question, context) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "electrician-local-answer-btn";
+  button.innerHTML = '<svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M7 0 1 8h3l-1 6 6-8H6z" fill="currentColor"></path></svg><span>Local Answer</span>';
+  button.title = "Answer the question with qwen4:35b-a3b using the ending 400 words";
+  button.setAttribute("aria-label", "Answer locally with qwen4:35b-a3b");
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    runElectricianLocalAnswer(question, context, paragraph, button);
+  });
+  return button;
+}
+
 function electricianChatAttachVideoReferences(message, body) {
   if (!message || !body) return;
   const paragraphs = Array.from(body.children).filter(
     (child) => child.tagName === "P"
   );
-  for (const paragraph of paragraphs) {
+  const paragraphTexts = paragraphs.map((paragraph) =>
+    String(paragraph.textContent || "").replace(/\s+/g, " ").trim()
+  );
+  const question = electricianChatPreviousQuestion(message);
+  for (let index = 0; index < paragraphs.length; index += 1) {
+    const paragraph = paragraphs[index];
     if (paragraph.querySelector(".electrician-video-ref")) continue;
-    const text = String(paragraph.textContent || "").replace(/\s+/g, " ").trim();
+    const text = paragraphTexts[index];
     if (text.length < 24) continue;
+    const context = electricianChatLastWords(
+      paragraphTexts.slice(0, index + 1).join(" "),
+      400
+    );
     const button = document.createElement("button");
     button.type = "button";
     button.className = "electrician-video-ref";
@@ -34662,6 +34853,11 @@ function electricianChatAttachVideoReferences(message, body) {
       openElectricianVideoReferences(text, String(message.text || ""));
     });
     paragraph.appendChild(button);
+    paragraph.appendChild(
+      electricianChatAttachLocalAnswerButton(
+        message, paragraph, question, context
+      )
+    );
   }
 }
 

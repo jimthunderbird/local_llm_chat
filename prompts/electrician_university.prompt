@@ -12,6 +12,13 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.local_instant_answer (completed) {
+  next to the youtube video icon, present a button with icon "Local Answer" {
+    when clicked:
+    - use the current ending words - 400 words as context, try to give an answer to the question using knowledge_model.qwen4:35b-a3b, the answer should then be served as the ongoing conversation, this way we can compare the answer from the local model and the actual answer
+  }
+}
+
 task.select_text_an_question_and_answer (completed) {
   in the question and answer, pleasse allow me to highlight and select sentences and paragraphs!
 }

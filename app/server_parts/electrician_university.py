@@ -150,6 +150,27 @@ The apprentice's latest message is:
 Reply as the instructor. Guide the apprentice toward the next diagnostic or safety step instead of giving the whole solution. Acknowledge correct reasoning, correct unsafe or code-violating reasoning immediately, and ask one focused follow-up question at a time. When the apprentice is stuck, give a small hint. Keep the reply under 220 words unless they ask for a full debrief.
 """
 
+# prompts/electrician_university.prompt task.local_instant_answer: next to
+# each paragraph's YouTube button the Q&A modal can ask qwen4:35b-a3b to
+# answer the same question from only the last 400 words of the answer. That
+# keeps the comparison local and cheap while the cloud answer stays visible.
+ELECTRICIAN_LOCAL_ANSWER_MODEL = "qwen4:35b-a3b"
+ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS = 400
+
+ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Answer the apprentice's question using the conversation context below. The context is only the final part of a longer answer, so it may be incomplete.
+
+<context>
+{context}
+</context>
+
+Question: {question}
+
+Give a clear, practical answer. If the context is not enough, say briefly what is missing and then give the best general answer you can from electrical theory, safe work practices, and the National Electrical Code. Do not mention that you are a local model.
+
+Answer:
+"""
+
+
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
 )
@@ -1218,6 +1239,55 @@ def start_electrician_case_study(
     }
 
 
+def answer_electrician_locally(
+    question: str,
+    context: str,
+    paragraph: str = "",
+    emit=None,
+) -> dict:
+    """Answer one question with qwen4:35b-a3b from the trailing 400 words.
+
+    prompts/electrician_university.prompt task.local_instant_answer: the
+    "Local Answer" button sits next to every paragraph's YouTube button. It
+    sends the question plus the answer text ending at that paragraph, then
+    streams the local model's reply so the apprentice can compare it with the
+    knowledge model's answer already on screen.
+    """
+    question = " ".join(str(question or "").split())
+    context = str(context or "").strip()
+    paragraph = " ".join(str(paragraph or "").split())
+    if not context and paragraph:
+        context = paragraph
+    if not question:
+        raise ValueError("Missing question")
+    if not context:
+        raise ValueError("Missing conversation context")
+    # Keep only the trailing 400 words no matter what the client sent.
+    words = context.split()
+    if len(words) > ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:
+        context = " ".join(words[-ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:])
+    prompt = ELECTRICIAN_LOCAL_ANSWER_PROMPT.format(
+        context=context,
+        question=question,
+    )
+    stats: dict = {}
+    answer = chat.stream_answer(
+        prompt,
+        model=ELECTRICIAN_LOCAL_ANSWER_MODEL,
+        metrics=stats,
+        emit=emit,
+    )
+    answer = chat.strip_supporting_evidence(
+        chat.strip_chunk_citations(answer or "")
+    ).strip()
+    return {
+        "answer": answer,
+        "model": ELECTRICIAN_LOCAL_ANSWER_MODEL,
+        "context_words": len(context.split()),
+        "benchmark": chat.format_benchmark_line(stats),
+    }
+
+
 def random_electrician_qa() -> dict:
     """Generate and save one random question across the learned library.
 
@@ -1300,8 +1370,11 @@ __all__ = [
     "electrician_all_chunks",
     "electrician_case_study_context",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
+    "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",
+    "ELECTRICIAN_LOCAL_ANSWER_MODEL",
     "append_electrician_case_study_history",
     "append_electrician_chat_history",
+    "answer_electrician_locally",
     "delete_electrician_case_study_history",
     "delete_electrician_chat_history",
     "electrician_book_entries",
