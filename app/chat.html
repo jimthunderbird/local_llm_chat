@@ -4139,6 +4139,10 @@
     padding: 20px;
   }
   #video-panel[hidden] { display: none; }
+  /* The electrician answer lives inside the shared chat modal (z-index 90),
+     so the player opened from a paragraph's video button must sit above it.
+     The dictionary popup (z-index 100) still stays on top. */
+  #video-panel.is-over-chat-modal { z-index: 99; }
   .video-modal-card {
     width: min(1120px, 100%);
     max-height: 88vh;
@@ -26912,8 +26916,11 @@ async function refreshVideoAction(item) {
   }
 }
 
-function openVideoModal(item, mode = "play", playlistEntry = null) {
-  closeChatModal();
+function openVideoModal(item, mode = "play", playlistEntry = null, options = {}) {
+  // Opening the player from a paragraph inside an in-modal chat (for example
+  // Electrician University) must keep that chat alive underneath. The usual
+  // callers still dismiss any chat modal first.
+  if (!options.keepChatModal) closeChatModal();
   if (!item?.id) return;
   resetVideoSummary();
   resetVideoAction();
@@ -26940,6 +26947,10 @@ function openVideoModal(item, mode = "play", playlistEntry = null) {
   videoIframeEl.src = videoEmbedUrl(item.id, mode === "play");
   videoSummaryEl.hidden = true;
   videoPanelEl.hidden = false;
+  videoPanelEl.classList.toggle(
+    "is-over-chat-modal",
+    Boolean(options.overChatModal)
+  );
   updateVideoNav();
   refreshVideoAction(item);
   if (videoRealtime.enabled) {
@@ -26990,7 +27001,13 @@ videoNextEl.addEventListener("click", (event) => {
 });
 
 function closeVideoModal() {
-  closeChatModal();
+  // When the player was opened on top of an in-modal chat (Electrician
+  // University), closing it must return to that chat instead of discarding
+  // the conversation underneath.
+  const keepChatModal = videoPanelEl.classList.contains(
+    "is-over-chat-modal"
+  );
+  if (!keepChatModal) closeChatModal();
   resetVideoSummary();
   resetVideoAction();
   resetVideoChat();
@@ -27001,6 +27018,7 @@ function closeVideoModal() {
   videoPlaylistEntry = null;
   if (videoNavEl) videoNavEl.hidden = true;
   videoPanelEl.hidden = true;
+  videoPanelEl.classList.remove("is-over-chat-modal");
   videoIframeEl.src = "about:blank";
   videoSummaryEl.hidden = true;
 }
@@ -34464,6 +34482,27 @@ function renderElectricianVideoReferences(data) {
   electricianVideoBodyEl.appendChild(cards);
 }
 
+function openElectricianVideoPlayer(data) {
+  const items = normalizeVideoItems(data?.items);
+  if (!items.length) {
+    // Keep the small popup so the "no related videos" message is visible.
+    renderElectricianVideoReferences(data);
+    return;
+  }
+  closeElectricianVideoReferences();
+  const playlist = {
+    videos: items.slice(0, 3),
+    keyword: String(data?.phrase || data?.keyword || "").trim(),
+  };
+  // Reuse the /youtube search player modal: embedded playback, maximize,
+  // prev/next across the top three results, Bookmark, Summary, realtime
+  // transcript, Learn/Relearn and Chat about this video.
+  openVideoModal(items[0], "play", playlist, {
+    keepChatModal: true,
+    overChatModal: true,
+  });
+}
+
 async function openElectricianVideoReferences(paragraph, context = "") {
   if (!electricianVideoPanelEl) return;
   const key = electricianVideoReferenceKey(paragraph);
@@ -34484,7 +34523,7 @@ async function openElectricianVideoReferences(paragraph, context = "") {
   }
   const cached = ELECTRICIAN_VIDEO_REFERENCE_CACHE.get(key);
   if (cached) {
-    renderElectricianVideoReferences(cached);
+    openElectricianVideoPlayer(cached);
     return;
   }
   const token = ++electricianVideoReferenceToken;
@@ -34513,7 +34552,7 @@ async function openElectricianVideoReferences(paragraph, context = "") {
     }
     if (token !== electricianVideoReferenceToken) return;
     ELECTRICIAN_VIDEO_REFERENCE_CACHE.set(key, data);
-    renderElectricianVideoReferences(data);
+    openElectricianVideoPlayer(data);
   } catch (error) {
     if (token !== electricianVideoReferenceToken) return;
     if (error?.name === "AbortError") return;
@@ -35082,6 +35121,14 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     closeElectricianVideoReferences();
+    return;
+  }
+  if (videoPanelEl && !videoPanelEl.hidden) {
+    // A player opened from an in-modal chat sits above the chat modal, so
+    // Escape must close the player first instead of the chat underneath.
+    event.preventDefault();
+    event.stopPropagation();
+    closeVideoModal();
     return;
   }
   if (repoContextModalEl && repoContextModalEl.hidden === false) {

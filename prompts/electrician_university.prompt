@@ -12,6 +12,11 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.video_modal_and_caption (completed) {
+  reference task.you_video_instant_reference_button:
+  - when clicking on the video button, we should open up the video playing modal with features that are on /youtube search <keyword> video popup modal
+}
+
 task.you_video_instant_reference_button (completed) {
   reference task.you_video_instant_reference:
   we should see a youtube video logo next to each paragraph!
