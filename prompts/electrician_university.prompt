@@ -7,7 +7,14 @@ pdf_books {
 books_directory: {directory_of_this_prompt}/../.chat/electrician_university/books/
 knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/knowlege/
 
-knowledge_model: qwen4:35b-a3b
+knowledge_model {
+  mimo-v2.6-flash:cloud (default)
+  qwen4:35b-a3b
+}
+
+task.model_selection (completed) {
+  in the case study model, present a dropdown for the {knowledge_model}, default is mimo-v2.6-flash:cloud
+}
 
 task.no_auto_new_question (completed) {
   when the case study modal is open, do not automatically generate a new case, only when user click on the "New Casestudy" button then the new case will be created  

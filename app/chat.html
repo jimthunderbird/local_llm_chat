@@ -7692,7 +7692,8 @@
     font-size: 11.5px;
   }
   .electrician-case-category[hidden] { display: none; }
-  #electrician-chat-case-category {
+  #electrician-chat-case-category,
+  #electrician-chat-case-model {
     border: 1px solid #30465d;
     background: #142334;
     color: var(--text);
@@ -7702,10 +7703,12 @@
     font-size: 11.5px;
     cursor: pointer;
   }
-  #electrician-chat-case-category:hover:not(:disabled) {
+  #electrician-chat-case-category:hover:not(:disabled),
+  #electrician-chat-case-model:hover:not(:disabled) {
     border-color: var(--accent-2);
   }
-  #electrician-chat-case-category:disabled { opacity: .6; cursor: wait; }
+  #electrician-chat-case-category:disabled,
+  #electrician-chat-case-model:disabled { opacity: .6; cursor: wait; }
   .electrician-chat-random-note { color: var(--dim); font-size: 11px; }
   .electrician-qa-reveal {
     align-self: flex-start;
@@ -8526,6 +8529,14 @@
         <option value="Non-Residential Lighting">Non-Residential Lighting</option>
       </select>
     </label>
+    <label id="electrician-chat-case-model-wrap" class="electrician-case-category" hidden>
+      Case study model
+      <select id="electrician-chat-case-model"
+              title="Choose the knowledge model that mentors the case study">
+        <option value="mimo-v2.6-flash:cloud">mimo-v2.6-flash:cloud (cloud, default)</option>
+        <option value="qwen4:35b-a3b">qwen4:35b-a3b (local)</option>
+      </select>
+    </label>
     <button id="electrician-chat-random" type="button"
             title="Ask a question about a random passage from any learned electrician book">Ask me a random question</button>
     <span id="electrician-chat-random-note" class="electrician-chat-random-note" hidden></span>
@@ -9170,6 +9181,8 @@ const electricianCaseStudyCategoryWrapEl = $(
   "#electrician-chat-case-category-wrap"
 );
 const electricianCaseStudyCategoryEl = $("#electrician-chat-case-category");
+const electricianCaseStudyModelWrapEl = $("#electrician-chat-case-model-wrap");
+const electricianCaseStudyModelEl = $("#electrician-chat-case-model");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -33349,6 +33362,7 @@ let electricianChatMode = "learn";
 let electricianCaseStudyText = "";
 let electricianCaseStudyFresh = true;
 let electricianCaseStudyCategory = "General Electrician";
+let electricianCaseStudyModel = "mimo-v2.6-flash:cloud";
 let electricianChatHistoryAnchor = "";
 let electricianChatHistoryItems = [];
 let electricianChatHistorySelectedIds = new Set();
@@ -34027,9 +34041,16 @@ function updateElectricianChatModeUi() {
   if (electricianCaseStudyCategoryWrapEl) {
     electricianCaseStudyCategoryWrapEl.hidden = !caseMode;
   }
+  if (electricianCaseStudyModelWrapEl) {
+    electricianCaseStudyModelWrapEl.hidden = !caseMode;
+  }
   if (electricianCaseStudyCategoryEl) {
     electricianCaseStudyCategoryEl.value = electricianCaseStudyCategory;
     electricianCaseStudyCategoryEl.disabled = electricianChatBusy;
+  }
+  if (electricianCaseStudyModelEl) {
+    electricianCaseStudyModelEl.value = electricianCaseStudyModel;
+    electricianCaseStudyModelEl.disabled = electricianChatBusy;
   }
   if (electricianChatRandomEl) {
     electricianChatRandomEl.textContent = caseMode
@@ -34150,6 +34171,7 @@ function resetElectricianChat() {
   electricianChatMode = "learn";
   electricianCaseStudyText = "";
   electricianCaseStudyFresh = true;
+  electricianCaseStudyModel = "mimo-v2.6-flash:cloud";
   resetElectricianChatHistoryState();
   if (electricianChatSendEl) electricianChatSendEl.disabled = false;
   if (electricianChatInputEl) electricianChatInputEl.value = "";
@@ -34228,6 +34250,9 @@ async function startElectricianCaseStudy() {
   if (electricianCaseStudyCategoryEl) {
     electricianCaseStudyCategoryEl.disabled = true;
   }
+  if (electricianCaseStudyModelEl) {
+    electricianCaseStudyModelEl.disabled = true;
+  }
   if (electricianChatRandomNoteEl) {
     electricianChatRandomNoteEl.hidden = false;
     electricianChatRandomNoteEl.textContent =
@@ -34238,7 +34263,10 @@ async function startElectricianCaseStudy() {
     const response = await fetch("/api/electrician_case_study_start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ category: electricianCaseStudyCategory }),
+      body: JSON.stringify({
+        category: electricianCaseStudyCategory,
+        model: electricianCaseStudyModel,
+      }),
     });
     let data = {};
     try { data = await response.json(); } catch { /* use status */ }
@@ -34252,6 +34280,12 @@ async function startElectricianCaseStudy() {
       electricianCaseStudyCategory = String(data.category);
       if (electricianCaseStudyCategoryEl) {
         electricianCaseStudyCategoryEl.value = electricianCaseStudyCategory;
+      }
+    }
+    if (data?.model) {
+      electricianCaseStudyModel = String(data.model);
+      if (electricianCaseStudyModelEl) {
+        electricianCaseStudyModelEl.value = electricianCaseStudyModel;
       }
     }
     electricianCaseStudyText = scenario;
@@ -34286,6 +34320,9 @@ async function startElectricianCaseStudy() {
     if (electricianCaseStudyCategoryEl) {
       electricianCaseStudyCategoryEl.disabled = false;
     }
+    if (electricianCaseStudyModelEl) {
+      electricianCaseStudyModelEl.disabled = false;
+    }
     electricianChatInputEl?.focus({ preventScroll: true });
   }
 }
@@ -34315,6 +34352,7 @@ function sendElectricianCaseStudyMessage(question) {
       case_study: electricianCaseStudyText,
       reset,
       history_entry_id: electricianCaseStudyHistoryAnchor,
+      model: electricianCaseStudyModel,
     },
     {
       delta: (data) => {
@@ -34485,6 +34523,17 @@ electricianCaseStudyCategoryEl?.addEventListener("change", () => {
     electricianChatRandomNoteEl.textContent =
       `${electricianCaseStudyCategory} selected. Click New Case Study to `
       + "create a case in this category.";
+  }
+});
+electricianCaseStudyModelEl?.addEventListener("change", () => {
+  electricianCaseStudyModel = String(
+    electricianCaseStudyModelEl.value || "mimo-v2.6-flash:cloud"
+  );
+  if (electricianChatMode !== "case" || electricianChatBusy) return;
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      `${electricianCaseStudyModel} selected for this case study.`;
   }
 });
 electricianChatInputEl?.addEventListener("keydown", (event) => {

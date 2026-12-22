@@ -93,6 +93,25 @@ ELECTRICIAN_CASE_STUDY_CATEGORIES = [
 ]
 ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY = "General Electrician"
 
+# prompts/electrician_university.prompt knowledge_model: the Case Study modal
+# lets the user choose which knowledge model mentors the apprentice. The
+# cloud model is the default because it follows guided tutoring instructions
+# more reliably, while qwen4:35b-a3b keeps the whole session local.
+ELECTRICIAN_KNOWLEDGE_MODELS = (
+    "mimo-v2.6-flash:cloud",
+    "qwen4:35b-a3b",
+)
+ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL = "mimo-v2.6-flash:cloud"
+
+
+def resolve_electrician_knowledge_model(model: str = "") -> str:
+    """Return a supported case-study knowledge model, defaulting to cloud."""
+    wanted = " ".join(str(model or "").split())
+    if wanted in ELECTRICIAN_KNOWLEDGE_MODELS:
+        return wanted
+    return ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL
+
+
 ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT = """You are a master electrician and vocational instructor writing one realistic case study for an apprentice who is studying the NEETS modules and the National Electrical Code.
 
 Case study category: {category}
@@ -1011,18 +1030,22 @@ def _case_study_looks_complete(text: str) -> bool:
     return cleaned[-1] in ".?!\"')]}\u2019\u201d"
 
 
-def start_electrician_case_study(category: str = "") -> dict:
+def start_electrician_case_study(
+    category: str = "", model: str = ""
+) -> dict:
     """Write one simulated field case study grounded in the learned books.
 
     prompts/electrician_university.prompt task.case_study: the Case Study
-    button presents a realistic electrical problem, then the local knowledge
-    model mentors the user through diagnosing and solving it. The case itself
-    is generated from passages across several books so it is not tied to one
+    button presents a realistic electrical problem, then the knowledge model
+    mentors the user through diagnosing and solving it. The case itself is
+    generated from passages across several books so it is not tied to one
     NEETS module. task.case_study_category selects the kind of field work to
-    practice, and task.case_study_words_cutoff asks for a scenario that ends
-    on a complete sentence instead of being truncated by the token limit.
+    practice, task.case_study_words_cutoff asks for a scenario that ends on a
+    complete sentence instead of being truncated by the token limit, and
+    task.model_selection chooses which knowledge model writes the case.
     """
     selected = _resolve_case_study_category(category)
+    selected_model = resolve_electrician_knowledge_model(model)
     passages = _electrician_sample_passages(3)
     base_prompt = ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT.format(
         category=selected["name"],
@@ -1044,7 +1067,7 @@ def start_electrician_case_study(category: str = "") -> dict:
             )
         scenario = chat.generate_text(
             prompt,
-            model=chat.ANSWER_MODEL,
+            model=selected_model,
             temperature=0.75 if not attempt else 0.55,
             num_predict=1400 if not attempt else 1800,
         ).strip()
@@ -1054,7 +1077,11 @@ def start_electrician_case_study(category: str = "") -> dict:
         raise RuntimeError(
             "The local model did not return a case study. Try again."
         )
-    return {"case_study": scenario, "category": selected["name"]}
+    return {
+        "case_study": scenario,
+        "category": selected["name"],
+        "model": selected_model,
+    }
 
 
 def random_electrician_qa() -> dict:

@@ -1029,13 +1029,13 @@ class HandlerBooksMixin:
         self._send_json(result)
 
     def _handle_electrician_case_study_start(
-        self, category: str = ""
+        self, category: str = "", model: str = ""
     ) -> None:
         """Create one simulated electrician field case study."""
         from .electrician_university import start_electrician_case_study
 
         try:
-            result = start_electrician_case_study(category)
+            result = start_electrician_case_study(category, model)
         except (OSError, RuntimeError) as exc:
             self._send_error_json(
                 f"Could not create a case study: {exc}", 502
@@ -1049,13 +1049,15 @@ class HandlerBooksMixin:
         question: str,
         reset: bool = False,
         history_entry_id: str = "",
+        model: str = "",
     ) -> None:
         """Stream an in-character mentoring reply for a case study turn.
 
         prompts/electrician_university.prompt task.case_study: the local
         knowledge model talks with the user like a mentor, guiding them to
         apply the learned NEETS/NEC material to diagnose and solve a
-        simulated real-life electrical problem.
+        simulated real-life electrical problem. task.model_selection chooses
+        which knowledge model mentors the session.
         """
         from .conversation import format_conversation
         from .electrician_university import (
@@ -1064,7 +1066,10 @@ class HandlerBooksMixin:
             electrician_case_study_context,
             get_electrician_case_study_history_entry,
             get_electrician_case_study_state,
+            resolve_electrician_knowledge_model,
         )
+
+        mentor_model = resolve_electrician_knowledge_model(model)
 
         try:
             session = get_electrician_case_study_state()
@@ -1169,7 +1174,7 @@ class HandlerBooksMixin:
                     stats: dict = {}
                     response = chat.stream_answer(
                         prompt,
-                        model=chat.ANSWER_MODEL,
+                        model=mentor_model,
                         metrics=stats,
                         emit=lambda text: self._sse(
                             "delta", {"text": text}
@@ -1214,6 +1219,7 @@ class HandlerBooksMixin:
                         "done",
                         {
                             "history_entry_id": anchor or new_entry_id,
+                            "model": mentor_model,
                             "state": session.snapshot(),
                             "benchmark": chat.format_benchmark_line(stats),
                         },

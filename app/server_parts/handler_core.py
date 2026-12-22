@@ -2264,7 +2264,8 @@ class HandlerCoreMixin:
             if payload is None:
                 return
             self._handle_electrician_case_study_start(
-                str(payload.get("category") or "").strip()
+                str(payload.get("category") or "").strip(),
+                str(payload.get("model") or "").strip(),
             )
             return
         if parsed.path == "/api/electrician_case_study_chat":
@@ -2286,6 +2287,7 @@ class HandlerCoreMixin:
                 history_entry_id=str(
                     payload.get("history_entry_id") or ""
                 ).strip(),
+                model=str(payload.get("model") or "").strip(),
             )
             return
         if parsed.path == "/api/electrician_chat":
