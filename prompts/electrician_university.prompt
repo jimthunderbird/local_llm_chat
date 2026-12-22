@@ -12,6 +12,10 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.select_text_an_question_and_answer (completed) {
+  in the question and answer, pleasse allow me to highlight and select sentences and paragraphs!
+}
+
 task.video_modal_and_caption (completed) {
   reference task.you_video_instant_reference_button:
   - when clicking on the video button, we should open up the video playing modal with features that are on /youtube search <keyword> video popup modal

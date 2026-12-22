@@ -34288,8 +34288,72 @@ function electricianChatAppendAssistant() {
   return message;
 }
 
+/* prompts/electrician_university.prompt task.select_text_an_question_and_answer:
+ * the Q&A text is wrapped in clickable .word spans and is rebuilt on every
+ * streaming update, so a drag-select used to collapse before it could be
+ * highlighted. Pause rebuilds while the mouse is down and carry an active
+ * selection across the rebuilds that still happen, like the main output. */
+let electricianChatPointerDown = false;
+let electricianChatSelectionFlushTimer = null;
+
+function electricianChatSelectionOffsets(root) {
+  const sel = window.getSelection();
+  if (!root || !sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (
+    !root.contains(range.startContainer)
+    || !root.contains(range.endContainer)
+  ) return null;
+  const pre = document.createRange();
+  pre.selectNodeContents(root);
+  pre.setEnd(range.startContainer, range.startOffset);
+  const start = pre.toString().length;
+  pre.setEnd(range.endContainer, range.endOffset);
+  const end = pre.toString().length;
+  if (end <= start) return null;
+  return { start, end };
+}
+
+function electricianChatSelectionInMessages() {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+  const range = sel.getRangeAt(0);
+  const root = electricianChatMessagesEl;
+  return Boolean(
+    root
+    && root.contains(range.startContainer)
+    && root.contains(range.endContainer)
+    && String(sel).trim()
+  );
+}
+
+function flushDeferredElectricianChatRenders() {
+  if (!electricianChatMessagesEl || electricianChatPointerDown) return;
+  for (const el of electricianChatMessagesEl.querySelectorAll(
+    ".video-chat-msg.assistant"
+  )) {
+    const message = el._electricianChatMessage;
+    if (!message?.renderDeferred) continue;
+    electricianChatRenderMessage(message);
+  }
+}
+
 function electricianChatRenderMessage(message) {
   if (!message?.el) return;
+  // Never rebuild the DOM out from under an in-progress drag.
+  if (electricianChatPointerDown) {
+    message.renderDeferred = true;
+    return;
+  }
+  const savedSelection = electricianChatSelectionOffsets(message.el);
+  // A selection that spans messages cannot be restored, so leave the text
+  // alone until it is cleared. A selection inside this message is restored
+  // below after the rebuild.
+  if (electricianChatSelectionInMessages() && !savedSelection) {
+    message.renderDeferred = true;
+    return;
+  }
+  message.renderDeferred = false;
   message.el.classList.toggle("is-streaming", Boolean(message.streaming));
   message.el.textContent = "";
   if (message.text) {
@@ -34316,6 +34380,11 @@ function electricianChatRenderMessage(message) {
     error.className = "video-chat-error";
     error.textContent = message.error;
     message.el.appendChild(error);
+  }
+  if (savedSelection) {
+    restoreSelectionOffsets(
+      message.el, savedSelection.start, savedSelection.end
+    );
   }
 }
 
@@ -34993,6 +35062,24 @@ electricianVideoPanelEl?.addEventListener("click", (event) => {
   if (event.target !== electricianVideoPanelEl) return;
   event.preventDefault();
   closeElectricianVideoReferences();
+});
+electricianChatMessagesEl?.addEventListener("mousedown", (event) => {
+  if (event.button !== 0) return;
+  electricianChatPointerDown = true;
+});
+window.addEventListener("mouseup", () => {
+  if (!electricianChatPointerDown) return;
+  electricianChatPointerDown = false;
+  flushDeferredElectricianChatRenders();
+});
+document.addEventListener("selectionchange", () => {
+  if (electricianChatPointerDown || !electricianChatMessagesEl) return;
+  window.clearTimeout(electricianChatSelectionFlushTimer);
+  electricianChatSelectionFlushTimer = window.setTimeout(() => {
+    if (!electricianChatSelectionInMessages()) {
+      flushDeferredElectricianChatRenders();
+    }
+  }, 80);
 });
 electricianChatMessagesEl?.addEventListener("click", (event) => {
   const wordEl = event.target.closest?.(".word");
