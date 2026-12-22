@@ -7791,6 +7791,70 @@
     font-size: 10.5px;
     letter-spacing: .02em;
   }
+  #electrician-local-answer-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 101;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 4vw;
+    background: rgba(2, 6, 10, .74);
+  }
+  #electrician-local-answer-panel[hidden] { display: none; }
+  .electrician-local-answer-dialog {
+    width: min(820px, 96vw);
+    max-height: 82vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #2b4056;
+    border-radius: 10px;
+    background: #0b141d;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+  }
+  .electrician-local-answer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #223344;
+    background: #0d1822;
+  }
+  .electrician-local-answer-title {
+    color: #f0c674;
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .electrician-local-answer-meta {
+    margin-top: 4px;
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .02em;
+    overflow-wrap: anywhere;
+  }
+  #electrician-local-answer-close {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  #electrician-local-answer-close:hover { color: var(--text); }
+  .electrician-local-answer-body {
+    flex: 1 1 auto;
+    padding: 12px 16px 18px;
+    overflow: auto;
+  }
+  .electrician-local-answer-status {
+    color: var(--dim);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .electrician-local-answer-status.is-error { color: var(--warn); }
   #electrician-video-panel {
     position: fixed;
     inset: 0;
@@ -8699,6 +8763,21 @@
   </div>
 </div>
 
+<div id="electrician-local-answer-panel" hidden>
+  <div class="electrician-local-answer-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="electrician-local-answer-title">
+    <div class="electrician-local-answer-head">
+      <div>
+        <div id="electrician-local-answer-title" class="electrician-local-answer-title">Local Answer</div>
+        <div id="electrician-local-answer-meta" class="electrician-local-answer-meta"></div>
+      </div>
+      <button id="electrician-local-answer-close" type="button"
+              title="Close (Esc)">×</button>
+    </div>
+    <div id="electrician-local-answer-body" class="electrician-local-answer-body"></div>
+  </div>
+</div>
+
 <div id="electrician-video-panel" hidden>
   <div class="electrician-video-dialog" role="dialog" aria-modal="true"
        aria-labelledby="electrician-video-title">
@@ -9346,6 +9425,10 @@ const electricianCaseStudyCategoryWrapEl = $(
 const electricianCaseStudyCategoryEl = $("#electrician-chat-case-category");
 const electricianCaseStudyModelWrapEl = $("#electrician-chat-case-model-wrap");
 const electricianCaseStudyModelEl = $("#electrician-chat-case-model");
+const electricianLocalAnswerPanelEl = $("#electrician-local-answer-panel");
+const electricianLocalAnswerMetaEl = $("#electrician-local-answer-meta");
+const electricianLocalAnswerBodyEl = $("#electrician-local-answer-body");
+const electricianLocalAnswerCloseEl = $("#electrician-local-answer-close");
 const electricianVideoPanelEl = $("#electrician-video-panel");
 const electricianVideoTitleEl = $("#electrician-video-title");
 const electricianVideoPhraseEl = $("#electrician-video-phrase");
@@ -34689,9 +34772,89 @@ async function openElectricianVideoReferences(paragraph, context = "") {
 /* prompts/electrician_university.prompt task.local_instant_answer:
  * each paragraph's YouTube button gets a "Local Answer" companion. It finds
  * the question that produced this answer, takes the text ending at the
- * clicked paragraph (last 400 words), and streams qwen4:35b-a3b's reply as
- * another assistant message so the two answers can be compared. */
+ * clicked paragraph (last 400 words), and streams qwen4:35b-a3b's reply into
+ * a popup modal so the two answers can be compared side by side without
+ * cluttering the conversation. */
 let electricianLocalAnswerController = null;
+let electricianLocalAnswerActiveButton = null;
+let electricianLocalAnswerToken = 0;
+let electricianLocalAnswerText = "";
+let electricianLocalAnswerError = "";
+let electricianLocalAnswerThinking = true;
+let electricianLocalAnswerModel = "qwen4:35b-a3b";
+let electricianLocalAnswerContextWords = 400;
+let electricianLocalAnswerRenderTimer = 0;
+
+function electricianLocalAnswerSetButton(button, busy) {
+  if (!button) return;
+  button.disabled = busy;
+  const label = button.querySelector("span");
+  if (label) label.textContent = busy ? "Answering…" : "Local Answer";
+}
+
+function restoreElectricianLocalAnswerButton(button) {
+  if (!button) return;
+  if (button.dataset) delete button.dataset.localAnswerToken;
+  electricianLocalAnswerSetButton(button, false);
+}
+
+function electricianLocalAnswerUpdateMeta() {
+  if (!electricianLocalAnswerMetaEl) return;
+  const words = electricianLocalAnswerContextWords || 400;
+  electricianLocalAnswerMetaEl.textContent =
+    `${electricianLocalAnswerModel} · ending ${words} words as context`;
+}
+
+function electricianLocalAnswerRender() {
+  const body = electricianLocalAnswerBodyEl;
+  if (!body) return;
+  body.textContent = "";
+  if (electricianLocalAnswerText) {
+    const answer = document.createElement("div");
+    answer.className = "markdown";
+    answer.dataset.clickable = "true";
+    answer.appendChild(
+      renderMarkdown(electricianLocalAnswerText, true, null, { highlight: true })
+    );
+    body.appendChild(answer);
+  }
+  if (electricianLocalAnswerThinking) {
+    const thinking = document.createElement("div");
+    thinking.className = "electrician-local-answer-status";
+    thinking.textContent = "thinking…";
+    body.appendChild(thinking);
+  }
+  if (electricianLocalAnswerError) {
+    const error = document.createElement("div");
+    error.className = "electrician-local-answer-status is-error";
+    error.textContent = electricianLocalAnswerError;
+    body.appendChild(error);
+  }
+  body.scrollTop = body.scrollHeight;
+}
+
+function scheduleElectricianLocalAnswerRender() {
+  if (electricianLocalAnswerRenderTimer) return;
+  electricianLocalAnswerRenderTimer = window.setTimeout(() => {
+    electricianLocalAnswerRenderTimer = 0;
+    electricianLocalAnswerRender();
+  }, 80);
+}
+
+function closeElectricianLocalAnswer() {
+  if (electricianLocalAnswerRenderTimer) {
+    window.clearTimeout(electricianLocalAnswerRenderTimer);
+    electricianLocalAnswerRenderTimer = 0;
+  }
+  electricianLocalAnswerToken += 1;
+  if (electricianLocalAnswerController) {
+    electricianLocalAnswerController.abort();
+    electricianLocalAnswerController = null;
+  }
+  restoreElectricianLocalAnswerButton(electricianLocalAnswerActiveButton);
+  electricianLocalAnswerActiveButton = null;
+  if (electricianLocalAnswerPanelEl) electricianLocalAnswerPanelEl.hidden = true;
+}
 
 function electricianChatPreviousQuestion(message) {
   let node = message?.el?.previousElementSibling;
@@ -34727,37 +34890,32 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
     electricianLocalAnswerController.abort();
     electricianLocalAnswerController = null;
   }
+  restoreElectricianLocalAnswerButton(electricianLocalAnswerActiveButton);
+  electricianLocalAnswerActiveButton = button || null;
+  electricianLocalAnswerToken += 1;
+  const token = electricianLocalAnswerToken;
   const controller = new AbortController();
   electricianLocalAnswerController = controller;
   if (button) {
-    button.disabled = true;
-    button.textContent = "Answering…";
+    button.dataset.localAnswerToken = String(token);
+    electricianLocalAnswerSetButton(button, true);
   }
-  electricianChatMessagesEl?.querySelector(".video-chat-empty")?.remove();
-  const message = {
-    el: document.createElement("div"),
-    text: "",
-    error: "",
-    thinking: true,
-    streaming: true,
-    renderPending: false,
-    localAnswer: true,
-    localModel: "qwen4:35b-a3b",
-  };
-  message.el.className = "video-chat-msg assistant";
-  message.el._electricianChatMessage = message;
-  electricianChatMessagesEl?.appendChild(message.el);
-  electricianChatRenderMessage(message);
-  electricianChatScrollToBottom();
+  electricianLocalAnswerText = "";
+  electricianLocalAnswerError = "";
+  electricianLocalAnswerThinking = true;
+  electricianLocalAnswerModel = "qwen4:35b-a3b";
+  electricianLocalAnswerContextWords = 400;
+  electricianLocalAnswerUpdateMeta();
+  if (electricianLocalAnswerPanelEl) electricianLocalAnswerPanelEl.hidden = false;
+  electricianLocalAnswerRender();
 
+  const isCurrent = () => token === electricianLocalAnswerToken;
   const finish = () => {
-    message.thinking = false;
-    message.streaming = false;
-    electricianChatRenderMessage(message);
-    electricianChatScrollToBottom();
-    if (button) {
-      button.disabled = false;
-      button.textContent = "Local Answer";
+    electricianLocalAnswerThinking = false;
+    electricianLocalAnswerUpdateMeta();
+    electricianLocalAnswerRender();
+    if (button && button.dataset.localAnswerToken === String(token)) {
+      restoreElectricianLocalAnswerButton(button);
     }
     if (electricianLocalAnswerController === controller) {
       electricianLocalAnswerController = null;
@@ -34769,25 +34927,30 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
     { question, context, paragraph },
     {
       delta: (data) => {
-        if (controller.signal.aborted) return;
-        message.thinking = false;
-        message.text += String(data?.text || "");
-        scheduleElectricianChatRender(message);
+        if (controller.signal.aborted || !isCurrent()) return;
+        electricianLocalAnswerThinking = false;
+        electricianLocalAnswerText += String(data?.text || "");
+        scheduleElectricianLocalAnswerRender();
       },
       reset: () => {
-        if (controller.signal.aborted) return;
-        message.text = "";
-        message.error = "";
-        scheduleElectricianChatRender(message);
+        if (controller.signal.aborted || !isCurrent()) return;
+        electricianLocalAnswerText = "";
+        electricianLocalAnswerError = "";
+        scheduleElectricianLocalAnswerRender();
       },
       error: (data) => {
-        if (controller.signal.aborted) return;
-        message.thinking = false;
-        message.error = data?.message || "Unknown server error.";
+        if (controller.signal.aborted || !isCurrent()) return;
+        electricianLocalAnswerThinking = false;
+        electricianLocalAnswerError =
+          data?.message || "Unknown server error.";
+        electricianLocalAnswerRender();
       },
       done: (data) => {
-        if (controller.signal.aborted) return;
-        if (data?.model) message.localModel = String(data.model);
+        if (controller.signal.aborted || !isCurrent()) return;
+        if (data?.model) electricianLocalAnswerModel = String(data.model);
+        if (Number(data?.context_words) > 0) {
+          electricianLocalAnswerContextWords = Number(data.context_words);
+        }
         finish();
       },
     },
@@ -34795,15 +34958,15 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
   )
     .catch((error) => {
       if (error?.name === "AbortError") return;
-      message.thinking = false;
-      message.error = error?.message || String(error);
+      if (!isCurrent()) return;
+      electricianLocalAnswerThinking = false;
+      electricianLocalAnswerError = error?.message || String(error);
       finish();
     })
     .finally(() => {
-      if (controller.signal.aborted && message.streaming) {
-        message.thinking = false;
-        message.streaming = false;
-        electricianChatRenderMessage(message);
+      if (isCurrent() && electricianLocalAnswerThinking) {
+        electricianLocalAnswerThinking = false;
+        electricianLocalAnswerRender();
       }
     });
 }
@@ -35249,6 +35412,16 @@ electricianChatCloseEl?.addEventListener("click", (event) => {
   resetElectricianChat();
   closeChatModal();
 });
+electricianLocalAnswerCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  closeElectricianLocalAnswer();
+});
+electricianLocalAnswerPanelEl?.addEventListener("click", (event) => {
+  if (event.target !== electricianLocalAnswerPanelEl) return;
+  event.preventDefault();
+  closeElectricianLocalAnswer();
+});
 electricianVideoCloseEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -35400,6 +35573,12 @@ chatModalEl?.addEventListener("click", (event) => {
 });
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (electricianLocalAnswerPanelEl && !electricianLocalAnswerPanelEl.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeElectricianLocalAnswer();
+    return;
+  }
   if (electricianVideoPanelEl && !electricianVideoPanelEl.hidden) {
     event.preventDefault();
     event.stopPropagation();

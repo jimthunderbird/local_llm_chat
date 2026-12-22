@@ -15,7 +15,7 @@ knowledge_model {
 task.local_instant_answer (completed) {
   next to the youtube video icon, present a button with icon "Local Answer" {
     when clicked:
-    - use the current ending words - 400 words as context, try to give an answer to the question using knowledge_model.qwen4:35b-a3b, the answer should then be served as the ongoing conversation, this way we can compare the answer from the local model and the actual answer
+    - use the current ending words - 400 words as context, try to give an answer to the question using knowledge_model.qwen4:35b-a3b, the answer should show up in a popup modal 
   }
 }
 
