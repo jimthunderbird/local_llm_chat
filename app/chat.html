@@ -34066,8 +34066,9 @@ function electricianChatClearMessages() {
   const empty = document.createElement("div");
   empty.className = "video-chat-empty";
   empty.textContent = electricianChatMode === "case"
-    ? "A simulated field problem will appear here. Talk through your "
-      + "diagnosis and the model will mentor you toward a safe solution."
+    ? "Select a saved case study from the sidebar, or click New Case Study "
+      + "to start a simulated field problem. Talk through your diagnosis and "
+      + "the model will mentor you toward a safe solution."
     : "Ask a question and the answer will use all learned NEETS modules and "
       + "the NEC guide.";
   electricianChatMessagesEl.appendChild(empty);
@@ -34197,12 +34198,11 @@ function openElectricianChat(status = null, options = {}) {
   if (mode === "case") {
     if (electricianChatNoteEl) {
       electricianChatNoteEl.textContent =
-        "A simulated field problem will be presented. Respond as the "
-        + "electrician on the job and the mentor will guide you.";
+        "Select a saved case study from the sidebar, or click New Case Study "
+        + "to create a new simulated field problem.";
       electricianChatNoteEl.hidden = false;
     }
     loadElectricianCaseStudyHistory();
-    startElectricianCaseStudy();
   } else {
     loadElectricianChatHistory();
   }
@@ -34480,7 +34480,12 @@ electricianCaseStudyCategoryEl?.addEventListener("change", () => {
     electricianCaseStudyCategoryEl.value || "General Electrician"
   );
   if (electricianChatMode !== "case" || electricianChatBusy) return;
-  startElectricianCaseStudy();
+  if (electricianChatRandomNoteEl) {
+    electricianChatRandomNoteEl.hidden = false;
+    electricianChatRandomNoteEl.textContent =
+      `${electricianCaseStudyCategory} selected. Click New Case Study to `
+      + "create a case in this category.";
+  }
 });
 electricianChatInputEl?.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;

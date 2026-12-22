@@ -9,6 +9,10 @@ knowledge_directory: {directory_of_this_prompt}/../.chat/electrician_university/
 
 knowledge_model: qwen4:35b-a3b
 
+task.no_auto_new_question (completed) {
+  when the case study modal is open, do not automatically generate a new case, only when user click on the "New Casestudy" button then the new case will be created  
+}
+
 task.case_study_history_load (completed) {
   the case history won't load because: Could not load saved case studies: " ".join is not a function
 }
