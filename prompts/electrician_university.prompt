@@ -12,6 +12,11 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.you_video_instant_reference_button (completed) {
+  reference task.you_video_instant_reference:
+  we should see a youtube video logo next to each paragraph!
+}
+
 task.you_video_instant_reference (completed) {
   for each paragraph in each answer, based on the context, use the knowledge model to come up with a good search phrase to search youtube and show top 3 videos on the related electrical concepts, the 3 videos should show up in a video popup with "Learn" button so we can learn the video
 }

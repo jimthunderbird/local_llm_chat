@@ -7740,6 +7740,11 @@
     vertical-align: middle;
     cursor: pointer;
   }
+  .electrician-video-ref svg {
+    display: block;
+    width: 15px;
+    height: 11px;
+  }
   .electrician-video-ref:hover {
     border-color: var(--accent-2);
     color: #fff;
@@ -22516,6 +22521,9 @@ function rustUniversityRenderMessage(message) {
     body.dataset.clickable = "true";
     body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
     message.el.appendChild(body);
+    // prompts/electrician_university.prompt task.you_video_instant_reference_button:
+    // add the YouTube logo to each paragraph once the answer is finished (not
+    // while streaming, so the icon never jumps between renders).
     if (!message.streaming) {
       electricianChatAttachVideoReferences(message, body);
     }
@@ -34272,6 +34280,12 @@ function electricianChatRenderMessage(message) {
     body.dataset.clickable = "true";
     body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
     message.el.appendChild(body);
+    // prompts/electrician_university.prompt task.you_video_instant_reference_button:
+    // add the YouTube logo to each paragraph once the answer is finished (not
+    // while streaming, so the icon never jumps between renders).
+    if (!message.streaming) {
+      electricianChatAttachVideoReferences(message, body);
+    }
   }
   if (message.thinking && !message.text && !message.error) {
     const thinking = document.createElement("div");
@@ -34531,7 +34545,7 @@ function electricianChatAttachVideoReferences(message, body) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "electrician-video-ref";
-    button.textContent = "▶";
+    button.innerHTML = '<svg viewBox="0 0 24 17" aria-hidden="true" focusable="false"><rect width="24" height="17" rx="4" fill="#ff0033"></rect><path d="M10 5.1v6.8l6-3.4z" fill="#fff"></path></svg>';
     button.title = "Find top YouTube videos for this paragraph";
     button.setAttribute("aria-label", "Find related YouTube videos");
     button.addEventListener("click", (event) => {
