@@ -2804,6 +2804,12 @@ class HandlerCoreMixin:
                 return
             self._send_json({"ok": True, "bookmark": entry})
             return
+        if parsed.path == "/api/electrician_video_references":
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_electrician_video_references(payload)
+            return
         if parsed.path == "/api/youtube_more":
             payload = self._read_json()
             if payload is None:

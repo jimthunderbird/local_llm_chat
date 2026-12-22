@@ -7722,6 +7722,107 @@
     cursor: pointer;
   }
   .electrician-qa-reveal:hover { border-color: var(--accent-2); color: #fff; }
+  .electrician-video-ref {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    margin-left: 6px;
+    padding: 0 4px;
+    border: 1px solid #30465d;
+    border-radius: 4px;
+    background: #142334;
+    color: var(--accent-2);
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1;
+    vertical-align: middle;
+    cursor: pointer;
+  }
+  .electrician-video-ref:hover {
+    border-color: var(--accent-2);
+    color: #fff;
+  }
+  #electrician-video-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 4vw;
+    background: rgba(2, 6, 10, .74);
+  }
+  #electrician-video-panel[hidden] { display: none; }
+  .electrician-video-dialog {
+    width: min(980px, 96vw);
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #2b4056;
+    border-radius: 10px;
+    background: #0b141d;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+  }
+  .electrician-video-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #223344;
+    background: #0d1822;
+  }
+  .electrician-video-title {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 14px;
+  }
+  .electrician-video-phrase {
+    margin-top: 4px;
+    color: var(--dim);
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  #electrician-video-close {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  #electrician-video-close:hover { color: var(--text); }
+  .electrician-video-body {
+    padding: 12px 14px 16px;
+    overflow: auto;
+  }
+  .electrician-video-status {
+    color: var(--dim);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .electrician-video-status.is-error { color: var(--warn); }
+  .electrician-video-card .video-thumb {
+    display: block;
+    text-decoration: none;
+  }
+  .electrician-video-card .video-title {
+    display: block;
+    color: #d7e5f2;
+    text-decoration: none;
+  }
+  .electrician-video-card .video-title:hover { color: #fff; }
+  .electrician-video-watch {
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 11px;
+    text-decoration: none;
+  }
+  .electrician-video-watch:hover { color: var(--accent-2); }
   #periodic-panel,
   #periodic-element-panel {
     position: fixed;
@@ -8551,6 +8652,21 @@
   </div>
 </div>
 
+<div id="electrician-video-panel" hidden>
+  <div class="electrician-video-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="electrician-video-title">
+    <div class="electrician-video-head">
+      <div>
+        <div id="electrician-video-title" class="electrician-video-title">Related electrical videos</div>
+        <div id="electrician-video-phrase" class="electrician-video-phrase"></div>
+      </div>
+      <button id="electrician-video-close" type="button"
+              title="Close (Esc)">×</button>
+    </div>
+    <div id="electrician-video-body" class="electrician-video-body"></div>
+  </div>
+</div>
+
 <div id="learn-git-repo-chat" class="video-chat" hidden>
   <div class="video-chat-head">
     <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
@@ -9183,6 +9299,11 @@ const electricianCaseStudyCategoryWrapEl = $(
 const electricianCaseStudyCategoryEl = $("#electrician-chat-case-category");
 const electricianCaseStudyModelWrapEl = $("#electrician-chat-case-model-wrap");
 const electricianCaseStudyModelEl = $("#electrician-chat-case-model");
+const electricianVideoPanelEl = $("#electrician-video-panel");
+const electricianVideoTitleEl = $("#electrician-video-title");
+const electricianVideoPhraseEl = $("#electrician-video-phrase");
+const electricianVideoBodyEl = $("#electrician-video-body");
+const electricianVideoCloseEl = $("#electrician-video-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -22395,6 +22516,9 @@ function rustUniversityRenderMessage(message) {
     body.dataset.clickable = "true";
     body.appendChild(renderMarkdown(message.text, true, null, { highlight: true }));
     message.el.appendChild(body);
+    if (!message.streaming) {
+      electricianChatAttachVideoReferences(message, body);
+    }
   }
   if (message.thinking && !message.text && !message.error) {
     const thinking = document.createElement("div");
@@ -34172,6 +34296,253 @@ function scheduleElectricianChatRender(message) {
   }, 55);
 }
 
+/* prompts/electrician_university.prompt task.you_video_instant_reference:
+ * every answer paragraph gets a small video button. Clicking it asks the
+ * knowledge model for a YouTube search phrase and shows the top three videos
+ * in a popup, each with the usual background Learn button. */
+const ELECTRICIAN_VIDEO_REFERENCE_CACHE = new Map();
+let electricianVideoReferenceController = null;
+let electricianVideoReferenceToken = 0;
+
+function closeElectricianVideoReferences() {
+  electricianVideoReferenceToken += 1;
+  if (electricianVideoReferenceController) {
+    electricianVideoReferenceController.abort();
+    electricianVideoReferenceController = null;
+  }
+  if (electricianVideoPanelEl) electricianVideoPanelEl.hidden = true;
+}
+
+function electricianVideoReferenceKey(paragraph) {
+  const model = electricianChatMode === "case"
+    ? electricianCaseStudyModel
+    : "default";
+  return `${model}\n${String(paragraph || "").trim()}`;
+}
+
+function electricianVideoCard(item) {
+  const card = document.createElement("div");
+  card.className = "video-card electrician-video-card";
+
+  const thumb = document.createElement("a");
+  thumb.className = "video-thumb";
+  thumb.href = item.url;
+  thumb.target = "_blank";
+  thumb.rel = "noopener noreferrer";
+  thumb.title = "Open this video on YouTube";
+  if (!item.noThumbnail) {
+    const image = document.createElement("img");
+    image.alt = item.title || "YouTube video thumbnail";
+    image.loading = "lazy";
+    image.referrerPolicy = "no-referrer";
+    const fallback = `https://i.ytimg.com/vi/${encodeURIComponent(item.id)}/mqdefault.jpg`;
+    image.src = item.thumbnail || fallback;
+    image.addEventListener("error", () => {
+      if (image.dataset.fallback === "1") {
+        image.hidden = true;
+        return;
+      }
+      image.dataset.fallback = "1";
+      image.src = fallback;
+    });
+    thumb.appendChild(image);
+  }
+  if (item.duration > 0) {
+    const duration = document.createElement("span");
+    duration.className = "video-duration";
+    duration.textContent = formatVideoDuration(item.duration);
+    thumb.appendChild(duration);
+  }
+  card.appendChild(thumb);
+
+  const meta = document.createElement("div");
+  meta.className = "video-meta";
+  const title = document.createElement("a");
+  title.className = "video-title";
+  title.href = item.url;
+  title.target = "_blank";
+  title.rel = "noopener noreferrer";
+  title.textContent = item.title || item.id;
+  meta.appendChild(title);
+  if (item.channel) {
+    const channel = document.createElement("div");
+    channel.className = "video-channel";
+    channel.textContent = item.channel;
+    meta.appendChild(channel);
+  }
+  const published = item.published || item.uploadDate || item.publishedText;
+  if (published) {
+    const date = document.createElement("div");
+    date.className = "video-date";
+    date.textContent = `Published ${published}`;
+    if (item.duration > 0) {
+      date.textContent += ` · ${formatVideoDuration(item.duration)}`;
+    }
+    meta.appendChild(date);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "video-actions";
+  const learnBtn = document.createElement("button");
+  learnBtn.type = "button";
+  learnBtn.className = "video-summary-btn video-learn-btn";
+  learnBtn.textContent = "Learn";
+  learnBtn.title = "Learn this video in the background";
+  learnBtn.dataset.videoLearnId = item.id;
+  updateVideoLearnButton(learnBtn, videoLearnState.get(item.id));
+  learnBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startVideoLearn(item);
+  });
+  actions.appendChild(learnBtn);
+  const watch = document.createElement("a");
+  watch.className = "electrician-video-watch";
+  watch.href = item.url;
+  watch.target = "_blank";
+  watch.rel = "noopener noreferrer";
+  watch.textContent = "Watch ↗";
+  actions.appendChild(watch);
+  meta.appendChild(actions);
+
+  const progress = document.createElement("div");
+  progress.className = "video-learn-progress";
+  progress.dataset.videoLearnId = item.id;
+  const track = document.createElement("div");
+  track.className = "video-learn-track";
+  const fill = document.createElement("div");
+  fill.className = "video-learn-fill";
+  track.appendChild(fill);
+  const label = document.createElement("div");
+  label.className = "video-learn-label";
+  progress.appendChild(track);
+  progress.appendChild(label);
+  applyVideoLearnUi(progress, videoLearnState.get(item.id));
+  meta.appendChild(progress);
+
+  card.appendChild(meta);
+  return card;
+}
+
+function renderElectricianVideoReferences(data) {
+  if (!electricianVideoBodyEl) return;
+  electricianVideoBodyEl.textContent = "";
+  const items = normalizeVideoItems(data?.items);
+  if (electricianVideoPhraseEl) {
+    const phrase = String(data?.phrase || data?.keyword || "").trim();
+    electricianVideoPhraseEl.textContent = phrase
+      ? `Search phrase: ${phrase}`
+      : "";
+  }
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "electrician-video-status";
+    empty.textContent =
+      "No related videos were found for this paragraph. Try another one.";
+    electricianVideoBodyEl.appendChild(empty);
+    return;
+  }
+  const cards = document.createElement("div");
+  cards.className = "video-cards";
+  for (const item of items.slice(0, 3)) {
+    cards.appendChild(electricianVideoCard(item));
+  }
+  electricianVideoBodyEl.appendChild(cards);
+}
+
+async function openElectricianVideoReferences(paragraph, context = "") {
+  if (!electricianVideoPanelEl) return;
+  const key = electricianVideoReferenceKey(paragraph);
+  electricianVideoPanelEl.hidden = false;
+  if (electricianVideoTitleEl) {
+    electricianVideoTitleEl.textContent = "Related electrical videos";
+  }
+  if (electricianVideoPhraseEl) {
+    electricianVideoPhraseEl.textContent = "Finding the best search phrase…";
+  }
+  if (electricianVideoBodyEl) {
+    electricianVideoBodyEl.textContent = "";
+    const status = document.createElement("div");
+    status.className = "electrician-video-status";
+    status.textContent =
+      "Asking the knowledge model for a search phrase, then checking YouTube…";
+    electricianVideoBodyEl.appendChild(status);
+  }
+  const cached = ELECTRICIAN_VIDEO_REFERENCE_CACHE.get(key);
+  if (cached) {
+    renderElectricianVideoReferences(cached);
+    return;
+  }
+  const token = ++electricianVideoReferenceToken;
+  if (electricianVideoReferenceController) {
+    electricianVideoReferenceController.abort();
+  }
+  const controller = new AbortController();
+  electricianVideoReferenceController = controller;
+  try {
+    const response = await fetch("/api/electrician_video_references", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        paragraph,
+        context,
+        model: electricianChatMode === "case"
+          ? electricianCaseStudyModel
+          : "",
+      }),
+      signal: controller.signal,
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (token !== electricianVideoReferenceToken) return;
+    ELECTRICIAN_VIDEO_REFERENCE_CACHE.set(key, data);
+    renderElectricianVideoReferences(data);
+  } catch (error) {
+    if (token !== electricianVideoReferenceToken) return;
+    if (error?.name === "AbortError") return;
+    if (electricianVideoBodyEl) {
+      electricianVideoBodyEl.textContent = "";
+      const status = document.createElement("div");
+      status.className = "electrician-video-status is-error";
+      status.textContent =
+        `Could not load related videos: ${error?.message || error}`;
+      electricianVideoBodyEl.appendChild(status);
+    }
+    if (electricianVideoPhraseEl) electricianVideoPhraseEl.textContent = "";
+  } finally {
+    if (token === electricianVideoReferenceToken) {
+      electricianVideoReferenceController = null;
+    }
+  }
+}
+
+function electricianChatAttachVideoReferences(message, body) {
+  if (!message || !body) return;
+  const paragraphs = Array.from(body.children).filter(
+    (child) => child.tagName === "P"
+  );
+  for (const paragraph of paragraphs) {
+    if (paragraph.querySelector(".electrician-video-ref")) continue;
+    const text = String(paragraph.textContent || "").replace(/\s+/g, " ").trim();
+    if (text.length < 24) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "electrician-video-ref";
+    button.textContent = "▶";
+    button.title = "Find top YouTube videos for this paragraph";
+    button.setAttribute("aria-label", "Find related YouTube videos");
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openElectricianVideoReferences(text, String(message.text || ""));
+    });
+    paragraph.appendChild(button);
+  }
+}
+
 function resetElectricianChat() {
   electricianChatGeneration += 1;
   if (electricianChatController) {
@@ -34560,6 +34931,16 @@ electricianChatCloseEl?.addEventListener("click", (event) => {
   resetElectricianChat();
   closeChatModal();
 });
+electricianVideoCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  closeElectricianVideoReferences();
+});
+electricianVideoPanelEl?.addEventListener("click", (event) => {
+  if (event.target !== electricianVideoPanelEl) return;
+  event.preventDefault();
+  closeElectricianVideoReferences();
+});
 electricianChatMessagesEl?.addEventListener("click", (event) => {
   const wordEl = event.target.closest?.(".word");
   if (!wordEl) return;
@@ -34683,6 +35064,12 @@ chatModalEl?.addEventListener("click", (event) => {
 });
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (electricianVideoPanelEl && !electricianVideoPanelEl.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeElectricianVideoReferences();
+    return;
+  }
   if (repoContextModalEl && repoContextModalEl.hidden === false) {
     event.preventDefault();
     event.stopPropagation();

@@ -4,6 +4,29 @@ from __future__ import annotations
 
 from .core import *
 
+# The paragraph-to-YouTube-phrase helper used by the electrician university
+# answer view. Keeping the prompt and its cache here means the front end can
+# ask for one paragraph at a time and reopening the popup never reruns the
+# knowledge model or the YouTube search.
+ELECTRICIAN_VIDEO_REFERENCE_PROMPT = """You are helping an electrician apprentice find practical YouTube lessons.
+
+Paragraph from the current answer:
+<paragraph>
+{paragraph}
+</paragraph>
+
+Full answer context:
+<context>
+{context}
+</context>
+
+Write ONE concise YouTube search phrase (3 to 8 words) that would find videos teaching the electrical concept in the paragraph. Focus on the main electrical topic, code article, tool, or troubleshooting technique. Do not include quotes, channel names, or explanations.
+
+Search phrase:
+"""
+_ELECTRICIAN_VIDEO_REFERENCE_LOCK = threading.Lock()
+_ELECTRICIAN_VIDEO_REFERENCE_CACHE: dict[str, dict] = {}
+
 class HandlerYoutubeMixin:
     def _command_refresh(self) -> None:
         state = self.state
@@ -736,6 +759,82 @@ class HandlerYoutubeMixin:
                 event.set()
 
         threading.Thread(target=prefetch, daemon=True).start()
+
+    def _handle_electrician_video_references(self, payload: dict) -> None:
+        """Return top YouTube videos for one electrician answer paragraph.
+
+        prompts/electrician_university.prompt task.you_video_instant_reference:
+        every answer paragraph gets a video reference button. The knowledge
+        model turns the paragraph into a short YouTube search phrase, then the
+        existing /youtube search backend returns the top three videos. Results
+        are cached by paragraph and model so reopening the popup is instant.
+        """
+        paragraph = " ".join(str(payload.get("paragraph") or "").split())
+        if not paragraph:
+            self._send_error_json("Missing paragraph", 400)
+            return
+        context = " ".join(str(payload.get("context") or "").split())[:4000]
+        from .electrician_university import (
+            ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL,
+            resolve_electrician_knowledge_model,
+        )
+
+        model = resolve_electrician_knowledge_model(
+            payload.get("model") or ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL
+        )
+        key = hashlib.sha1(
+            f"{model}\n{paragraph}".encode("utf-8")
+        ).hexdigest()
+        with _ELECTRICIAN_VIDEO_REFERENCE_LOCK:
+            cached = _ELECTRICIAN_VIDEO_REFERENCE_CACHE.get(key)
+        if cached is not None:
+            self._send_json(cached)
+            return
+
+        prompt = ELECTRICIAN_VIDEO_REFERENCE_PROMPT.format(
+            paragraph=paragraph[:2000],
+            context=context or paragraph[:2000],
+        )
+        phrase = ""
+        try:
+            reply = chat.generate_text(
+                prompt,
+                model=model,
+                temperature=0.2,
+                num_predict=48,
+            )
+        except Exception as exc:
+            self._send_error_json(
+                f"Could not create a YouTube search phrase: {exc}", 502
+            )
+            return
+        phrase = str(reply or "").strip().splitlines()[0].strip()
+        phrase = phrase.strip("\"'` ")
+        phrase = re.sub(
+            r"^(?:youtube\s+)?search(?:\s+phrase)?\s*[:\-]\s*",
+            "",
+            phrase,
+            flags=re.IGNORECASE,
+        )
+        phrase = " ".join(phrase.split()).rstrip(" .,:;")[:120]
+        if not phrase:
+            phrase = " ".join(paragraph.split()[:10])
+
+        try:
+            videos = self._cached_youtube_search(phrase, 3)
+        except RuntimeError as exc:
+            self._send_error_json(f"/youtube search: {exc}", 502)
+            return
+        items = list(videos[:3])
+        result = {
+            "phrase": phrase,
+            "keyword": phrase,
+            "items": items,
+            "has_more": len(videos) > 3,
+        }
+        with _ELECTRICIAN_VIDEO_REFERENCE_LOCK:
+            _ELECTRICIAN_VIDEO_REFERENCE_CACHE[key] = result
+        self._send_json(result)
 
     def _handle_youtube_more(self, keyword: str, exclude: set[str]) -> None:
         """Return the next page of a previous /youtube search as JSON."""
