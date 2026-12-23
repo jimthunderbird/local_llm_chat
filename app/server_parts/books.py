@@ -3536,13 +3536,110 @@ PDF_PAGE_RENDER_DPI = 180
 
 PDF_PAGE_CACHE_DIR = PDF_BOOKS_DIR / ".pages"
 
+# prompts/pdf_books.prompt: some books are scans whose paper has a tinted or
+# patterned background (the 1001 Inventions scan has a yellow dot grid). The
+# rendered page is an image, so CSS cannot remove that paper texture. Whitening
+# the scan while keeping text and illustrations is opt-in per book.
+PDF_BOOKS_WHITE_BACKGROUND = {
+    "1001 inventions that changed the world.pdf",
+}
+
 _PDF_PAGE_RENDER_LOCK = threading.Lock()
 
 def _pdf_page_cache_path(path: Path, page: int, dpi: int) -> Path:
+    # Include the whitening mode in the cache key so pages cached before the
+    # white-background treatment was added are rendered again.
+    treatment = "whitebg" if path.name in PDF_BOOKS_WHITE_BACKGROUND else "plain"
     key = (
-        f"{path.name}:{path.stat().st_mtime}:{dpi}:{page}".encode("utf-8")
+        f"{path.name}:{path.stat().st_mtime}:{dpi}:{page}:{treatment}"
+        .encode("utf-8")
     )
     return PDF_PAGE_CACHE_DIR / (hashlib.sha1(key).hexdigest() + ".png")
+
+
+def _whiten_scanned_pdf_page(image_path: Path, dpi: int) -> bool:
+    """Replace the tinted paper background of a scanned PDF page with white.
+
+    The paper colour is detected from the page border. A local background
+    estimate marks photo/illustration regions, which are left untouched, and
+    dark text pixels are kept together with a small antialiasing halo. Every
+    remaining paper pixel (including the yellow dots in the 1001 Inventions
+    scan) is painted white.
+    """
+    try:
+        from PIL import Image, ImageFilter
+        import numpy as np
+    except ImportError:
+        return False
+
+    try:
+        image = Image.open(image_path).convert("RGB")
+    except OSError:
+        return False
+
+    width, height = image.size
+    if width < 8 or height < 8:
+        return False
+
+    arr = np.asarray(image).astype(np.float32)
+    border = max(3, min(height, width) // 40)
+    borders = np.concatenate(
+        [
+            arr[:border, :, :].reshape(-1, 3),
+            arr[-border:, :, :].reshape(-1, 3),
+            arr[:, :border, :].reshape(-1, 3),
+            arr[:, -border:, :].reshape(-1, 3),
+        ]
+    )
+    paper = np.median(borders, axis=0)
+    paper_lum = float(paper.mean())
+    border_distance = np.linalg.norm(borders - paper, axis=1)
+    # Dark covers (the book's front cover is a black photo) and pages whose
+    # border is not consistently paper-coloured are left as rendered.
+    if paper_lum < 120 or float((border_distance < 45).mean()) < 0.5:
+        return False
+
+    # A median filter over a downscaled copy is the local paper colour. In
+    # photo regions it follows the photo instead of the paper, which lets us
+    # exclude photos from whitening.
+    scale = 4
+    small = image.resize(
+        (max(1, width // scale), max(1, height // scale)), Image.BILINEAR
+    )
+    kernel = max(3, int(round(dpi * 0.22)) // scale)
+    kernel = kernel if kernel % 2 else kernel + 1
+    local_bg = small.filter(ImageFilter.MedianFilter(size=kernel)).resize(
+        (width, height), Image.BILINEAR
+    )
+    bg = np.asarray(local_bg).astype(np.float32)
+    included = np.linalg.norm(bg - paper, axis=2) <= 40
+
+    darkness = paper_lum - arr.mean(axis=2)
+    text_core = included & (darkness >= 35)
+    halo = max(2, int(round(dpi / 60)) + 1)
+    text_zone = (
+        np.asarray(
+            Image.fromarray((text_core * 255).astype(np.uint8)).filter(
+                ImageFilter.MaxFilter(halo * 2 + 1)
+            )
+        )
+        > 0
+    )
+    # Keep the dark strokes and their antialiasing, but whiten the paper that
+    # surrounds them. Dots that fall inside this halo are rare and harmless.
+    protected = text_zone & (darkness >= 12)
+    background = included & ~protected
+    if not background.any():
+        return False
+
+    arr[background] = 255
+    try:
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(
+            image_path, format="PNG"
+        )
+    except OSError:
+        return False
+    return True
 
 def render_pdf_book_page(
     name: str, page: int, dpi: int = PDF_PAGE_RENDER_DPI
@@ -3610,6 +3707,8 @@ def render_pdf_book_page(
             raise RuntimeError(
                 "Could not render the PDF page" + (f": {detail}" if detail else "")
             )
+        if path.name in PDF_BOOKS_WHITE_BACKGROUND:
+            _whiten_scanned_pdf_page(tmp_path, dpi)
         try:
             tmp_path.replace(cache_path)
         except OSError as exc:

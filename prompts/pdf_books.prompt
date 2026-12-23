@@ -3,6 +3,10 @@ pdf_books_trunks_dir: {directory_of_this_prompt}/../.chat/pdf_books/trunks
 pdf_books_chathistory_dir: {directory_of_this_prompt}/../.chat/pdf_books/chat_history
 
 task (completed) {
+  for the book .chat/pdf_books/1001\ inventions\ that\ changed\ the\ world.pdf, please make the background of all pages white
+}
+
+task (completed) {
   make UI/UX same as /learn_git_repo
   - allow deletion of individual question and all questions
   - allow follow up questions
