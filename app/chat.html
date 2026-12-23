@@ -1341,9 +1341,9 @@
     position: fixed;
     /* Must sit above every modal (knowledge graph 80, concept reader 85,
      * video panel 58, learn panel 59, maximized video 70, news quick
-     * summary 96) so word clicks in in-modal answers actually show the
-     * streaming /dict popup on top. */
-    z-index: 100;
+     * summary 96, electrician Local Answer 101) so word clicks in in-modal
+     * answers actually show the streaming /dict popup on top. */
+    z-index: 102;
     width: min(440px, calc(100vw - 24px));
     max-height: min(56vh, 520px);
     display: flex;
@@ -4141,7 +4141,7 @@
   #video-panel[hidden] { display: none; }
   /* The electrician answer lives inside the shared chat modal (z-index 90),
      so the player opened from a paragraph's video button must sit above it.
-     The dictionary popup (z-index 100) still stays on top. */
+     The dictionary popup (z-index 102) still stays on top. */
   #video-panel.is-over-chat-modal { z-index: 99; }
   .video-modal-card {
     width: min(1120px, 100%);
@@ -35429,6 +35429,23 @@ electricianLocalAnswerPanelEl?.addEventListener("click", (event) => {
   event.preventDefault();
   closeElectricianLocalAnswer();
 });
+// prompts/electrician_university.prompt task.local_instant_answer_modal.dictionary:
+// every word in the streamed Local Answer is a dictionary target too. The
+// lookup opens in the shared dictionary popup, which sits above this modal.
+electricianLocalAnswerBodyEl?.addEventListener("click", (event) => {
+  const wordEl = event.target.closest(".word");
+  if (!wordEl) return;
+  if (!wordEl.closest('[data-clickable="true"]')) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && String(selection).trim()) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openDictionaryPopup(
+    wordEl.dataset.word || wordEl.textContent,
+    electricianLocalAnswerText,
+    wordEl
+  );
+});
 electricianVideoCloseEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
@@ -35583,7 +35600,10 @@ window.addEventListener("keydown", (event) => {
   if (electricianLocalAnswerPanelEl && !electricianLocalAnswerPanelEl.hidden) {
     event.preventDefault();
     event.stopPropagation();
-    closeElectricianLocalAnswer();
+    // A dictionary lookup opened from the Local Answer sits on top of it, so
+    // Escape closes the lookup first and leaves the answer open.
+    if (!popupEl.hidden) closePopup();
+    else closeElectricianLocalAnswer();
     return;
   }
   if (electricianVideoPanelEl && !electricianVideoPanelEl.hidden) {

@@ -12,6 +12,10 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.local_instant_answer_modal.dictionary (completed) {
+  for the text in local instant answer model, make each word dictionary searchable, when clicking on each word, open up the dictionary modal on top of the instant answer modal
+}
+
 task.case_based_question_local_answer_cache (completed) {
   - when clicking on "Local Answer" button:
     - after generating the answer, store it in a case-specific cache file, so next time when we click on this button on this question again, we show the cached answer
