@@ -12,6 +12,10 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.no_scrolling_on_local_answer (completed) {
+  in the local answer popup, do not auto scroll
+}
+
 task.better_local_answer (completed) {
   reference task.local_instant_answer:
   - when clicking on "Local Answer" button:
