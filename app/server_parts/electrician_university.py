@@ -177,6 +177,16 @@ If the context is not enough, say briefly what is missing and then give the best
 Answer:
 """
 
+# prompts/electrician_university.prompt task.case_based_question_local_answer_cache:
+# every local-answer case (the clicked paragraph plus the question and the
+# trailing context it was answered from) gets its own JSON file. A repeat
+# click on the same paragraph/question can then show the saved answer without
+# calling qwen4:35b-a3b again.
+ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "local_answer_cache"
+)
+ELECTRICIAN_LOCAL_ANSWER_CACHE_VERSION = 1
+
 
 ELECTRICIAN_LEARN_LOG = (
     SCRIPT_DIR / ".chat" / "electrician_university_learn.log"
@@ -1246,6 +1256,101 @@ def start_electrician_case_study(
     }
 
 
+def _electrician_local_answer_cache_key(
+    question: str, context: str, paragraph: str
+) -> str:
+    """Return the stable cache name for one local-answer case."""
+    material = "\x00".join([question, paragraph, context])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def _electrician_local_answer_cache_path(
+    question: str, context: str, paragraph: str
+) -> Path:
+    """Return the case-specific cache file for one local-answer case."""
+    key = _electrician_local_answer_cache_key(question, context, paragraph)
+    return ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR / f"{key}.json"
+
+
+def load_electrician_local_answer_cache(
+    question: str, context: str, paragraph: str
+) -> dict | None:
+    """Return the saved answer for this exact case, or None.
+
+    prompts/electrician_university.prompt
+    task.case_based_question_local_answer_cache: a cached answer is only
+    reused when the case (paragraph, question, and trailing context), cache
+    version, and model all still match, so stale entries never leak into a
+    different question.
+    """
+    path = _electrician_local_answer_cache_path(question, context, paragraph)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("version") != ELECTRICIAN_LOCAL_ANSWER_CACHE_VERSION:
+        return None
+    if raw.get("model") != ELECTRICIAN_LOCAL_ANSWER_MODEL:
+        return None
+    answer = str(raw.get("answer") or "").strip()
+    if not answer:
+        return None
+    try:
+        context_words = int(raw.get("context_words") or 0)
+    except (TypeError, ValueError):
+        context_words = len(context.split())
+    return {
+        "answer": answer,
+        "model": ELECTRICIAN_LOCAL_ANSWER_MODEL,
+        "context_words": context_words,
+        "paragraph": str(raw.get("paragraph") or paragraph),
+        "cached": True,
+        "benchmark": "cache hit",
+    }
+
+
+def save_electrician_local_answer_cache(
+    question: str,
+    context: str,
+    paragraph: str,
+    result: dict,
+) -> bool:
+    """Persist one generated local answer to its case-specific file."""
+    answer = str(result.get("answer") or "").strip()
+    if not answer:
+        return False
+    path = _electrician_local_answer_cache_path(question, context, paragraph)
+    payload = {
+        "version": ELECTRICIAN_LOCAL_ANSWER_CACHE_VERSION,
+        "question": question,
+        "paragraph": paragraph,
+        "context": context,
+        "answer": answer,
+        "model": ELECTRICIAN_LOCAL_ANSWER_MODEL,
+        "context_words": result.get("context_words"),
+        "created_at": datetime.now(timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+    }
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        return False
+    return True
+
+
 def answer_electrician_locally(
     question: str,
     context: str,
@@ -1276,6 +1381,14 @@ def answer_electrician_locally(
     words = context.split()
     if len(words) > ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:
         context = " ".join(words[-ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS:])
+    # prompts/electrician_university.prompt
+    # task.case_based_question_local_answer_cache: a repeat click on the
+    # same case streams the saved answer instead of regenerating it.
+    cached = load_electrician_local_answer_cache(question, context, paragraph)
+    if cached is not None:
+        if emit is not None:
+            emit(cached["answer"])
+        return cached
     prompt = ELECTRICIAN_LOCAL_ANSWER_PROMPT.format(
         context=context,
         paragraph=paragraph,
@@ -1291,13 +1404,19 @@ def answer_electrician_locally(
     answer = chat.strip_supporting_evidence(
         chat.strip_chunk_citations(answer or "")
     ).strip()
-    return {
+    result = {
         "answer": answer,
         "model": ELECTRICIAN_LOCAL_ANSWER_MODEL,
         "context_words": len(context.split()),
         "paragraph": paragraph,
+        "cached": False,
         "benchmark": chat.format_benchmark_line(stats),
     }
+    if answer:
+        save_electrician_local_answer_cache(
+            question, context, paragraph, result
+        )
+    return result
 
 
 def random_electrician_qa() -> dict:
@@ -1382,8 +1501,11 @@ __all__ = [
     "electrician_all_chunks",
     "electrician_case_study_context",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
+    "ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR",
     "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",
     "ELECTRICIAN_LOCAL_ANSWER_MODEL",
+    "load_electrician_local_answer_cache",
+    "save_electrician_local_answer_cache",
     "append_electrician_case_study_history",
     "append_electrician_chat_history",
     "answer_electrician_locally",

@@ -1041,6 +1041,7 @@ class HandlerBooksMixin:
                 {
                     "model": result.get("model"),
                     "context_words": result.get("context_words"),
+                    "cached": bool(result.get("cached")),
                     "benchmark": result.get("benchmark"),
                 },
             )

@@ -34783,6 +34783,7 @@ let electricianLocalAnswerError = "";
 let electricianLocalAnswerThinking = true;
 let electricianLocalAnswerModel = "qwen4:35b-a3b";
 let electricianLocalAnswerContextWords = 400;
+let electricianLocalAnswerCached = false;
 let electricianLocalAnswerRenderTimer = 0;
 
 function electricianLocalAnswerSetButton(button, busy) {
@@ -34802,7 +34803,8 @@ function electricianLocalAnswerUpdateMeta() {
   if (!electricianLocalAnswerMetaEl) return;
   const words = electricianLocalAnswerContextWords || 400;
   electricianLocalAnswerMetaEl.textContent =
-    `${electricianLocalAnswerModel} · ending ${words} words · answers the current paragraph`;
+    `${electricianLocalAnswerModel} · ending ${words} words · answers the current paragraph` +
+    (electricianLocalAnswerCached ? " · cached" : "");
 }
 
 function electricianLocalAnswerRender() {
@@ -34852,6 +34854,7 @@ function closeElectricianLocalAnswer() {
   }
   restoreElectricianLocalAnswerButton(electricianLocalAnswerActiveButton);
   electricianLocalAnswerActiveButton = null;
+  electricianLocalAnswerCached = false;
   if (electricianLocalAnswerPanelEl) electricianLocalAnswerPanelEl.hidden = true;
 }
 
@@ -34907,6 +34910,7 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
   electricianLocalAnswerThinking = true;
   electricianLocalAnswerModel = "qwen4:35b-a3b";
   electricianLocalAnswerContextWords = 400;
+  electricianLocalAnswerCached = false;
   electricianLocalAnswerUpdateMeta();
   if (electricianLocalAnswerPanelEl) electricianLocalAnswerPanelEl.hidden = false;
   electricianLocalAnswerRender();
@@ -34953,6 +34957,7 @@ function runElectricianLocalAnswer(question, context, paragraph, button) {
         if (Number(data?.context_words) > 0) {
           electricianLocalAnswerContextWords = Number(data.context_words);
         }
+        electricianLocalAnswerCached = Boolean(data?.cached);
         finish();
       },
     },

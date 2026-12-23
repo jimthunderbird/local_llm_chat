@@ -12,6 +12,11 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+task.case_based_question_local_answer_cache (completed) {
+  - when clicking on "Local Answer" button:
+    - after generating the answer, store it in a case-specific cache file, so next time when we click on this button on this question again, we show the cached answer
+}
+
 task.no_scrolling_on_local_answer (completed) {
   in the local answer popup, do not auto scroll
 }
