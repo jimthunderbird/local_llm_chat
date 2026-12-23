@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from .core import *
 from .core import SCRIPT_DIR
 
@@ -1475,6 +1477,19 @@ _PDF_BOOK_READER_LOCK = threading.Lock()
 _PDF_BOOK_WORDS: dict[tuple[str, float, int], list[dict]] = {}
 
 _PDF_BOOK_CHAPTERS: dict[tuple[str, float], list[dict]] = {}
+
+# prompts/pdf_books.prompt: the reader preloads the page after the one being
+# shown. The rendered PNG is stored on disk by render_pdf_book_page(), and the
+# extracted text, word boxes, and links are kept here so the next page request
+# is answered from memory instead of re-parsing the PDF. The cache is small and
+# LRU so long reading sessions do not accumulate book-sized payloads.
+_PDF_PAGE_PAYLOAD_CACHE: OrderedDict[
+    tuple[str, float, int], dict
+] = OrderedDict()
+
+_PDF_PAGE_PAYLOAD_CACHE_LIMIT = 6
+
+_PDF_PAGE_PREFETCH_IN_FLIGHT: set[tuple[str, float, int]] = set()
 
 def _pdf_book_reader(path: Path) -> tuple[object, int]:
     """Return a cached pypdf reader and its page count."""
@@ -3498,37 +3513,77 @@ def _pdf_page_links(reader, page_number: int) -> list[dict]:
             break
     return links
 
+def _pdf_page_payload_key(path: Path, page: int) -> tuple[str, float, int]:
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    return (str(path), mtime, int(page))
+
+
+def _cached_pdf_page_payload(
+    path: Path, page_number: int, build: Callable[[], dict]
+) -> dict:
+    """Return one page payload from the LRU cache, building it once."""
+    key = _pdf_page_payload_key(path, page_number)
+    with _PDF_BOOK_READER_LOCK:
+        cached = _PDF_PAGE_PAYLOAD_CACHE.get(key)
+        if cached is not None:
+            _PDF_PAGE_PAYLOAD_CACHE.move_to_end(key)
+            return cached
+    payload = build()
+    with _PDF_BOOK_READER_LOCK:
+        cached = _PDF_PAGE_PAYLOAD_CACHE.get(key)
+        if cached is not None:
+            _PDF_PAGE_PAYLOAD_CACHE.move_to_end(key)
+            return cached
+        _PDF_PAGE_PAYLOAD_CACHE[key] = payload
+        _PDF_PAGE_PAYLOAD_CACHE.move_to_end(key)
+        while len(_PDF_PAGE_PAYLOAD_CACHE) > _PDF_PAGE_PAYLOAD_CACHE_LIMIT:
+            _PDF_PAGE_PAYLOAD_CACHE.popitem(last=False)
+    return payload
+
+
+def _pdf_book_page_payload(path: Path, page_number: int) -> dict:
+    """Build or reuse the text payload for one PDF page."""
+    reader, count = _pdf_book_reader(path)
+    if count <= 0:
+        raise RuntimeError("The PDF has no pages")
+    page_number = max(1, min(int(page_number), count))
+
+    def build() -> dict:
+        with _PDF_BOOK_READER_LOCK:
+            text = reader.pages[page_number - 1].extract_text() or ""
+        paragraphs = _pdf_page_paragraphs(text)
+        words = _pdf_page_words(path, page_number)
+        links = _pdf_page_links(reader, page_number)
+        chapters = _pdf_book_chapters(path, reader)
+        return {
+            "name": path.name,
+            "title": _pdf_book_title(path.name),
+            "page": page_number,
+            "pages": count,
+            "paragraphs": paragraphs,
+            "text": "\n\n".join(paragraphs),
+            "words": words,
+            "links": links,
+            "chapters": chapters,
+            "image_url": (
+                f"/api/pdf_book_page_image?name={quote(path.name)}"
+                f"&page={page_number}"
+            ),
+        }
+
+    return _cached_pdf_page_payload(path, page_number, build)
+
+
 def read_pdf_book_page(name: str, page: int) -> dict:
     """Return one page of a PDF book as paragraphs and page metadata."""
     path = pdf_book_path(name)
     if path is None or not path.is_file():
         raise ValueError("PDF book not found")
     record_pdf_open(path.name)
-    reader, count = _pdf_book_reader(path)
-    if count <= 0:
-        raise RuntimeError("The PDF has no pages")
-    page_number = max(1, min(int(page), count))
-    with _PDF_BOOK_READER_LOCK:
-        text = reader.pages[page_number - 1].extract_text() or ""
-    paragraphs = _pdf_page_paragraphs(text)
-    words = _pdf_page_words(path, page_number)
-    links = _pdf_page_links(reader, page_number)
-    chapters = _pdf_book_chapters(path, reader)
-    return {
-        "name": path.name,
-        "title": _pdf_book_title(path.name),
-        "page": page_number,
-        "pages": count,
-        "paragraphs": paragraphs,
-        "text": "\n\n".join(paragraphs),
-        "words": words,
-        "links": links,
-        "chapters": chapters,
-        "image_url": (
-            f"/api/pdf_book_page_image?name={quote(path.name)}"
-            f"&page={page_number}"
-        ),
-    }
+    return _pdf_book_page_payload(path, page)
 
 # PDF pages are rendered as images so figures, diagrams, syntax colors, and
 # bold fonts survive extraction. The rendered PNGs are cached per PDF version.
@@ -3716,6 +3771,49 @@ def render_pdf_book_page(
                 f"Could not store the rendered PDF page: {exc}"
             ) from exc
         return cache_path
+
+def prefetch_pdf_book_page(name: str, page: int) -> None:
+    """Preload one PDF page in the background for the page-by-page reader.
+
+    prompts/pdf_books.prompt: after the reader shows a page, it asks the
+    server to preload the following page. Rendering it now puts the PNG in the
+    disk cache and warms the in-memory payload cache, so turning to that page
+    loads the cached version instead of waiting for pdftoppm and extraction.
+    """
+    path = pdf_book_path(name)
+    if path is None or not path.is_file():
+        return
+    try:
+        _reader, count = _pdf_book_reader(path)
+    except (OSError, RuntimeError):
+        return
+    if count <= 0:
+        return
+    try:
+        page_number = int(page)
+    except (TypeError, ValueError):
+        return
+    if page_number < 1 or page_number > count:
+        return
+    key = _pdf_page_payload_key(path, page_number)
+    with _PDF_BOOK_READER_LOCK:
+        if key in _PDF_PAGE_PREFETCH_IN_FLIGHT:
+            return
+        _PDF_PAGE_PREFETCH_IN_FLIGHT.add(key)
+
+    def worker() -> None:
+        try:
+            render_pdf_book_page(path.name, page_number)
+            _pdf_book_page_payload(path, page_number)
+        except Exception:
+            # Preloading is opportunistic; a failure is retried when the
+            # reader actually opens the page.
+            pass
+        finally:
+            with _PDF_BOOK_READER_LOCK:
+                _PDF_PAGE_PREFETCH_IN_FLIGHT.discard(key)
+
+    threading.Thread(target=worker, daemon=True).start()
 
 def _book_news_timestamp(value: str) -> float | None:
     """Parse an RSS/ISO publication date into a UTC timestamp."""
