@@ -31,6 +31,7 @@ COMMAND_ARGUMENTS = {
     "/zillow",
     "/moonbit",
     "/code_meditate",
+    "/local_llm_chat",
     "/exa",
     "/parallel_ai",
     "/caesar_mcp_search",

@@ -248,6 +248,7 @@ from server_parts.handler_commands_b import HandlerCommandsBMixin
 from server_parts.handler_commands_c import HandlerCommandsCMixin
 from server_parts.handler_moonbit import HandlerMoonbitMixin
 from server_parts.handler_code_meditate import HandlerCodeMeditateMixin
+from server_parts.handler_local_llm_chat import HandlerLocalLLMChatMixin
 from server_parts.handler_exa import HandlerExaMixin
 from server_parts.handler_parallel_ai import HandlerParallelAIMixin
 from server_parts.handler_caesar_mcp import HandlerCaesarMCPMixin
@@ -285,6 +286,7 @@ class ChatRequestHandler(
     HandlerCommandsCMixin,
     HandlerMoonbitMixin,
     HandlerCodeMeditateMixin,
+    HandlerLocalLLMChatMixin,
     HandlerExaMixin,
     HandlerParallelAIMixin,
     HandlerCaesarMCPMixin,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .core import *
+from .local_llm_chat import LOCAL_LLM_CHAT_MODEL
 
 
 # The global trunk corpus is shared by every chat session. It used to be
@@ -107,6 +108,10 @@ class ChatState:
         # instead of replacing the main corpus in self.chunks.
         self.code_meditate_mode = False
         self.code_meditate_chunks: list[chat.Chunk] = []
+        # /local_llm_chat answers every question with three sections: the
+        # local model directly, then .chat/articles_cache and
+        # .chat/pdf_books/trunks knowledge, until it is turned off.
+        self.local_llm_chat_mode = False
         # /exa answers questions from fresh Exa MCP web results in its own
         # conversation thread until /exa off is entered. The main Mode selector
         # defaults to Online, which runs this path by default.
@@ -605,6 +610,7 @@ class ChatState:
             or self.sat_mode
             or self.claude_university_mode
             or self.code_meditate_mode
+            or self.local_llm_chat_mode
             or self.exa_mode
             or self.research_with_news_mode
         )
@@ -613,6 +619,7 @@ class ChatState:
         self.claude_university_mode = False
         self.code_meditate_mode = False
         self.code_meditate_chunks = []
+        self.local_llm_chat_mode = False
         # Online is the default main chat mode, and its default behavior is
         # /exa web search rather than the explicit news-research pipeline.
         self.exa_mode = True
@@ -891,6 +898,10 @@ class ChatState:
                 "app/server_parts/*.py, chat.py)"
                 if self.code_meditate_mode
                 else (
+                "local_llm_chat (local model + .chat/articles_cache + "
+                ".chat/pdf_books/trunks)"
+                if self.local_llm_chat_mode
+                else (
                     f"git repository {self.git_repo_title or self.git_repo_url!r}"
                     if self.git_repo_url is not None
                     else (
@@ -916,6 +927,7 @@ class ChatState:
                     )
                 )
                 )
+                )
             ),
             "kindle_asin": self.kindle_asin,
             "kindle_title": self.kindle_title,
@@ -939,10 +951,13 @@ class ChatState:
                 "conversation": CONVERSATION_MODEL,
                 "dict": chat.DICT_MODEL,
                 "code_meditate": CODE_MEDITATE_MODEL,
+                "local_llm_chat": LOCAL_LLM_CHAT_MODEL,
                 "exa": EXA_ANSWER_MODEL,
             },
             "code_meditate_mode": self.code_meditate_mode,
             "code_meditate_chunks": len(self.code_meditate_chunks),
+            "local_llm_chat_mode": self.local_llm_chat_mode,
+            "local_llm_chat_model": LOCAL_LLM_CHAT_MODEL,
             "exa_mode": self.exa_mode,
             "benchmark_mode": self.benchmark_mode,
             "anthem_mode": self.anthem_mode,

@@ -37563,7 +37563,9 @@ function applyState(state, loadHistory = false) {
   }
   $("#status-scope").textContent = state.exa_mode
     ? "Online: Keenable web search"
-    : state.code_meditate_mode
+    : state.local_llm_chat_mode
+      ? "local model + articles + books"
+      : state.code_meditate_mode
       ? "code meditation"
       : state.article
         ? `article ${state.article}`
@@ -37572,7 +37574,9 @@ function applyState(state, loadHistory = false) {
           : "global corpus";
   $("#status-scope").title = state.exa_mode
     ? "Every ordinary Online question is answered directly by Keenable web search"
-    : state.code_meditate_mode
+    : state.local_llm_chat_mode
+      ? "Each question is answered three times: local model, .chat/articles_cache, and .chat/pdf_books/trunks"
+      : state.code_meditate_mode
       ? "Only the indexed app source tree is used as context"
       : state.article
         ? `Only ${state.article} is used as context`
@@ -37617,7 +37621,9 @@ function applyState(state, loadHistory = false) {
   const modelLabel = displayModelName(
     state.exa_mode
       ? state.models?.exa
-      : state.code_meditate_mode
+      : state.local_llm_chat_mode
+        ? state.models?.local_llm_chat
+        : state.code_meditate_mode
         ? state.models?.code_meditate
         : state.models?.chat
   );
@@ -37625,7 +37631,9 @@ function applyState(state, loadHistory = false) {
   statusModelEl.title = "";
   $("#top-tagline").textContent = state.exa_mode
     ? `online · Keenable web search · ${modelLabel} · /help`
-    : state.code_meditate_mode
+    : state.local_llm_chat_mode
+      ? `local_llm_chat · local model + articles + books · ${modelLabel} · /help`
+      : state.code_meditate_mode
       ? `code meditation · ${state.code_meditate_chunks ?? "?"} code trunks · ${modelLabel} · /help`
       : state.article
         ? `article ${state.article_title || state.article} · ${state.chunks ?? "?"} paragraphs · ${modelLabel} · /help`

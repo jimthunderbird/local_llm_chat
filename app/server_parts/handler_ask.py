@@ -595,6 +595,11 @@ class HandlerAskMixin:
             # until /code_meditate off is entered.
             self._run_code_meditate_question(question)
             return
+        if state.local_llm_chat_mode:
+            # /local_llm_chat answers every question in three sections until
+            # /local_llm_chat off is entered.
+            self._run_local_llm_chat_question(question)
+            return
         if state.exa_mode:
             # prompts/chatgpt_like_experience.prompt task.refactor.using_keenable:
             # every ordinary Online question is answered directly from
@@ -1732,6 +1737,8 @@ class HandlerAskMixin:
             self._command_moonbit(argument)
         elif name == "/code_meditate":
             self._command_code_meditate(argument)
+        elif name == "/local_llm_chat":
+            self._command_local_llm_chat(argument)
         elif name == "/exa":
             self._command_exa(argument)
         elif name == "/parallel_ai":

@@ -1,0 +1,12 @@
+local_llm_chat_model: ollama local model qwen4:35b-a3b
+
+task (completed) {
+  create command /local_llm_chat {
+    once enter:
+    - for each question:
+      - provide 3 sections of answers:
+        1. From Local Chat Model: the answer directly from {local_llm_chat_model}
+        2. From Article Knowledge: the answer from knowledge from .chat/articles_cache
+        3. From Book Knowledge: the answer from knowledge from .chat/pdf_books/trunks
+  }
+}
