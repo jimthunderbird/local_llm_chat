@@ -596,7 +596,7 @@ class HandlerAskMixin:
             self._run_code_meditate_question(question)
             return
         if state.local_llm_chat_mode:
-            # /local_llm_chat answers every question in three sections until
+            # /local_llm_chat answers every question in four sections until
             # /local_llm_chat off is entered.
             self._run_local_llm_chat_question(question)
             return

@@ -151,7 +151,7 @@ WEB_COMMANDS = {
     "/zillow": "show nearby for-sale and rental listings from Zillow's official MCP server: /zillow <latitude,longitude> [radius_miles]",
     "/moonbit": "ask about the MoonBit programming language using the official docs; /moonbit off returns to normal chat",
     "/code_meditate": "answer questions from the indexed app source tree (app/chat.html, app/chat_server.py, app/server_parts/*.py, chat.py); /code_meditate off returns to normal chat",
-    "/local_llm_chat": "answer every question in three sections: the local model (qwen4:35b-a3b) directly, .chat/articles_cache article/transcript knowledge, and .chat/pdf_books/trunks book knowledge; /local_llm_chat off returns to normal chat",
+    "/local_llm_chat": "answer every question in four sections: the local model (qwen4:35b-a3b) directly, .chat/pdf_books/trunks book knowledge, .chat/electrician_university/knowlege electrician knowledge, and .chat/articles_cache article/transcript knowledge; /local_llm_chat off returns to normal chat",
     "/exa": "enable Online mode (ordinary questions use Keenable web search) or run direct Exa searches: /exa; /exa search <keyword>; /exa ask <question>; /exa off",
     "/parallel_ai": "answer a question from fresh web results with the keyless Parallel AI MCP search: /parallel_ai ask <question>",
     "/caesar_mcp_search": "answer a question from fresh Caesar MCP web-search results, falling back to Parallel AI/Exa when Caesar is unreachable: /caesar_mcp_search <question>",
