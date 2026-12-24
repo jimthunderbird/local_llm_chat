@@ -4,10 +4,6 @@ task (completed) {
   create command /local_llm_chat {
     once enter:
     - for each question:
-      - provide 4 sections of answers:
-        - From Local Chat Model: the answer directly from {local_llm_chat_model}
-        - From Book Knowledge: the answer from knowledge from .chat/pdf_books/trunks
-        - From Electrician University Knowledge: the answer from knowledge from .chat/electrician_university/knowlege
-        - From Article Knowledge: the answer from knowledge from .chat/articles_cache
+      - provide answers from Local Chat Model: the answer directly from {local_llm_chat_model}
   }
 }

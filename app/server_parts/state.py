@@ -108,10 +108,8 @@ class ChatState:
         # instead of replacing the main corpus in self.chunks.
         self.code_meditate_mode = False
         self.code_meditate_chunks: list[chat.Chunk] = []
-        # /local_llm_chat answers every question with four sections: the
-        # local model directly, then .chat/pdf_books/trunks,
-        # .chat/electrician_university/knowlege, and
-        # .chat/articles_cache knowledge, until it is turned off.
+        # /local_llm_chat answers every question directly from the local
+        # model without retrieval until it is turned off.
         self.local_llm_chat_mode = False
         # /exa answers questions from fresh Exa MCP web results in its own
         # conversation thread until /exa off is entered. The main Mode selector
@@ -899,9 +897,7 @@ class ChatState:
                 "app/server_parts/*.py, chat.py)"
                 if self.code_meditate_mode
                 else (
-                "local_llm_chat (local model + .chat/pdf_books/trunks + "
-                ".chat/electrician_university/knowlege + "
-                ".chat/articles_cache)"
+                "local_llm_chat (local model, no retrieval)"
                 if self.local_llm_chat_mode
                 else (
                     f"git repository {self.git_repo_title or self.git_repo_url!r}"
