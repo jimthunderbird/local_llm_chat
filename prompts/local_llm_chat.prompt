@@ -1,5 +1,13 @@
 local_llm_chat_model: ollama local model qwen4:35b-a3b
 
+task.youtube_video_after_answer (completed) {
+  after each answer, show 4 youtube videos that are mostly relevant to the question, each video should have a "Learn" button, when clicking on each video, it should show up in the video modal with "Learn","Chat" and "Live Caption"
+}
+
+task.small_rolling_context (completed) {
+  when asking a question, for the {local_llm_chat_model}, always keep the ({last words before the question} - 400 words) as context to help produce the answer 
+}
+
 task (completed) {
   create command /local_llm_chat {
     once enter:

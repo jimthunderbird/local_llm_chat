@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 from .core import *
-from .local_llm_chat import LOCAL_LLM_CHAT_MODEL, answer_direct
+from .local_llm_chat import (
+    LOCAL_LLM_CHAT_MODEL,
+    ROLLING_CONTEXT_WORDS,
+    answer_direct,
+    build_rolling_context,
+)
 
 
 class HandlerLocalLLMChatMixin:
@@ -89,13 +94,30 @@ class HandlerLocalLLMChatMixin:
                 )
                 resolved = resolution.question
 
+        # prompts/local_llm_chat.prompt task.small_rolling_context: keep the
+        # last 400 words spoken before this question as rolling context.
+        rolling_context = build_rolling_context(
+            state.conversation, state.conversation_summary
+        )
+        if rolling_context:
+            self._sse_text(
+                "log",
+                "[/local_llm_chat: carrying the last "
+                f"{min(ROLLING_CONTEXT_WORDS, len(rolling_context.split()))} "
+                "word(s) of the conversation as rolling context]",
+            )
+
         self._sse_text(
             "log",
             f"[/local_llm_chat: answering from {LOCAL_LLM_CHAT_MODEL} "
             "without retrieval]",
         )
         try:
-            answer = answer_direct(resolved, lambda text: self._sse_text("delta", text))
+            answer = answer_direct(
+                resolved,
+                lambda text: self._sse_text("delta", text),
+                context=rolling_context,
+            )
         except Exception as exc:
             answer = f"Local chat model answer failed: {exc}"
             self._sse_text("delta", answer)
@@ -109,4 +131,44 @@ class HandlerLocalLLMChatMixin:
             resolved,
             answer,
             engine="local_llm_chat",
+        )
+        self._suggest_related_videos(question)
+
+    def _suggest_related_videos(self, question: str) -> None:
+        """Show four relevant YouTube videos below a local-model answer.
+
+        prompts/local_llm_chat.prompt task.youtube_video_after_answer: each
+        answer is followed by four videos. Every card carries a Learn button,
+        and clicking it opens the player modal whose right column offers
+        Learn, Chat, and the Realtime Transcript (live caption) switch.
+        """
+        keyword = " ".join(str(question or "").split())[:160]
+        if not keyword:
+            return
+        try:
+            videos = self._cached_youtube_search(keyword, 4)
+        except Exception as exc:
+            self._sse_text(
+                "log",
+                "[/local_llm_chat: could not load related YouTube videos: "
+                f"{exc}]",
+            )
+            return
+        items = list(videos[:4])
+        if not items:
+            return
+        self._sse(
+            "videos",
+            {
+                "keyword": keyword,
+                "items": items,
+                "has_more": False,
+                "pending": False,
+                "heading": "YouTube videos · related to your question",
+                "note": (
+                    f"{len(items)} result"
+                    f"{'' if len(items) == 1 else 's'} · click a video to "
+                    "learn, chat, or read its live caption"
+                ),
+            },
         )
