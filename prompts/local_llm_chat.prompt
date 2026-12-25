@@ -1,5 +1,11 @@
 local_llm_chat_model: ollama local model qwen4:35b-a3b
 
+task.bug (completed) {
+  test: ask 1st question: "Faraday Cage", then ask another question "What is its usage"
+  expect: the youtube videos should be about "What is Faraday Cage's usage"
+  actual: unrelated youtube videos show up
+}
+
 task.youtube_video_after_answer (completed) {
   after each answer, show 4 youtube videos that are mostly relevant to the question, each video should have a "Learn" button, when clicking on each video, it should show up in the video modal with "Learn","Chat" and "Live Caption"
 }

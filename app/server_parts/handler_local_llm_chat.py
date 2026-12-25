@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from .core import *
 from .local_llm_chat import (
     LOCAL_LLM_CHAT_MODEL,
@@ -9,6 +11,25 @@ from .local_llm_chat import (
     answer_direct,
     build_rolling_context,
 )
+
+
+_UNRESOLVED_REFERENCE = re.compile(
+    r"\b(?:it|its|this|that|these|those|they|them|their|former|latter)\b",
+    re.IGNORECASE,
+)
+
+
+def _previous_question(turns: list[dict]) -> str:
+    """Return the most recent user question carried in the conversation."""
+    for turn in reversed(turns or []):
+        candidate = " ".join(
+            str(
+                turn.get("resolved_question") or turn.get("question") or ""
+            ).split()
+        )
+        if candidate:
+            return candidate
+    return ""
 
 
 class HandlerLocalLLMChatMixin:
@@ -126,25 +147,42 @@ class HandlerLocalLLMChatMixin:
         state.latest_answer = answer
         state.latest_sources = []
         state.latest_benchmark = None
+        previous_question = _previous_question(state.conversation)
         state.record_turn(
             question,
             resolved,
             answer,
             engine="local_llm_chat",
         )
-        self._suggest_related_videos(question)
+        self._suggest_related_videos(resolved, previous_question)
 
-    def _suggest_related_videos(self, question: str) -> None:
+    def _suggest_related_videos(
+        self, question: str, previous_question: str = ""
+    ) -> None:
         """Show four relevant YouTube videos below a local-model answer.
 
         prompts/local_llm_chat.prompt task.youtube_video_after_answer: each
         answer is followed by four videos. Every card carries a Learn button,
         and clicking it opens the player modal whose right column offers
         Learn, Chat, and the Realtime Transcript (live caption) switch.
+
+        ``question`` is the standalone (follow-up-resolved) question, so a
+        follow-up such as "what is its usage" searches for the resolved topic
+        instead of the bare pronoun. If resolution still left a pronoun, the
+        previous turn's question is prepended for extra context.
         """
         keyword = " ".join(str(question or "").split())[:160]
         if not keyword:
             return
+        if _UNRESOLVED_REFERENCE.search(keyword):
+            previous = " ".join(str(previous_question or "").split())
+            if previous and previous.casefold() != keyword.casefold():
+                keyword = f"{previous} {keyword}"[:160]
+                self._sse_text(
+                    "log",
+                    "[/local_llm_chat: anchoring related-video search to "
+                    f"the previous question: {keyword}]",
+                )
         try:
             videos = self._cached_youtube_search(keyword, 4)
         except Exception as exc:
