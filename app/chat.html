@@ -22362,6 +22362,11 @@ let videoChatFresh = true;
 let videoChatBusy = false;
 let videoChatGeneration = 0;
 
+// Even if a server-side answer never completes (for example the model stalls
+// before emitting its first token), the modal must not stay on "thinking..."
+// forever. Any streamed answer text re-arms this idle watchdog.
+const VIDEO_CHAT_IDLE_TIMEOUT_MS = 210000;
+
 function videoChatClearMessages() {
   videoChatMessagesEl.textContent = "";
   const empty = document.createElement("div");
@@ -22485,11 +22490,37 @@ function sendVideoChatMessage() {
   videoChatController = controller;
 
   const isCurrent = () => generation === videoChatGeneration;
+  let watchdogTimer = null;
+  const clearWatchdog = () => {
+    if (watchdogTimer) {
+      window.clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+  };
+  const armWatchdog = () => {
+    clearWatchdog();
+    watchdogTimer = window.setTimeout(() => {
+      watchdogTimer = null;
+      if (!isCurrent()) return;
+      controller.abort();
+      message.thinking = false;
+      message.streaming = false;
+      if (message.text) {
+        message.text += "\n\n[The answer stopped because the video chat stopped responding.]";
+      } else {
+        message.error =
+          "The video chat did not return an answer. Please try again.";
+      }
+      videoChatRenderMessage(message);
+    }, VIDEO_CHAT_IDLE_TIMEOUT_MS);
+  };
+  armWatchdog();
   const handlers = {
     delta: (data) => {
       if (!isCurrent()) return;
       message.thinking = false;
       message.text += String(data?.text || "");
+      armWatchdog();
       scheduleVideoChatRender(message);
     },
     reset: () => {
@@ -22500,6 +22531,7 @@ function sendVideoChatMessage() {
     },
     error: (data) => {
       if (!isCurrent()) return;
+      clearWatchdog();
       message.thinking = false;
       message.streaming = false;
       message.error = data?.message || "Unknown server error.";
@@ -22507,6 +22539,7 @@ function sendVideoChatMessage() {
     },
     done: () => {
       if (!isCurrent()) return;
+      clearWatchdog();
       message.thinking = false;
       message.streaming = false;
       videoChatRenderMessage(message);
@@ -22520,6 +22553,7 @@ function sendVideoChatMessage() {
     controller.signal
   )
     .catch((error) => {
+      clearWatchdog();
       if (!isCurrent() || error?.name === "AbortError") return;
       message.thinking = false;
       message.streaming = false;
@@ -22527,6 +22561,7 @@ function sendVideoChatMessage() {
       videoChatRenderMessage(message);
     })
     .finally(() => {
+      clearWatchdog();
       if (!isCurrent()) return;
       if (videoChatController === controller) videoChatController = null;
       videoChatBusy = false;

@@ -69,6 +69,10 @@ class ChatState:
         self.lock = threading.RLock()
         self.max_context_tokens = max_context_tokens
         self.progressive = progressive
+        # Isolated in-modal sessions can bound one answer generation so a
+        # local model that stalls without emitting tokens cannot leave the
+        # browser on "thinking..." forever. Regular chat leaves this None.
+        self.answer_deadline_seconds: float | None = None
         # Each browser tab is a chat session with its own conversation and a
         # directory under .chat/session/<session_id>/.
         self.session_id = str(session_id or "")

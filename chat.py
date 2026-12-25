@@ -4471,11 +4471,20 @@ def stream_answer(
             output("\n" * len(trailing_newlines.group(1)))
 
     try:
+        # Give the connection enough time to prefill a large prompt, but when a
+        # caller supplies a total deadline also make a completely silent
+        # response fail instead of keeping the request open for the default
+        # 30-minute read timeout.
+        read_timeout = (
+            1800.0
+            if deadline_seconds is None
+            else max(15.0, float(deadline_seconds))
+        )
         with requests.post(
             f"{OLLAMA_HOST}/api/generate",
             json=payload,
             stream=True,
-            timeout=(10, 1800),
+            timeout=(10, read_timeout),
         ) as response:
             response.raise_for_status()
             for line in response.iter_lines(decode_unicode=True):
@@ -4515,6 +4524,19 @@ def stream_answer(
                 if event.get("done"):
                     final_event = event
                     break
+    except requests.ReadTimeout as exc:
+        if deadline_seconds is not None and chunks:
+            deadline_hit = True
+        elif deadline_seconds is not None:
+            raise RuntimeError(
+                f"{model} did not return an answer within "
+                f"{int(deadline_seconds)} seconds."
+            ) from exc
+        else:
+            raise RuntimeError(
+                f"Could not read an answer from Ollama at {OLLAMA_HOST} "
+                f"before the request timed out. ({exc})"
+            ) from exc
     except requests.RequestException as exc:
         raise RuntimeError(
             f"Could not reach Ollama at {OLLAMA_HOST}. Is it running? ({exc})"
@@ -6553,6 +6575,7 @@ def answer(
     | None = None,
     emit: Callable[[str], None] | None = None,
     log: Callable[[str], None] | None = None,
+    deadline_seconds: float | None = None,
 ) -> tuple[str | None, list[tuple[Chunk, float]]]:
     """Retrieve context for the question and stream the model's answer.
 
@@ -6565,6 +6588,9 @@ def answer(
     ``prepare_selected`` receives the BM25 selection and may append parent
     summaries or neighboring paragraphs before the context is built; this is
     used by /article's section-level expansion.
+    ``deadline_seconds`` optionally bounds the whole answer generation so a
+    model that stalls without emitting answer tokens cannot leave a caller
+    (for example an in-modal video chat) waiting indefinitely.
     """
     article_formatter = ArticleParagraphStream(question)
     article_instruction = article_format_instruction(question)
@@ -6832,6 +6858,7 @@ def answer(
             metrics=first_metrics,
             emit=_emit,
             think=think,
+            deadline_seconds=deadline_seconds,
         )
         expansion_metrics: dict = {}
         expansion_response = ""
@@ -6863,6 +6890,7 @@ def answer(
                 metrics=expansion_metrics,
                 emit=_emit,
                 think=think,
+                deadline_seconds=deadline_seconds,
             )
         response = first_response
         if expansion_response.strip():
@@ -6920,6 +6948,7 @@ def answer(
                 metrics=metrics,
                 emit=_emit,
                 think=think,
+                deadline_seconds=deadline_seconds,
             )
     finished = time.monotonic()
     response = strip_supporting_evidence(strip_chunk_citations(response))

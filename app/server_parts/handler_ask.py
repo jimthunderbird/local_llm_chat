@@ -1223,6 +1223,9 @@ class HandlerAskMixin:
                     prepare_selected=prepare_selected,
                     emit=emit_answer_delta,
                     log=lambda text: self._sse_text("log", text),
+                    deadline_seconds=getattr(
+                        state, "answer_deadline_seconds", None
+                    ),
                 )
             except RuntimeError as exc:
                 if report_errors:

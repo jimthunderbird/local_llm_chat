@@ -260,11 +260,20 @@ VIDEO_CHAT_STATES: dict[str, ChatState] = {}
 
 VIDEO_CHAT_LOCK = threading.Lock()
 
+# prompts/local_llm_chat.prompt task.video_chat_not_working: a video chat must
+# always finish. The local model can keep reasoning without emitting an answer
+# token, and this path previously had no overall deadline, so the browser sat
+# on "thinking..." forever.
+VIDEO_CHAT_ANSWER_DEADLINE_SECONDS = 180
+
 def get_video_chat_state(video_id: str) -> ChatState:
     """Return (creating if needed) the isolated chat session for a video."""
     with VIDEO_CHAT_LOCK:
         session = VIDEO_CHAT_STATES.get(video_id)
         if session is not None:
+            session.answer_deadline_seconds = (
+                VIDEO_CHAT_ANSWER_DEADLINE_SECONDS
+            )
             return session
         # Use the same disk-backed readiness check as the status endpoint.
         # If a transcript exists but its trunks were lost or never finished,
@@ -286,6 +295,9 @@ def get_video_chat_state(video_id: str) -> ChatState:
         session = ChatState(chunks=chunks)
         session.transcript = video_id
         session.global_chunks = chunks
+        session.answer_deadline_seconds = (
+            VIDEO_CHAT_ANSWER_DEADLINE_SECONDS
+        )
         # A video-modal chat is always scoped to that transcript. It must not
         # inherit the main chat's Online/research mode or route questions to
         # unrelated web or news research.

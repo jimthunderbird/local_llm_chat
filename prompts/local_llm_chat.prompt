@@ -6,8 +6,8 @@ task.bug (completed) {
   actual: unrelated youtube videos show up
 }
 
-task.chat_not_working (completed) {
-  when asking a question in chat, it display the message "thinking..." and never return a response
+task.video_chat_not_working (completed) {
+  when asking a question in a learned video chat, it display the message "thinking..." and never return a response
 }
 
 task.youtube_video_after_answer (completed) {
