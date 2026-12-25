@@ -500,6 +500,7 @@ class HandlerYoutubeMixin:
         exclude: set[str] | None = None,
         fallback_to_candidates: bool = False,
         status: dict[str, bool] | None = None,
+        timeout: float = 180,
     ) -> list[dict]:
         """Run youtube_news_search.py and return normalized video metadata.
 
@@ -514,6 +515,7 @@ class HandlerYoutubeMixin:
         prefetch callers.
         """
         progressive = on_candidates is not None or fallback_to_candidates
+        timeout = max(1.0, float(timeout))
         command = self._youtube_search_command(
             keyword, limit, progressive, exclude=exclude
         )
@@ -526,7 +528,7 @@ class HandlerYoutubeMixin:
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
-                    timeout=180,
+                    timeout=timeout,
                 )
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("YouTube search timed out.") from exc
@@ -577,7 +579,7 @@ class HandlerYoutubeMixin:
             except OSError:
                 pass
 
-        timer = threading.Timer(180, kill_process)
+        timer = threading.Timer(timeout, kill_process)
         timer.start()
         final_videos: list[dict] = []
         candidate_videos: list[dict] = []
@@ -650,6 +652,7 @@ class HandlerYoutubeMixin:
         keyword: str,
         limit: int,
         on_candidates: Callable[[list[dict], bool], None] | None = None,
+        timeout: float = 180,
     ) -> list[dict]:
         """Return up to `limit` results, growing a per-keyword cache on demand.
 
@@ -665,7 +668,7 @@ class HandlerYoutubeMixin:
                 return list(cached[:limit])
 
         videos = self._run_youtube_search(
-            keyword, limit, on_candidates=on_candidates
+            keyword, limit, on_candidates=on_candidates, timeout=timeout
         )
         with self.state.lock:
             existing = self.state.youtube_search_cache.get(keyword)

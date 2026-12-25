@@ -12803,7 +12803,7 @@ function renderEntry(entry) {
   entry.renderDeferred = false;
 
   entry.logsEl.textContent = "";
-  if (entry.thinking) {
+  if (entry.thinking && !entry.text && !entry.output) {
     const div = document.createElement("div");
     div.className = "log-line";
     div.textContent = "thinking...";
@@ -38435,11 +38435,16 @@ function submitText(text, fromChoice = false) {
       const showAnswerProgress = logText.startsWith(
         "[minimum_open_search:"
       ) || logText.startsWith("[keenable:");
-      if (entry.kind === "assistant" && isDocumentationLanguage(entry.language)) {
+      if (
+        entry.kind === "assistant"
+        && !appState?.local_llm_chat_mode
+        && isDocumentationLanguage(entry.language)
+      ) {
         if (showAnswerProgress) {
           entry.thinking = false;
         } else {
-          if (!entry.thinking) {
+          // Never re-show "thinking..." above text that already arrived.
+          if (!entry.thinking && !entry.text) {
             entry.thinking = true;
             scheduleRender(entry);
           }
@@ -38455,7 +38460,11 @@ function submitText(text, fromChoice = false) {
       // pinned result lists (/reddit): it replaces a single line rather than
       // appending new lines above the results.
       if (entry.el.classList.contains("wiki-article")) return;
-      if (entry.kind === "assistant" && isDocumentationLanguage(entry.language)) {
+      if (
+        entry.kind === "assistant"
+        && !appState?.local_llm_chat_mode
+        && isDocumentationLanguage(entry.language)
+      ) {
         return;
       }
       const clean = scrubModelNames(data.text || "").replace(/\s+$/g, "");

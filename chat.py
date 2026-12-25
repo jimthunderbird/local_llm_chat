@@ -4391,6 +4391,7 @@ def stream_answer(
     metrics: dict | None = None,
     emit: Callable[[str], None] | None = None,
     think: bool = False,
+    deadline_seconds: float | None = None,
 ) -> str:
     """Send the prompt to Ollama and stream the generated answer to stdout.
 
@@ -4408,6 +4409,12 @@ def stream_answer(
 
     ``think`` enables the model's reasoning mode. Ollama streams reasoning in
     a separate ``thinking`` field, so it never leaks into the answer text.
+
+    ``deadline_seconds`` optionally bounds the whole generation. A model that
+    never emits an answer token (for example one that keeps reasoning despite
+    ``think=False``) would otherwise leave a caller waiting indefinitely. When
+    the deadline is hit the partial answer is returned; if nothing was emitted
+    yet, a RuntimeError is raised so the caller can show a real response.
     """
     def output(text: str, end: str = "", flush: bool = True) -> None:
         if emit is not None:
@@ -4436,6 +4443,7 @@ def stream_answer(
     request_started = time.monotonic()
     first_token_elapsed: float | None = None
     final_event: dict = {}
+    deadline_hit = False
 
     def emit_translation(segment: str) -> None:
         nonlocal translation_started
@@ -4471,6 +4479,12 @@ def stream_answer(
         ) as response:
             response.raise_for_status()
             for line in response.iter_lines(decode_unicode=True):
+                if (
+                    deadline_seconds is not None
+                    and time.monotonic() - request_started > deadline_seconds
+                ):
+                    deadline_hit = True
+                    break
                 if not line:
                     continue
                 try:
@@ -4505,6 +4519,16 @@ def stream_answer(
         raise RuntimeError(
             f"Could not reach Ollama at {OLLAMA_HOST}. Is it running? ({exc})"
         ) from exc
+
+    if deadline_hit:
+        if not chunks:
+            raise RuntimeError(
+                f"{model} did not return an answer within "
+                f"{int(deadline_seconds or 0)} seconds."
+            )
+        output(
+            f"\n\n[Answer stopped after {int(deadline_seconds or 0)} seconds.]"
+        )
 
     trailing = evidence_filter.feed(citation_filter.flush())
     trailing += evidence_filter.flush()

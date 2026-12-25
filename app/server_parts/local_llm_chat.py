@@ -12,6 +12,16 @@ from .core import *
 LOCAL_LLM_CHAT_MODEL = chat.SIMPLE_ANSWER_MODEL
 local_llm_chat_model = LOCAL_LLM_CHAT_MODEL
 
+# prompts/local_llm_chat.prompt task.chat_not_working: a local answer must
+# always finish. Without a deadline a model that keeps reasoning without
+# emitting answer tokens can leave the browser on "thinking..." forever.
+LOCAL_LLM_CHAT_DEADLINE_SECONDS = 180
+
+# Automatic related-video lookup is optional decoration, not part of the
+# answer. Keep its live search short so it can never hold the chat request
+# open for the full YouTube-search timeout.
+RELATED_VIDEO_TIMEOUT_SECONDS = 40
+
 # prompts/local_llm_chat.prompt task.small_rolling_context: every question
 # keeps the last 400 words spoken before it as rolling context, so follow-up
 # questions and references stay coherent without any retrieval.
@@ -66,6 +76,7 @@ def answer_direct(
     question: str,
     emit: Callable[[str], None],
     context: str = "",
+    deadline_seconds: float | None = LOCAL_LLM_CHAT_DEADLINE_SECONDS,
 ) -> str:
     """Answer from the local model's own knowledge, with no retrieval."""
     context = str(context or "").strip()
@@ -77,9 +88,12 @@ def answer_direct(
             ),
             model=LOCAL_LLM_CHAT_MODEL,
             emit=emit,
+            deadline_seconds=deadline_seconds,
         )
-    return chat.answer_simple_question(
-        question,
+    prompt = chat.SIMPLE_ANSWER_PROMPT.format(question=question.strip())
+    return chat.stream_answer(
+        prompt,
         model=LOCAL_LLM_CHAT_MODEL,
         emit=emit,
+        deadline_seconds=deadline_seconds,
     )

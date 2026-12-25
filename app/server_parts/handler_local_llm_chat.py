@@ -7,6 +7,7 @@ import re
 from .core import *
 from .local_llm_chat import (
     LOCAL_LLM_CHAT_MODEL,
+    RELATED_VIDEO_TIMEOUT_SECONDS,
     ROLLING_CONTEXT_WORDS,
     answer_direct,
     build_rolling_context,
@@ -90,6 +91,11 @@ class HandlerLocalLLMChatMixin:
         state.research_with_news_mode = False
         state.exa_mode = False
         state.local_llm_chat_mode = True
+        # A previous Rust/Go/PHP answer may have left a documentation
+        # language on the session. Local answers are not documentation
+        # backed: keeping that value makes the browser hide the local
+        # progress logs and show a "thinking..." indicator instead.
+        state.code_language = ""
         state.clear_context()
 
     def _run_local_llm_chat_question(self, question: str) -> None:
@@ -106,14 +112,24 @@ class HandlerLocalLLMChatMixin:
 
         resolved = question
         if state.conversation:
-            resolution = state.resolve_question(question)
-            if resolution.question != question:
+            try:
+                resolution = state.resolve_question(question)
+            except Exception as exc:
+                # Follow-up resolution is an optimization. A failure must not
+                # prevent the local model from answering the original text.
                 self._sse_text(
                     "log",
-                    "[/local_llm_chat: interpreting the follow-up as: "
-                    f"{resolution.question}]",
+                    "[/local_llm_chat: could not resolve the follow-up "
+                    f"context ({exc}); using the question as written]",
                 )
-                resolved = resolution.question
+            else:
+                if resolution.question != question:
+                    self._sse_text(
+                        "log",
+                        "[/local_llm_chat: interpreting the follow-up as: "
+                        f"{resolution.question}]",
+                    )
+                    resolved = resolution.question
 
         # prompts/local_llm_chat.prompt task.small_rolling_context: keep the
         # last 400 words spoken before this question as rolling context.
@@ -144,6 +160,14 @@ class HandlerLocalLLMChatMixin:
             self._sse_text("delta", answer)
 
         answer = (answer or "").strip()
+        if not answer:
+            # Never finish with an empty entry: the browser would keep the
+            # answer blank and can keep its progress indicator visible.
+            answer = (
+                "The local model returned an empty answer. "
+                "Please try rephrasing the question."
+            )
+            self._sse_text("delta", answer)
         state.latest_answer = answer
         state.latest_sources = []
         state.latest_benchmark = None
@@ -184,7 +208,11 @@ class HandlerLocalLLMChatMixin:
                     f"the previous question: {keyword}]",
                 )
         try:
-            videos = self._cached_youtube_search(keyword, 4)
+            videos = self._cached_youtube_search(
+                keyword,
+                4,
+                timeout=RELATED_VIDEO_TIMEOUT_SECONDS,
+            )
         except Exception as exc:
             self._sse_text(
                 "log",
