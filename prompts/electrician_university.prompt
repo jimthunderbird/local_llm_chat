@@ -1,10 +1,8 @@
 pdf_books {
-  for index from 01 to 24:
-  - https://legacy.maritime.org/doc/neets/mod{index}.pdf
-  https://getlicenseready.com/nec-quick-reference-guide.pdf
-
   for index from 73 to 96:
   - https://www.compatt.com/tutorials/neets/New_PDF/141{index}A.pdf
+
+  https://getlicenseready.com/nec-quick-reference-guide.pdf
 }
 
 books_directory: {directory_of_this_prompt}/../.chat/electrician_university/books/
@@ -16,6 +14,12 @@ knowledge_model {
 }
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
+
+task.remove_old_books_and_knowledge (completed) {
+  remove the following books and knowledge:
+  for index from 01 to 24:
+  - https://legacy.maritime.org/doc/neets/mod{index}.pdf
+}
 
 task.update_pdf_books (completed) {
   update {pdf_books}, list and learn all the new books

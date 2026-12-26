@@ -254,8 +254,8 @@ ELECTRICIAN_USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
 )
 
-# The Navy's public NEETS index at https://legacy.maritime.org/doc/neets/
-# numbers the modules 01..24. The titles are the official module titles.
+# The NEETS series numbers the modules 01..24. The titles are the official
+# module titles used by the current NAVEDTRA editions.
 NEETS_MODULES = [
     (
         1,
@@ -341,13 +341,6 @@ ELECTRICIAN_CEC_BOOK = (
 )
 
 
-def _neets_filename(number: int, title: str) -> str:
-    """Return a readable, filesystem-safe NEETS module filename."""
-    cleaned = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', " ", title)
-    cleaned = " ".join(cleaned.split())
-    return f"NEETS Module {number:02d} - {cleaned}.pdf"
-
-
 # prompts/electrician_university.prompt task.update_pdf_books adds the current
 # NAVEDTRA editions of the same twenty-four modules from compatt.com. Their
 # NAVEDTRA numbers run from 14173A through 14196A, which is why the prompt
@@ -429,17 +422,7 @@ ELECTRICIAN_NEETS_CURRENT_BOOKS = [
     for number, _title, short_title in NEETS_MODULES
 ]
 
-ELECTRICIAN_BOOKS = [
-    {
-        "name": _neets_filename(number, title),
-        "title": f"NEETS Module {number:02d}: {title}",
-        "short_title": short_title,
-        "url": f"https://legacy.maritime.org/doc/neets/mod{number:02d}.pdf",
-        "kind": "neets",
-        "number": number,
-    }
-    for number, title, short_title in NEETS_MODULES
-] + ELECTRICIAN_NEETS_CURRENT_BOOKS + [
+ELECTRICIAN_BOOKS = ELECTRICIAN_NEETS_CURRENT_BOOKS + [
     {
         "name": ELECTRICIAN_NEC_BOOK[0],
         "title": ELECTRICIAN_NEC_BOOK[1],
