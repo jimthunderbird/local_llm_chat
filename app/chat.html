@@ -7995,6 +7995,23 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  /* prompts/electrician_university.prompt task.reserve_all_figures: the
+     saved page_N.html shows the original PDF page image beside its English
+     and Simplified Chinese text. */
+  .electrician-translate-body.has-html {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    white-space: normal;
+  }
+  .electrician-translate-body.has-html iframe {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 62vh;
+    border: 0;
+    background: #f7f5ef;
+  }
   #electrician-video-panel {
     position: fixed;
     inset: 0;
@@ -21326,6 +21343,33 @@ async function showElectricianTranslationPage(page) {
   }
   if (electricianTranslateBodyEl) {
     electricianTranslateBodyEl.textContent = "Loading page…";
+    electricianTranslateBodyEl.classList.remove("has-html");
+  }
+  try {
+    const htmlResponse = await fetch(
+      "/api/electrician_translation_page_html?"
+      + `name=${encodeURIComponent(state.name)}&page=${pageNumber}`,
+      { cache: "no-store" }
+    );
+    if (htmlResponse.ok) {
+      const document = await htmlResponse.text();
+      if (electricianTranslateState !== state) return;
+      if (electricianTranslateBodyEl) {
+        const frame = document.createElement("iframe");
+        frame.title = `${state.title || state.name} — page ${pageNumber}`;
+        frame.srcdoc = document;
+        electricianTranslateBodyEl.classList.add("has-html");
+        electricianTranslateBodyEl.replaceChildren(frame);
+      }
+      return;
+    }
+    throw new Error(`HTTP ${htmlResponse.status}`);
+  } catch (error) {
+    if (electricianTranslateState !== state) return;
+    if (electricianTranslateBodyEl) {
+      electricianTranslateBodyEl.classList.remove("has-html");
+    }
+    // Fall back to the saved bilingual text when the HTML page cannot load.
   }
   try {
     const response = await fetch(

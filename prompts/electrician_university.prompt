@@ -14,6 +14,11 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.reserve_all_figures (completed) {
+  currently, we have:
+  .chat/electrician_university/books/NEETS\ Module\ 01\ -\ Introduction\ to\ Matter\,\ Energy\,\ and\ Direct\ Current/page_N.txt, please add page_N.html, the goal is to reserve all the graphs of the original pdf book, and add the simplified chinese translation
+}
+
 task.up_down_arrow_shortcut.bug (completed) {
   reference task.up_down_arrow_shortcut:
   when press the up arrow, we expect the page scroll up

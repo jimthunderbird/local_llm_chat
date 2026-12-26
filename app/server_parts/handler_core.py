@@ -1218,6 +1218,26 @@ class HandlerCoreMixin:
                 return
             self._send_electrician_translation_page(name, page)
             return
+        if path == "/api/electrician_translation_page_html":
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0]
+            try:
+                page = int((params.get("page") or ["1"])[0])
+            except (TypeError, ValueError):
+                self._send_error_json("Missing or invalid PDF page", 400)
+                return
+            self._send_electrician_translation_page_html(name, page)
+            return
+        if path == "/api/electrician_translation_page_image":
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0]
+            try:
+                page = int((params.get("page") or ["1"])[0])
+            except (TypeError, ValueError):
+                self._send_error_json("Missing or invalid PDF page", 400)
+                return
+            self._send_electrician_translation_page_image(name, page)
+            return
         if path == "/api/pdf_book_page_image":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]

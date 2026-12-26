@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import random
 import re
+import subprocess
+from html import escape
+from urllib.parse import quote
 
 from .core import *
 from .books import (
@@ -171,6 +174,15 @@ ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS = 400
 ELECTRICIAN_TRANSLATION_MODEL = os.environ.get(
     "OLLAMA_ELECTRICIAN_TRANSLATION_MODEL", "qwen4:35b-a3b"
 )
+# prompts/electrician_university.prompt task.reserve_all_figures: every
+# translated page also gets a page_N.html beside its page_N.txt.  The HTML
+# keeps the original PDF page as page_N.png (rendered with poppler, so every
+# diagram, graph, and figure survives) and shows the English source next to
+# the Simplified Chinese translation.
+ELECTRICIAN_PAGE_IMAGE_DPI = 120
+_ELECTRICIAN_PAGE_HTML_LOCKS: dict[str, threading.Lock] = {}
+_ELECTRICIAN_PAGE_HTML_LOCKS_LOCK = threading.Lock()
+
 ELECTRICIAN_TRANSLATION_PROMPT = """You translate electrical training material into Simplified Chinese.
 
 Translate the English page below into natural, accurate Simplified Chinese.
@@ -1640,14 +1652,332 @@ def translate_electrician_book_page(name: str, page: int) -> dict:
         temporary.write_text(content, encoding="utf-8")
         temporary.replace(file_path)
 
+        # Keep the original page image and readable HTML beside the text.
+        try:
+            ensure_electrician_page_html(name, page)
+        except (OSError, RuntimeError, ValueError):
+            pass
+
         status = electrician_translation_status(name)
         return {
             "name": path.name,
             "page": page,
             "pages": pages,
             "text": content,
+            "html_url": (
+                "/api/electrician_translation_page_html"
+                f"?name={quote(path.name)}&page={page}"
+            ),
             **status,
         }
+
+
+def electrician_page_image_path(name: str, page: int) -> Path:
+    """Return the original PDF page image saved beside page_N.html."""
+    return electrician_translation_dir(name) / f"page_{int(page)}.png"
+
+
+def electrician_page_html_path(name: str, page: int) -> Path:
+    """Return the figure-preserving HTML page beside page_N.txt."""
+    return electrician_translation_dir(name) / f"page_{int(page)}.html"
+
+
+def _electrician_page_html_lock(name: str) -> threading.Lock:
+    with _ELECTRICIAN_PAGE_HTML_LOCKS_LOCK:
+        lock = _ELECTRICIAN_PAGE_HTML_LOCKS.get(name)
+        if lock is None:
+            lock = threading.Lock()
+            _ELECTRICIAN_PAGE_HTML_LOCKS[name] = lock
+        return lock
+
+
+def _render_electrician_page_image(name: str, page: int) -> Path:
+    """Render one PDF page to page_N.png so all graphs are preserved."""
+    target = electrician_page_image_path(name, page)
+    try:
+        if target.is_file() and target.stat().st_size > 0:
+            return target
+    except OSError:
+        pass
+    path = _electrician_book_path(name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    prefix = target.with_name(
+        f"{target.stem}.tmp-{os.getpid()}-{threading.get_ident()}"
+    )
+    rendered = Path(str(prefix) + ".png")
+    commands = [
+        [
+            "pdftoppm",
+            "-f",
+            str(int(page)),
+            "-l",
+            str(int(page)),
+            "-png",
+            "-r",
+            str(ELECTRICIAN_PAGE_IMAGE_DPI),
+            "-singlefile",
+            str(path),
+            str(prefix),
+        ],
+        [
+            "pdftocairo",
+            "-png",
+            "-r",
+            str(ELECTRICIAN_PAGE_IMAGE_DPI),
+            "-f",
+            str(int(page)),
+            "-l",
+            str(int(page)),
+            "-singlefile",
+            str(path),
+            str(prefix),
+        ],
+    ]
+    last_error = ""
+    for command in commands:
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=90
+            )
+        except FileNotFoundError:
+            last_error = f"{command[0]} is not installed"
+            continue
+        except subprocess.SubprocessError as exc:
+            last_error = str(exc)
+            continue
+        if result.returncode == 0 and rendered.is_file():
+            try:
+                rendered.replace(target)
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Could not store the PDF page image: {exc}"
+                ) from exc
+            return target
+        last_error = " ".join(
+            (result.stderr or result.stdout or "").split()
+        )[:300]
+        try:
+            rendered.unlink(missing_ok=True)
+        except OSError:
+            pass
+    raise RuntimeError(
+        "Could not render the PDF page image"
+        + (f": {last_error}" if last_error else "")
+    )
+
+
+def _split_electrician_bilingual_text(content: str) -> tuple[str, str]:
+    """Split one saved page_N.txt into its English and Chinese parts."""
+    body = content
+    header = re.match(r"\s*Page\s+\d+\s*\n", body, re.I)
+    if header:
+        body = body[header.end():]
+    english, chinese = body, ""
+    if "简体中文:" in body:
+        english, chinese = body.split("简体中文:", 1)
+    if english.lstrip().startswith("English:"):
+        english = english.lstrip()[len("English:"):]
+    return english.strip(), chinese.strip()
+
+
+def _electrician_html_paragraphs(text: str) -> str:
+    """Render one page's text as escaped HTML paragraphs."""
+    paragraphs: list[str] = []
+    for block in re.split(r"\n\s*\n", text):
+        block = " ".join(block.split())
+        if block:
+            paragraphs.append(f"<p>{escape(block)}</p>")
+    return "\n".join(paragraphs) or '<p class="empty">（无内容）</p>'
+
+
+def _build_electrician_page_html(
+    name: str, page: int, image_name: str | None
+) -> str:
+    """Build the standalone figure-preserving HTML for one page."""
+    text_path = electrician_translation_page_path(name, page)
+    content = text_path.read_text(encoding="utf-8", errors="replace")
+    english, chinese = _split_electrician_bilingual_text(content)
+    title = escape(f"{Path(name).stem} — Page {int(page)}")
+    figure = ""
+    if image_name:
+        figure = (
+            '<figure class="original">'
+            f'<img src="{escape(image_name)}" '
+            f'alt="Original PDF page {int(page)}" loading="lazy">'
+            f'<figcaption>Original PDF page {int(page)}</figcaption>'
+            "</figure>"
+        )
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+  :root {{ color-scheme: light; }}
+  body {{
+    margin: 0;
+    padding: 18px 20px 28px;
+    background: #f7f5ef;
+    color: #1c1c1c;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+      -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 15px;
+    line-height: 1.7;
+  }}
+  header {{
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: -18px -20px 16px;
+    padding: 10px 20px;
+    background: rgba(247, 245, 239, .96);
+    border-bottom: 1px solid #d8d2c4;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: .04em;
+    color: #6b5b3e;
+  }}
+  figure.original {{
+    margin: 0 0 20px;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid #ddd6c8;
+    border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(80, 63, 31, .08);
+    text-align: center;
+  }}
+  figure.original img {{
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }}
+  figcaption {{
+    margin-top: 8px;
+    color: #8a806e;
+    font-size: 11px;
+    letter-spacing: .03em;
+  }}
+  section {{ margin-top: 18px; }}
+  h2 {{
+    margin: 0 0 8px;
+    color: #8a5a14;
+    font-size: 14px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }}
+  section.zh h2 {{ text-transform: none; }}
+  p {{ margin: 0 0 .75em; text-align: justify; }}
+  p.empty, .missing {{ color: #9b9280; font-style: italic; }}
+  .missing {{ margin-bottom: 18px; }}
+</style>
+</head>
+<body>
+<header>{title}</header>
+{figure}
+<section class="en">
+<h2>English</h2>
+{_electrician_html_paragraphs(english)}
+</section>
+<section class="zh">
+<h2>简体中文</h2>
+{_electrician_html_paragraphs(chinese)}
+</section>
+</body>
+</html>
+"""
+
+
+def ensure_electrician_page_html(name: str, page: int) -> Path:
+    """Create page_N.html (with the original page image) when needed."""
+    page = int(page)
+    text_path = electrician_translation_page_path(name, page)
+    if not text_path.is_file():
+        raise ValueError("This page has not been translated yet")
+    html_path = electrician_page_html_path(name, page)
+    image_path = electrician_page_image_path(name, page)
+    with _electrician_page_html_lock(name):
+        try:
+            fresh = (
+                html_path.is_file()
+                and html_path.stat().st_mtime >= text_path.stat().st_mtime
+                and image_path.is_file()
+                and image_path.stat().st_size > 0
+            )
+        except OSError:
+            fresh = False
+        if fresh:
+            return html_path
+        image_name: str | None = None
+        try:
+            image_name = _render_electrician_page_image(name, page).name
+        except (OSError, RuntimeError):
+            image_name = None
+        document = _build_electrician_page_html(name, page, image_name)
+        html_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = html_path.with_name(html_path.name + ".part")
+        temporary.write_text(document, encoding="utf-8")
+        temporary.replace(html_path)
+        return html_path
+
+
+def ensure_electrician_book_html(
+    name: str, progress=None, force: bool = False
+) -> dict:
+    """Create page_N.html for every translated page of one book."""
+    status = electrician_translation_status(name)
+    pages = [int(page) for page in status.get("translated_pages", [])]
+    created = 0
+    errors: list[dict] = []
+    for index, page in enumerate(pages, start=1):
+        if not force:
+            try:
+                html_path = electrician_page_html_path(name, page)
+                image_path = electrician_page_image_path(name, page)
+                text_path = electrician_translation_page_path(name, page)
+                if (
+                    html_path.is_file()
+                    and html_path.stat().st_mtime >= text_path.stat().st_mtime
+                    and image_path.is_file()
+                ):
+                    continue
+            except OSError:
+                pass
+        try:
+            ensure_electrician_page_html(name, page)
+            created += 1
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append({"page": page, "error": str(exc)})
+        if progress is not None:
+            try:
+                progress(index, len(pages), page)
+            except Exception:
+                pass
+    return {
+        "name": status.get("name", name),
+        "pages": len(pages),
+        "created": created,
+        "errors": errors,
+    }
+
+
+def read_electrician_page_html(
+    name: str, page: int, browser: bool = False
+) -> str:
+    """Return one figure-preserving page_N.html document."""
+    path = ensure_electrician_page_html(name, page)
+    document = path.read_text(encoding="utf-8", errors="replace")
+    if browser:
+        image = electrician_page_image_path(name, page)
+        url = (
+            "/api/electrician_translation_page_image"
+            f"?name={quote(Path(name).name)}&page={int(page)}"
+        )
+        document = document.replace(
+            f'src="{escape(image.name)}"', f'src="{escape(url)}"'
+        )
+    return document
 
 
 __all__ = [
@@ -1678,6 +2008,11 @@ __all__ = [
     "electrician_translation_dir",
     "electrician_translation_page_path",
     "electrician_translation_status",
+    "electrician_page_html_path",
+    "electrician_page_image_path",
+    "ensure_electrician_book_html",
+    "ensure_electrician_page_html",
+    "read_electrician_page_html",
     "read_electrician_translation_page",
     "translate_electrician_book_page",
     "electrician_university_status",

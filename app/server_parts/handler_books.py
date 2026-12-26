@@ -987,6 +987,72 @@ class HandlerBooksMixin:
                 f"Could not read the translated page: {exc}", 502
             )
 
+    def _send_electrician_translation_page_html(
+        self, name: str, page: int
+    ) -> None:
+        """Serve page_N.html, which keeps the original page's figures."""
+        from .electrician_university import read_electrician_page_html
+
+        if not name:
+            self._send_error_json("Missing PDF book name", 400)
+            return
+        try:
+            document = read_electrician_page_html(
+                name, page, browser=True
+            )
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not build the translated page: {exc}", 502
+            )
+            return
+        data = document.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _send_electrician_translation_page_image(
+        self, name: str, page: int
+    ) -> None:
+        """Serve the original PDF page image used by page_N.html."""
+        from .electrician_university import (
+            electrician_page_image_path,
+            ensure_electrician_page_html,
+        )
+
+        if not name:
+            self._send_error_json("Missing PDF book name", 400)
+            return
+        try:
+            ensure_electrician_page_html(name, page)
+            path = electrician_page_image_path(name, page)
+            data = path.read_bytes()
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the translated page image: {exc}", 502
+            )
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _handle_electrician_translate_page(
         self, name: str, page: int
     ) -> None:
