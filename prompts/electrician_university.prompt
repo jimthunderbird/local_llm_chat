@@ -16,7 +16,7 @@ english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
 task.shortcut_previous_next (completed) {
   reference task.simplified_chinese_translation:
-  - create keybord shorcut for the modal of the Simplified Chiense Version modal:
+  - create keybord shorcut for the modal of the Simplified Chiense Version:
     - right arrow, go to next page
     - left arrow, go to previous page
 }

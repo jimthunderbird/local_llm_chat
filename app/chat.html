@@ -35961,11 +35961,12 @@ electricianTranslateNextEl?.addEventListener("click", (event) => {
 });
 // prompts/electrician_university.prompt task.shortcut_previous_next:
 // while the Simplified Chinese Version modal is open, the left and right
-// arrow keys page backwards and forwards through the translation.
+// arrow keys page backwards and forwards through the translation. Run in the
+// capture phase so a focused chat composer (vim keys) or an earlier bubble
+// handler cannot consume the arrows before the modal sees them.
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
-    return;
-  }
+  if (event.defaultPrevented || event.isComposing) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (!electricianTranslatePanelEl || electricianTranslatePanelEl.hidden) return;
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   const target = event.target;
@@ -35977,12 +35978,15 @@ document.addEventListener("keydown", (event) => {
   ) {
     return;
   }
-  if (!electricianTranslateState) return;
+  const state = electricianTranslateState;
+  if (!state || !state.pages) return;
   event.preventDefault();
   event.stopPropagation();
   const delta = event.key === "ArrowRight" ? 1 : -1;
-  showElectricianTranslationPage(electricianTranslateState.page + delta);
-});
+  const nextPage = state.page + delta;
+  if (nextPage < 1 || nextPage > state.pages || nextPage === state.page) return;
+  showElectricianTranslationPage(nextPage);
+}, true);
 electricianChatMessagesEl?.addEventListener("mousedown", (event) => {
   if (event.button !== 0) return;
   electricianChatPointerDown = true;
