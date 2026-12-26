@@ -35968,7 +35968,9 @@ electricianTranslateNextEl?.addEventListener("click", (event) => {
 // keyboard focus is still parked in a textbox behind the overlay (macOS
 // Safari/Firefox do not move focus to a button when it is clicked).
 // prompts/electrician_university.prompt task.up_down_arrow_shortcut:
-// up/down scroll the translated page body by roughly one screenful.
+// up/down scroll the translated page body by roughly one screenful. When the
+// current page is short enough to fit without scrolling, they turn the page
+// instead so the shortcut never looks dead (task.up_down_arrow_shortcut.bug).
 window.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -35978,11 +35980,20 @@ window.addEventListener("keydown", (event) => {
     if (!body) return;
     event.preventDefault();
     event.stopPropagation();
+    const direction = event.key === "ArrowDown" ? 1 : -1;
     const step = Math.max(80, Math.round(body.clientHeight * 0.85));
-    body.scrollBy({
-      top: event.key === "ArrowDown" ? step : -step,
-      behavior: "smooth",
-    });
+    if (body.scrollHeight - body.clientHeight <= 0) {
+      // The page fits without scrolling (common on the short first page), so
+      // a scroll would look like a no-op. Treat up/down as page turns instead
+      // so the shortcut always does something visible.
+      const state = electricianTranslateState;
+      if (!state || !state.pages) return;
+      const nextPage = state.page + direction;
+      if (nextPage < 1 || nextPage > state.pages || nextPage === state.page) return;
+      showElectricianTranslationPage(nextPage);
+      return;
+    }
+    body.scrollBy({ top: direction * step, behavior: "smooth" });
     return;
   }
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

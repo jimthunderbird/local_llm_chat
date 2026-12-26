@@ -14,6 +14,13 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.up_down_arrow_shortcut.bug (completed) {
+  reference task.up_down_arrow_shortcut:
+  when press the up arrow, we expect the page scroll up
+  when press the down arrow, we expect the page scroll down
+  but right now it's not happening
+}
+
 task.up_down_arrow_shortcut (completed) {
   reference task.bug:
   when I click open "Simplified Chiense Version" button, it shows the modal, please add the following keyboard shortcuts:
@@ -34,8 +41,8 @@ task.bug (completed) {
 task.shortcut_previous_next (completed) {
   reference task.simplified_chinese_translation:
   - create keybord shorcut for the modal of the Simplified Chiense Version:
-    - right arrow, go to next page
-    - left arrow, go to previous page
+  - right arrow, go to next page
+  - left arrow, go to previous page
 }
 
 task.simplified_chinese_translation (completed) {
@@ -60,7 +67,7 @@ task.local_instant_answer_modal.dictionary (completed) {
 
 task.case_based_question_local_answer_cache (completed) {
   - when clicking on "Local Answer" button:
-    - after generating the answer, store it in a case-specific cache file, so next time when we click on this button on this question again, we show the cached answer
+  - after generating the answer, store it in a case-specific cache file, so next time when we click on this button on this question again, we show the cached answer
 }
 
 task.no_scrolling_on_local_answer (completed) {
@@ -70,7 +77,7 @@ task.no_scrolling_on_local_answer (completed) {
 task.better_local_answer (completed) {
   reference task.local_instant_answer:
   - when clicking on "Local Answer" button:
-    - use the current ending words - 400 words as context, try to give an answer only to "questions in the *current* pargraph the button is located at" using knowledge_model.qwen4:35b-a3b
+  - use the current ending words - 400 words as context, try to give an answer only to "questions in the *current* pargraph the button is located at" using knowledge_model.qwen4:35b-a3b
 }
 
 task.local_instant_answer (completed) {
@@ -160,11 +167,11 @@ task (completed) {
   - download all {pdf_books} to {books_directory}
   - follow the learning algorithm from /learn_git_repo, learn all the books in {books_directory}
   - create command /electrician_university:
-    - once enter {
-      pop up a book modal {
-        - it should allow me a ask new question
-        - for each question, it should allow me to ask follow-up questions
-        - it should also has an option to present me a random question, then show me the answer, and allow me ask follow-up questions to that question
-      }
+  - once enter {
+    pop up a book modal {
+      - it should allow me a ask new question
+      - for each question, it should allow me to ask follow-up questions
+      - it should also has an option to present me a random question, then show me the answer, and allow me ask follow-up questions to that question
     }
+  }
 }
