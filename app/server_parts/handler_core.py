@@ -1203,6 +1203,21 @@ class HandlerCoreMixin:
         if path == "/api/electrician_case_study_history":
             self._send_electrician_case_study_history()
             return
+        if path == "/api/electrician_translation_status":
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0]
+            self._send_electrician_translation_status(name)
+            return
+        if path == "/api/electrician_translation_page":
+            params = parse_qs(parsed.query)
+            name = (params.get("name") or [""])[0]
+            try:
+                page = int((params.get("page") or ["1"])[0])
+            except (TypeError, ValueError):
+                self._send_error_json("Missing or invalid PDF page", 400)
+                return
+            self._send_electrician_translation_page(name, page)
+            return
         if path == "/api/pdf_book_page_image":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2222,6 +2237,24 @@ class HandlerCoreMixin:
             if self._read_json() is None:
                 return
             self._handle_electrician_learn_all()
+            return
+        if parsed.path == "/api/electrician_translate_page":
+            # prompts/electrician_university.prompt
+            # task.simplified_chinese_translation: translate one PDF page
+            # and save the English+Chinese text under the book directory.
+            payload = self._read_json()
+            if payload is None:
+                return
+            name = str(payload.get("name") or "").strip()
+            try:
+                page = int(payload.get("page"))
+            except (TypeError, ValueError):
+                self._send_error_json("Missing or invalid PDF page", 400)
+                return
+            if not name:
+                self._send_error_json("Missing PDF book name", 400)
+                return
+            self._handle_electrician_translate_page(name, page)
             return
         if parsed.path == "/api/electrician_local_answer":
             # prompts/electrician_university.prompt task.better_local_answer:

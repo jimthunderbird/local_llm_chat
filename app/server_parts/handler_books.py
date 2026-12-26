@@ -951,6 +951,60 @@ class HandlerBooksMixin:
         status = electrician_university_status()
         self._send_json({"started": started, **status})
 
+    def _send_electrician_translation_status(self, name: str) -> None:
+        """Return how much of one electrician book is translated."""
+        from .electrician_university import electrician_translation_status
+
+        if not name:
+            self._send_error_json("Missing PDF book name", 400)
+            return
+        try:
+            self._send_json(electrician_translation_status(name))
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the translation status: {exc}", 502
+            )
+
+    def _send_electrician_translation_page(self, name: str, page: int) -> None:
+        """Return one saved translated page for the simplified-Chinese modal."""
+        from .electrician_university import (
+            read_electrician_translation_page,
+        )
+
+        if not name:
+            self._send_error_json("Missing PDF book name", 400)
+            return
+        try:
+            self._send_json(
+                read_electrician_translation_page(name, page)
+            )
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the translated page: {exc}", 502
+            )
+
+    def _handle_electrician_translate_page(
+        self, name: str, page: int
+    ) -> None:
+        """Translate one PDF page into Simplified Chinese and save it."""
+        from .electrician_university import translate_electrician_book_page
+
+        try:
+            result = translate_electrician_book_page(name, page)
+        except ValueError as exc:
+            self._send_error_json(str(exc), 404)
+            return
+        except (OSError, RuntimeError, requests.RequestException) as exc:
+            self._send_error_json(
+                f"Could not translate the PDF page: {exc}", 502
+            )
+            return
+        self._send_json(result)
+
     def _send_electrician_chat_history(self) -> None:
         """Return the aggregate electrician Q&A history."""
         from .electrician_university import load_electrician_chat_history

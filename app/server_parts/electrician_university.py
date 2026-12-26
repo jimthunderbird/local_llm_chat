@@ -19,6 +19,9 @@ from .core import *
 from .books import (
     ELECTRICIAN_BOOKS_DIR,
     ELECTRICIAN_KNOWLEDGE_DIR,
+    _PDF_BOOK_READER_LOCK,
+    _pdf_book_reader,
+    _pdf_page_paragraphs,
     list_pdf_books,
     pdf_book_path,
 )
@@ -158,6 +161,30 @@ Reply as the instructor. Guide the apprentice toward the next diagnostic or safe
 # visible.
 ELECTRICIAN_LOCAL_ANSWER_MODEL = "qwen4:35b-a3b"
 ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS = 400
+
+# prompts/electrician_university.prompt task.simplified_chinese_translation:
+# the book list translates a whole PDF page by page into Simplified Chinese
+# with qwen4:35b-a3b. Each page keeps the English source next to the Chinese
+# translation under .chat/electrician_university/books/<pdf>/page_N.txt.
+ELECTRICIAN_TRANSLATION_MODEL = os.environ.get(
+    "OLLAMA_ELECTRICIAN_TRANSLATION_MODEL", "qwen4:35b-a3b"
+)
+ELECTRICIAN_TRANSLATION_PROMPT = """You translate electrical training material into Simplified Chinese.
+
+Translate the English page below into natural, accurate Simplified Chinese.
+Keep every technical term, number, unit, formula, and NEC article reference
+exactly correct. Keep the paragraph structure. Do not summarize, explain, or
+add commentary. Reply with the Chinese translation only.
+
+<english_page>
+{text}
+</english_page>
+
+Simplified Chinese translation:
+"""
+
+_ELECTRICIAN_TRANSLATION_LOCKS: dict[str, threading.Lock] = {}
+_ELECTRICIAN_TRANSLATION_LOCKS_LOCK = threading.Lock()
 
 ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
@@ -1488,6 +1515,138 @@ def electrician_book_entries() -> list[dict]:
     return entries
 
 
+def _electrician_book_path(name: str) -> Path:
+    """Return one PDF inside the electrician books directory."""
+    path = pdf_book_path(name)
+    if path is None or not path.is_file():
+        raise ValueError("PDF book not found")
+    if path.parent.resolve() != ELECTRICIAN_BOOKS_DIR.resolve():
+        raise ValueError("Not an electrician book")
+    return path
+
+
+def electrician_translation_dir(name: str) -> Path:
+    """Return the page_N.txt directory for one electrician PDF.
+
+    The PDF file itself occupies books/<file>.pdf, so the per-page translation
+    directory uses the PDF stem: books/<file>/page_N.txt.
+    """
+    path = _electrician_book_path(name)
+    return path.parent / path.stem
+
+
+def electrician_translation_page_path(name: str, page: int) -> Path:
+    """Return the saved translated page file for one PDF page."""
+    return electrician_translation_dir(name) / f"page_{int(page)}.txt"
+
+
+def _electrician_translation_lock(name: str) -> threading.Lock:
+    with _ELECTRICIAN_TRANSLATION_LOCKS_LOCK:
+        lock = _ELECTRICIAN_TRANSLATION_LOCKS.get(name)
+        if lock is None:
+            lock = threading.Lock()
+            _ELECTRICIAN_TRANSLATION_LOCKS[name] = lock
+        return lock
+
+
+def electrician_translation_status(name: str) -> dict:
+    """Report which pages of an electrician PDF already have a translation."""
+    path = _electrician_book_path(name)
+    _reader, pages = _pdf_book_reader(path)
+    directory = electrician_translation_dir(name)
+    translated_pages: list[int] = []
+    if directory.is_dir():
+        for page in range(1, pages + 1):
+            if (directory / f"page_{page}.txt").is_file():
+                translated_pages.append(page)
+    return {
+        "name": path.name,
+        "pages": pages,
+        "translated": len(translated_pages),
+        "translated_pages": translated_pages,
+        "complete": pages > 0 and len(translated_pages) == pages,
+        "model": ELECTRICIAN_TRANSLATION_MODEL,
+    }
+
+
+def _electrician_page_english(name: str, page: int) -> tuple[int, int, str]:
+    """Extract one PDF page as readable English paragraphs."""
+    path = _electrician_book_path(name)
+    reader, pages = _pdf_book_reader(path)
+    if pages <= 0:
+        raise RuntimeError("The PDF has no pages")
+    page = max(1, min(int(page), pages))
+    with _PDF_BOOK_READER_LOCK:
+        text = reader.pages[page - 1].extract_text() or ""
+    paragraphs = _pdf_page_paragraphs(text)
+    return page, pages, "\n\n".join(paragraphs).strip()
+
+
+def read_electrician_translation_page(name: str, page: int) -> dict:
+    """Return the saved English+Chinese text for one translated page."""
+    file_path = electrician_translation_page_path(name, page)
+    if not file_path.is_file():
+        raise ValueError("This page has not been translated yet")
+    return {
+        "name": Path(name).name,
+        "page": int(page),
+        "text": file_path.read_text(encoding="utf-8", errors="replace"),
+    }
+
+
+def translate_electrician_book_page(name: str, page: int) -> dict:
+    """Translate one electrician PDF page, save it, and return the result."""
+    with _electrician_translation_lock(name):
+        path = _electrician_book_path(name)
+        file_path = electrician_translation_page_path(name, page)
+        if file_path.is_file():
+            status = electrician_translation_status(name)
+            return {
+                "name": path.name,
+                "page": int(page),
+                "text": file_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ),
+                **status,
+            }
+
+        page, pages, english = _electrician_page_english(name, page)
+        if not english:
+            raise RuntimeError(f"Page {page} has no extractable English text")
+        chinese = chat.clean_translation(
+            chat.generate_text(
+                ELECTRICIAN_TRANSLATION_PROMPT.format(text=english),
+                model=ELECTRICIAN_TRANSLATION_MODEL,
+                temperature=0.1,
+                num_predict=4096,
+                num_ctx=chat.ANSWER_NUM_CTX,
+            )
+        )
+        if not chinese:
+            raise RuntimeError(
+                "The translation model returned an empty answer"
+            )
+        content = (
+            f"Page {page}\n\n"
+            f"English:\n{english}\n\n"
+            f"简体中文:\n{chinese}\n"
+        )
+        directory = electrician_translation_dir(name)
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary = file_path.with_name(file_path.name + ".part")
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(file_path)
+
+        status = electrician_translation_status(name)
+        return {
+            "name": path.name,
+            "page": page,
+            "pages": pages,
+            "text": content,
+            **status,
+        }
+
+
 __all__ = [
     "ELECTRICIAN_BOOKS",
     "ELECTRICIAN_BOOKS_DIR",
@@ -1504,6 +1663,7 @@ __all__ = [
     "ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR",
     "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",
     "ELECTRICIAN_LOCAL_ANSWER_MODEL",
+    "ELECTRICIAN_TRANSLATION_MODEL",
     "load_electrician_local_answer_cache",
     "save_electrician_local_answer_cache",
     "append_electrician_case_study_history",
@@ -1512,6 +1672,11 @@ __all__ = [
     "delete_electrician_case_study_history",
     "delete_electrician_chat_history",
     "electrician_book_entries",
+    "electrician_translation_dir",
+    "electrician_translation_page_path",
+    "electrician_translation_status",
+    "read_electrician_translation_page",
+    "translate_electrician_book_page",
     "electrician_university_status",
     "ensure_electrician_books",
     "get_electrician_case_study_history_entry",

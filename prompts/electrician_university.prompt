@@ -12,6 +12,24 @@ knowledge_model {
   qwen4:35b-a3b
 }
 
+english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
+
+task.simplified_chinese_translation (completed) {
+  in the book list, next to the button "Read PDF", add a new button "Translate To Simplified Chinese" {
+    - if the specific book already has a simplified chinese version, this button will become "Simplified Chinese Version" {
+      - when clicked {
+        open a modal showing the content of .chat/electrician_university/books/{pdf_file_name}/page_N.txt
+      }
+    }
+    - if the specific book does not have the simplified chinese version yet {
+      - when clicked {
+        - use {english_to_chinese_translation_model} to translate the content of the book pdf page by page to chinese, the translated content (page by page) should be stored in .chat/electrician_university/books/{pdf_file_name}/page_N.txt, the text should have both the original english and the translated chinese
+        - please use a 0% to 100% progress bar showing the translation process
+      }
+    }
+  }
+}
+
 task.local_instant_answer_modal.dictionary (completed) {
   for the text in local instant answer model, make each word dictionary searchable, when clicking on each word, open up the dictionary modal on top of the instant answer modal
 }
