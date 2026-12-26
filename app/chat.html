@@ -35962,22 +35962,16 @@ electricianTranslateNextEl?.addEventListener("click", (event) => {
 // prompts/electrician_university.prompt task.shortcut_previous_next:
 // while the Simplified Chinese Version modal is open, the left and right
 // arrow keys page backwards and forwards through the translation. Run in the
-// capture phase so a focused chat composer (vim keys) or an earlier bubble
-// handler cannot consume the arrows before the modal sees them.
-document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || event.isComposing) return;
+// window capture phase so a focused chat composer (vim keys) or an earlier
+// bubble handler cannot consume the arrows before the modal sees them. The
+// dialog has no editable fields of its own, so the arrows page even when
+// keyboard focus is still parked in a textbox behind the overlay (macOS
+// Safari/Firefox do not move focus to a button when it is clicked).
+window.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (!electricianTranslatePanelEl || electricianTranslatePanelEl.hidden) return;
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  const target = event.target;
-  if (
-    target instanceof HTMLElement
-    && target.closest(
-      "input, textarea, select, [contenteditable='true'], [contenteditable='']"
-    )
-  ) {
-    return;
-  }
   const state = electricianTranslateState;
   if (!state || !state.pages) return;
   event.preventDefault();
