@@ -36025,8 +36025,24 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     const direction = event.key === "ArrowDown" ? 1 : -1;
-    const step = Math.max(80, Math.round(body.clientHeight * 0.85));
-    if (body.scrollHeight - body.clientHeight <= 0) {
+    // The figure-preserving page is rendered inside an iframe whose own
+    // document scrolls; the modal body has overflow:hidden in that mode, so
+    // measuring/scrolling the body alone sees no scroll range and the old
+    // fallback flipped the page instead. Scroll the iframe's document when
+    // present (task.bug.scroll_down_not_working).
+    const frame = body.classList.contains("has-html")
+      ? body.querySelector("iframe")
+      : null;
+    const frameDoc = frame?.contentDocument;
+    const frameWin = frame?.contentWindow;
+    const scroller = frameDoc
+      ? frameDoc.scrollingElement || frameDoc.documentElement || frameDoc.body
+      : body;
+    const viewport = frameWin ? frameWin.innerHeight : body.clientHeight;
+    const maxScroll = scroller
+      ? Math.max(0, scroller.scrollHeight - viewport)
+      : 0;
+    if (maxScroll <= 0) {
       // The page fits without scrolling (common on the short first page), so
       // a scroll would look like a no-op. Treat up/down as page turns instead
       // so the shortcut always does something visible.
@@ -36037,7 +36053,12 @@ window.addEventListener("keydown", (event) => {
       showElectricianTranslationPage(nextPage);
       return;
     }
-    body.scrollBy({ top: direction * step, behavior: "smooth" });
+    const step = Math.max(80, Math.round(viewport * 0.85));
+    if (frameWin) {
+      frameWin.scrollBy({ top: direction * step, behavior: "smooth" });
+    } else {
+      body.scrollBy({ top: direction * step, behavior: "smooth" });
+    }
     return;
   }
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
