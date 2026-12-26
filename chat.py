@@ -4392,6 +4392,8 @@ def stream_answer(
     emit: Callable[[str], None] | None = None,
     think: bool = False,
     deadline_seconds: float | None = None,
+    temperature: float = 0.2,
+    num_predict: int | None = None,
 ) -> str:
     """Send the prompt to Ollama and stream the generated answer to stdout.
 
@@ -4415,6 +4417,9 @@ def stream_answer(
     ``think=False``) would otherwise leave a caller waiting indefinitely. When
     the deadline is hit the partial answer is returned; if nothing was emitted
     yet, a RuntimeError is raised so the caller can show a real response.
+
+    ``temperature`` and ``num_predict`` let a caller tune sampling and the
+    output-token budget while still receiving the reply token by token.
     """
     def output(text: str, end: str = "", flush: bool = True) -> None:
         if emit is not None:
@@ -4423,16 +4428,19 @@ def stream_answer(
             return
         print(text, end=end, flush=flush)
 
+    options: dict = {
+        "temperature": temperature,
+        "num_ctx": ANSWER_NUM_CTX,
+    }
+    if num_predict is not None:
+        options["num_predict"] = num_predict
     payload = {
         "model": model,
         "prompt": prompt,
         "stream": True,
         "think": think,
         "keep_alive": OLLAMA_KEEP_ALIVE,
-        "options": {
-            "temperature": 0.2,
-            "num_ctx": ANSWER_NUM_CTX,
-        },
+        "options": options,
     }
 
     chunks: list[str] = []

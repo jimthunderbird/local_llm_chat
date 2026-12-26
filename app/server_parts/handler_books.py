@@ -1190,17 +1190,41 @@ class HandlerBooksMixin:
     def _handle_electrician_case_study_start(
         self, category: str = "", model: str = ""
     ) -> None:
-        """Create one simulated electrician field case study."""
+        """Create one simulated electrician field case study, streamed.
+
+        prompts/electrician_university.prompt
+        task.streaming_case_study_and_answer: the scenario is sent to the
+        browser token by token as the knowledge model writes it. A retry
+        after a cut-off reply emits ``reset`` so the partial scenario is
+        discarded before the replacement begins.
+        """
         from .electrician_university import start_electrician_case_study
 
+        self._begin_sse()
         try:
-            result = start_electrician_case_study(category, model)
-        except (OSError, RuntimeError) as exc:
-            self._send_error_json(
-                f"Could not create a case study: {exc}", 502
+            result = start_electrician_case_study(
+                category,
+                model,
+                emit=lambda text: self._sse("delta", {"text": text}),
+                reset=lambda: self._sse("reset", {}),
             )
-            return
-        self._send_json(result)
+            self._sse(
+                "done",
+                {
+                    "case_study": result.get("case_study"),
+                    "category": result.get("category"),
+                    "model": result.get("model"),
+                    "benchmark": result.get("benchmark"),
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
 
     def _handle_electrician_case_study_chat(
         self,

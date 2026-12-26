@@ -15,6 +15,10 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.streaming_case_study_and_answer (completed) {
+  when generating new case study and the answer, please stream the output as fast as possible
+}
+
 task.remove_old_books_and_knowledge (completed) {
   remove the following books and knowledge:
   for index from 01 to 24:

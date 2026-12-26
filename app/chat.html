@@ -35046,10 +35046,12 @@ function electricianChatRenderMessage(message) {
 function scheduleElectricianChatRender(message) {
   if (!message || message.renderPending) return;
   message.renderPending = true;
+  // Streaming should feel immediate: repaint near 60 fps while the answer
+  // arrives instead of batching deltas into 55 ms frames.
   window.setTimeout(() => {
     message.renderPending = false;
     electricianChatRenderMessage(message);
-  }, 55);
+  }, 16);
 }
 
 /* prompts/electrician_university.prompt task.you_video_instant_reference:
@@ -35657,31 +35659,63 @@ async function startElectricianCaseStudy() {
       `Writing a realistic ${electricianCaseStudyCategory.toLowerCase()} `
       + "case study from the learned books…";
   }
+  const controller = new AbortController();
+  electricianChatController = controller;
+  let result = null;
+  let streamError = "";
   try {
-    const response = await fetch("/api/electrician_case_study_start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    // prompts/electrician_university.prompt
+    // task.streaming_case_study_and_answer: show the scenario as the model
+    // writes it instead of waiting for the complete JSON response.
+    await streamSSE(
+      "/api/electrician_case_study_start",
+      {
         category: electricianCaseStudyCategory,
         model: electricianCaseStudyModel,
-      }),
-    });
-    let data = {};
-    try { data = await response.json(); } catch { /* use status */ }
-    if (!response.ok) {
-      throw new Error(data?.error || `HTTP ${response.status}`);
-    }
+      },
+      {
+        delta: (data) => {
+          if (generation !== electricianChatGeneration) return;
+          message.thinking = false;
+          message.streaming = true;
+          message.text += String(data?.text || "");
+          scheduleElectricianChatRender(message);
+        },
+        reset: () => {
+          if (generation !== electricianChatGeneration) return;
+          message.text = "";
+          message.error = "";
+          scheduleElectricianChatRender(message);
+        },
+        error: (data) => {
+          if (generation !== electricianChatGeneration) return;
+          streamError = data?.message || "Unknown server error.";
+          message.thinking = false;
+          message.streaming = false;
+          message.error = streamError;
+          scheduleElectricianChatRender(message);
+        },
+        done: (data) => {
+          result = data && typeof data === "object" ? data : {};
+        },
+      },
+      controller.signal
+    );
     if (generation !== electricianChatGeneration) return;
-    const scenario = String(data?.case_study || "").trim();
-    if (!scenario) throw new Error("The server returned an empty case study.");
-    if (data?.category) {
-      electricianCaseStudyCategory = String(data.category);
+    const scenario = String(result?.case_study || message.text || "").trim();
+    if (!scenario) {
+      throw new Error(
+        streamError || "The server returned an empty case study."
+      );
+    }
+    if (result?.category) {
+      electricianCaseStudyCategory = String(result.category);
       if (electricianCaseStudyCategoryEl) {
         electricianCaseStudyCategoryEl.value = electricianCaseStudyCategory;
       }
     }
-    if (data?.model) {
-      electricianCaseStudyModel = String(data.model);
+    if (result?.model) {
+      electricianCaseStudyModel = String(result.model);
       if (electricianCaseStudyModelEl) {
         electricianCaseStudyModelEl.value = electricianCaseStudyModel;
       }
@@ -35689,6 +35723,7 @@ async function startElectricianCaseStudy() {
     electricianCaseStudyText = scenario;
     message.thinking = false;
     message.streaming = false;
+    message.error = "";
     message.text = scenario;
     electricianChatRenderMessage(message);
     loadElectricianCaseStudyHistory();
@@ -35700,6 +35735,7 @@ async function startElectricianCaseStudy() {
     electricianChatScrollToBottom();
   } catch (error) {
     if (generation !== electricianChatGeneration) return;
+    if (error?.name === "AbortError") return;
     message.thinking = false;
     message.streaming = false;
     message.error = `Could not create a case study: ${
@@ -35711,6 +35747,9 @@ async function startElectricianCaseStudy() {
         "Could not create a case study. Try again.";
     }
   } finally {
+    if (electricianChatController === controller) {
+      electricianChatController = null;
+    }
     if (generation !== electricianChatGeneration) return;
     electricianChatBusy = false;
     if (electricianChatSendEl) electricianChatSendEl.disabled = false;

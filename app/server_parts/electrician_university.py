@@ -1308,7 +1308,10 @@ def _case_study_looks_complete(text: str) -> bool:
 
 
 def start_electrician_case_study(
-    category: str = "", model: str = ""
+    category: str = "",
+    model: str = "",
+    emit=None,
+    reset=None,
 ) -> dict:
     """Write one simulated field case study grounded in the learned books.
 
@@ -1320,6 +1323,11 @@ def start_electrician_case_study(
     practice, task.case_study_words_cutoff asks for a scenario that ends on a
     complete sentence instead of being truncated by the token limit, and
     task.model_selection chooses which knowledge model writes the case.
+
+    prompts/electrician_university.prompt task.streaming_case_study_and_answer:
+    the scenario is streamed through ``emit`` as the model writes it. If an
+    attempt is cut off, ``reset`` is called so the client can discard the
+    partial text before the retry starts.
     """
     selected = _resolve_case_study_category(category)
     selected_model = resolve_electrician_knowledge_model(model)
@@ -1330,6 +1338,7 @@ def start_electrician_case_study(
         passages="\n\n".join(passages),
     )
     scenario = ""
+    benchmark: dict = {}
     for attempt in range(2):
         prompt = base_prompt
         if attempt:
@@ -1342,12 +1351,29 @@ def start_electrician_case_study(
                 "sentence with a question mark. Do not exceed the length "
                 "limit.\n"
             )
-        scenario = chat.generate_text(
+            if reset is not None:
+                reset()
+        stats: dict = {}
+        scenario = chat.stream_answer(
             prompt,
             model=selected_model,
+            metrics=stats,
+            emit=emit,
             temperature=0.75 if not attempt else 0.55,
             num_predict=1400 if not attempt else 1800,
         ).strip()
+        benchmark = {
+            "end_to_end_ttft": stats.get("request_ttft", 0.0),
+            "prefill": stats.get("prompt_eval_duration", 0.0),
+            "load": stats.get("load_duration", 0.0),
+            "prompt_tokens": stats.get("prompt_eval_count", 0),
+            "prompt_tokens_cached": stats.get(
+                "prompt_eval_cached_count", 0
+            ),
+            "response_tokens": stats.get("eval_count", 0),
+            "total": stats.get("request_ttft", 0.0)
+            + stats.get("eval_duration", 0.0),
+        }
         if scenario and _case_study_looks_complete(scenario):
             break
     if not scenario:
@@ -1358,6 +1384,7 @@ def start_electrician_case_study(
         "case_study": scenario,
         "category": selected["name"],
         "model": selected_model,
+        "benchmark": chat.format_benchmark_line(benchmark),
     }
 
 
