@@ -2342,8 +2342,136 @@ def render_pdf_book_thumbnail(
             ) from exc
         return cache_path
 
-def _pdf_page_paragraphs(text: str) -> list[str]:
+# prompts/electrician_university.prompt task.strange_characters_in_content:
+# some NEETS pages use Type3 subset fonts whose glyphs have no Unicode mapping,
+# so pypdf extracts them as "/g3 /g21/g20 ..." runs instead of words. Glyph
+# names /g<N> and /G<N> are chr(N + 29) except for a few symbol names. Resolve
+# each name against the fonts actually used by the page so a name such as
+# /G14740% splits into /G147 (plus-minus) followed by the literal "40%".
+_PDF_GLYPH_RE = re.compile(r"/([gG])(\d+)")
+_PDF_GLYPH_SPECIALS = {
+    0: "",  # stray space glyph
+    138: "\u00ae",  # registered sign
+    143: "\u2260",  # not equal
+    146: "\u221e",  # infinity
+    147: "\u00b1",  # plus-minus
+    148: "\u2264",  # less than or equal
+    149: "\u2265",  # greater than or equal
+    151: "\u00b5",  # micro sign
+    158: "\u00b0",  # degree sign
+    159: "~",  # alternating-current marker, "V~"
+    161: "\u03b8",  # theta, an angle
+    168: "\u0394",  # delta
+    171: "\u2014",  # em dash, used as a ruled line
+    177: "\u2212",  # minus sign
+    178: "\u2014",  # em dash
+    179: "\u201c",  # opening quote
+    180: "\u201d",  # closing quote
+    183: "\u00f7",  # division sign
+    194: "\u00b7",  # middle dot
+    237: "\u2212",  # minus sign
+    238: "\u00d7",  # multiplication sign
+    241: "-",  # hyphen in a fuse part number
+    300: "\u03b8",  # theta
+    302: "\u03b1",  # alpha
+    313: "",  # unused answer-key marker
+    314: "\u2212",  # minus sign in "A-B"
+    315: "",  # unused answer-key marker
+    404: "\u2022",  # bullet
+    486: "\u03b8",  # theta
+    520: "\u03a3",  # sigma, summation
+    525: "\u03a9",  # uppercase omega, the ohm symbol
+    533: "\u03b2",  # beta
+    534: "\u03b3",  # gamma
+    537: "\u03b8",  # theta, phase angle
+    540: "\u03bb",  # lambda
+    541: "\u00b5",  # micro sign
+    545: "\u03c1",  # rho, resistivity
+    622: "\u03c6",  # phi, magnetic flux
+    652: "\u03c0",  # pi
+}
+
+
+def _pdf_page_glyph_codes(page: object) -> set[tuple[str, int]]:
+    """Return the Type3 glyph names declared by the fonts on one PDF page."""
+    codes: set[tuple[str, int]] = set()
+    try:
+        resources = page.get("/Resources")
+        if resources is None:
+            return codes
+        resources = resources.get_object()
+        fonts = resources.get("/Font")
+        if fonts is None:
+            return codes
+        fonts = fonts.get_object()
+        for font_ref in fonts.values():
+            try:
+                font = font_ref.get_object()
+                encoding = font.get("/Encoding")
+                if encoding is None:
+                    continue
+                encoding = encoding.get_object()
+                if not hasattr(encoding, "get"):
+                    continue
+                differences = encoding.get("/Differences")
+                if not differences:
+                    continue
+                for item in differences:
+                    match = re.fullmatch(r"/([gG])(\d+)", str(item))
+                    if match:
+                        codes.add((match.group(1), int(match.group(2))))
+            except Exception:
+                continue
+    except Exception:
+        return set()
+    return codes
+
+
+def _decode_pdf_glyphs(
+    text: str, glyph_codes: set[tuple[str, int]] | None = None
+) -> str:
+    """Turn Type3 glyph names such as /g21/g20 into their characters."""
+    if not text or not _PDF_GLYPH_RE.search(text):
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        prefix, digits = match.group(1), match.group(2)
+        code: int | None = None
+        remainder = ""
+        if glyph_codes:
+            for length in range(min(3, len(digits)), 0, -1):
+                candidate = int(digits[:length])
+                if (prefix, candidate) in glyph_codes:
+                    code = candidate
+                    remainder = digits[length:]
+                    break
+        if code is None:
+            # Without font metadata, prefer a known three-digit symbol name.
+            for length in (3, 2, 1):
+                if len(digits) >= length:
+                    candidate = int(digits[:length])
+                    if candidate in _PDF_GLYPH_SPECIALS:
+                        code = candidate
+                        remainder = digits[length:]
+                        break
+        if code is None:
+            code = int(digits[:2])
+            remainder = digits[2:]
+        if code in _PDF_GLYPH_SPECIALS:
+            return _PDF_GLYPH_SPECIALS[code] + remainder
+        char = code + 29
+        if 32 <= char < 127:
+            return chr(char) + remainder
+        return match.group(0)
+
+    return _PDF_GLYPH_RE.sub(replace, text)
+
+
+def _pdf_page_paragraphs(
+    text: str, glyph_codes: set[tuple[str, int]] | None = None
+) -> list[str]:
     """Join PDF line wraps into readable paragraphs for one page."""
+    text = _decode_pdf_glyphs(text, glyph_codes)
     normalized = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
     paragraphs: list[str] = []
     current: list[str] = []
@@ -3379,10 +3507,12 @@ def read_pdf_concept(name: str, node_id: str) -> dict:
             # poppler's layout extractor can fail on unusual PDFs. Fall back
             # to pypdf so the concept modal still has readable content.
             with _PDF_BOOK_READER_LOCK:
-                raw_text = reader.pages[page_number - 1].extract_text() or ""
+                page = reader.pages[page_number - 1]
+                raw_text = page.extract_text() or ""
+            glyph_codes = _pdf_page_glyph_codes(page)
             formatted = "\n\n".join(
                 paragraph
-                for paragraph in _pdf_page_paragraphs(raw_text)
+                for paragraph in _pdf_page_paragraphs(raw_text, glyph_codes)
                 if paragraph != "This page has no extractable text."
             )
         if not formatted:
@@ -3553,8 +3683,9 @@ def _pdf_book_page_payload(path: Path, page_number: int) -> dict:
 
     def build() -> dict:
         with _PDF_BOOK_READER_LOCK:
-            text = reader.pages[page_number - 1].extract_text() or ""
-        paragraphs = _pdf_page_paragraphs(text)
+            page = reader.pages[page_number - 1]
+            text = page.extract_text() or ""
+        paragraphs = _pdf_page_paragraphs(text, _pdf_page_glyph_codes(page))
         words = _pdf_page_words(path, page_number)
         links = _pdf_page_links(reader, page_number)
         chapters = _pdf_book_chapters(path, reader)

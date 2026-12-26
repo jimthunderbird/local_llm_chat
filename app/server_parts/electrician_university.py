@@ -14,6 +14,7 @@ and a background "learn every book" pass.
 from __future__ import annotations
 
 import random
+import re
 
 from .core import *
 from .books import (
@@ -21,6 +22,7 @@ from .books import (
     ELECTRICIAN_KNOWLEDGE_DIR,
     _PDF_BOOK_READER_LOCK,
     _pdf_book_reader,
+    _pdf_page_glyph_codes,
     _pdf_page_paragraphs,
     list_pdf_books,
     pdf_book_path,
@@ -1577,8 +1579,9 @@ def _electrician_page_english(name: str, page: int) -> tuple[int, int, str]:
         raise RuntimeError("The PDF has no pages")
     page = max(1, min(int(page), pages))
     with _PDF_BOOK_READER_LOCK:
-        text = reader.pages[page - 1].extract_text() or ""
-    paragraphs = _pdf_page_paragraphs(text)
+        page_object = reader.pages[page - 1]
+        text = page_object.extract_text() or ""
+    paragraphs = _pdf_page_paragraphs(text, _pdf_page_glyph_codes(page_object))
     return page, pages, "\n\n".join(paragraphs).strip()
 
 

@@ -11,6 +11,7 @@ from .books import (
     _PDF_BOOK_READER_LOCK,
     _pdf_book_reader,
     _pdf_book_title,
+    _pdf_page_glyph_codes,
     _pdf_page_paragraphs,
     pdf_book_path,
 )
@@ -148,8 +149,10 @@ def learn_pdf_book(name: str, progress=None) -> dict:
         index = 0
         for page_number in range(1, pages + 1):
             with _PDF_BOOK_READER_LOCK:
-                text = reader.pages[page_number - 1].extract_text() or ""
-            for paragraph in _pdf_page_paragraphs(text):
+                page = reader.pages[page_number - 1]
+                text = page.extract_text() or ""
+            glyph_codes = _pdf_page_glyph_codes(page)
+            for paragraph in _pdf_page_paragraphs(text, glyph_codes):
                 paragraph = " ".join(str(paragraph).split())
                 if len(paragraph) < 20:
                     continue
@@ -526,12 +529,15 @@ def _pdf_random_passage(
     for page_number in page_numbers[: min(pages, 24)]:
         try:
             with _PDF_BOOK_READER_LOCK:
-                text = reader.pages[page_number - 1].extract_text() or ""
+                page = reader.pages[page_number - 1]
+                text = page.extract_text() or ""
         except Exception:
             continue
         paragraphs = [
             paragraph
-            for paragraph in _pdf_page_paragraphs(text)
+            for paragraph in _pdf_page_paragraphs(
+                text, _pdf_page_glyph_codes(page)
+            )
             if len(paragraph) >= 120
         ]
         if not paragraphs:

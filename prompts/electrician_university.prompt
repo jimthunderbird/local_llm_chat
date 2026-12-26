@@ -14,6 +14,12 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.strange_characters_in_content (completed) {
+  in .chat/electrician_university/books/NEETS\ Module\ 01\ -\ Introduction\ to\ Matter\,\ Energy\,\ and\ Direct\ Current/page_283.txt and in several other page files, I see strange characters like:
+  /g3 /g21/g24/g3 /g22/g16/g25/g22/g17/g3 ...
+  please fix them! seems like they are the messed-up portion in English!
+}
+
 task.bug (completed) {
   when I click open "Simplified Chiense Version" button, it shows the modal, but when I press the right arrow key, it does not go to next page, when I press the left arrow key, it does not go to the previous page
 }
