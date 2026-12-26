@@ -15,6 +15,12 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task (completed) {
+  source_book: NEETS\ Module\ 02\ \(NAVEDTRA\ 14174A\)\ -\ Alternating\ Current\ and\ Transformers.pdf
+  target_book: NEETS\ Module\ 02\ \(NAVEDTRA\ 14174A\)\ -\ Alternating\ Current\ and\ Transformers.simplified_chinese.pdf
+  please take a look at {directory_of_this_prompt}/../.chat/electrician_university/books/{source_book}, translate it to simplified chinese using ollama local model qwen4:35b-a3b, then save it to {target_book}, in the translated file, please keep all figures in {source_book} 
+}
+
 task.streaming_case_study_and_answer (completed) {
   when generating new case study and the answer, please stream the output as fast as possible
 }
