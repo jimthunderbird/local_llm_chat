@@ -35967,10 +35967,24 @@ electricianTranslateNextEl?.addEventListener("click", (event) => {
 // dialog has no editable fields of its own, so the arrows page even when
 // keyboard focus is still parked in a textbox behind the overlay (macOS
 // Safari/Firefox do not move focus to a button when it is clicked).
+// prompts/electrician_university.prompt task.up_down_arrow_shortcut:
+// up/down scroll the translated page body by roughly one screenful.
 window.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   if (!electricianTranslatePanelEl || electricianTranslatePanelEl.hidden) return;
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    const body = electricianTranslateBodyEl;
+    if (!body) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = Math.max(80, Math.round(body.clientHeight * 0.85));
+    body.scrollBy({
+      top: event.key === "ArrowDown" ? step : -step,
+      behavior: "smooth",
+    });
+    return;
+  }
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
   const state = electricianTranslateState;
   if (!state || !state.pages) return;

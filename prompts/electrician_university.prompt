@@ -14,6 +14,13 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.up_down_arrow_shortcut (completed) {
+  reference task.bug:
+  when I click open "Simplified Chiense Version" button, it shows the modal, please add the following keyboard shortcuts:
+  - up arrow: scroll the page up
+  - down arrow: scroll the page down
+}
+
 task.strange_characters_in_content (completed) {
   in .chat/electrician_university/books/NEETS\ Module\ 01\ -\ Introduction\ to\ Matter\,\ Energy\,\ and\ Direct\ Current/page_283.txt and in several other page files, I see strange characters like:
   /g3 /g21/g24/g3 /g22/g16/g25/g22/g17/g3 ...
