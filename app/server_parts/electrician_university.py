@@ -348,6 +348,87 @@ def _neets_filename(number: int, title: str) -> str:
     return f"NEETS Module {number:02d} - {cleaned}.pdf"
 
 
+# prompts/electrician_university.prompt task.update_pdf_books adds the current
+# NAVEDTRA editions of the same twenty-four modules from compatt.com. Their
+# NAVEDTRA numbers run from 14173A through 14196A, which is why the prompt
+# loops over index 73..96. Three older modules are published without the
+# trailing "A" (14186, 14191, 14192), so the URL is built from an explicit
+# suffix table rather than assuming every file ends in "A".
+NEETS_CURRENT_EDITION_TITLES = {
+    1: "Matter, Energy, and Direct Current",
+    2: "Alternating Current and Transformers",
+    3: "Circuit Protection, Control, and Measurement",
+    4: (
+        "Electrical Conductors, Wiring Techniques, and Schematic Reading"
+    ),
+    5: "Generators and Motors",
+    6: "Electronic Emission, Tubes, and Power Supplies",
+    7: "Solid-State Devices and Power Supplies",
+    8: "Amplifiers",
+    9: "Wave-Generation and Wave-Shaping Circuits",
+    10: "Wave Propagation, Transmission Lines, and Antennas",
+    11: "Microwave Principles",
+    12: "Modulation",
+    13: "Number Systems and Logic Circuits",
+    14: "Introduction to Microelectronics",
+    15: "Principles of Synchros, Servos, and Gyros",
+    16: "Test Equipment",
+    17: "Radio-Frequency Communications Principles",
+    18: "Radar Principles",
+    19: "The Technician's Handbook",
+    20: "Master Glossary",
+    21: "Test Methods and Practices",
+    22: "Digital Computing",
+    23: "Magnetic Recording",
+    24: "Fiber Optics",
+}
+
+NEETS_CURRENT_EDITION_SUFFIXES = {14: "", 19: "", 20: ""}
+
+NEETS_CURRENT_EDITION_URL = (
+    "https://www.compatt.com/tutorials/neets/New_PDF/141{index}{suffix}.pdf"
+)
+
+
+def _neets_current_edition_id(number: int) -> str:
+    """Return the NAVEDTRA identifier, such as 14173A, for a module."""
+    return (
+        f"141{72 + number:02d}"
+        f"{NEETS_CURRENT_EDITION_SUFFIXES.get(number, 'A')}"
+    )
+
+
+def _neets_current_edition_filename(number: int, title: str) -> str:
+    """Return a distinct filename for the current NAVEDTRA edition."""
+    cleaned = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', " ", title)
+    cleaned = " ".join(cleaned.split())
+    return (
+        f"NEETS Module {number:02d} "
+        f"(NAVEDTRA {_neets_current_edition_id(number)}) - {cleaned}.pdf"
+    )
+
+
+ELECTRICIAN_NEETS_CURRENT_BOOKS = [
+    {
+        "name": _neets_current_edition_filename(
+            number, NEETS_CURRENT_EDITION_TITLES[number]
+        ),
+        "title": (
+            f"NEETS Module {number:02d} "
+            f"(NAVEDTRA {_neets_current_edition_id(number)}): "
+            f"{NEETS_CURRENT_EDITION_TITLES[number]}"
+        ),
+        "short_title": f"{short_title} (current edition)",
+        "url": NEETS_CURRENT_EDITION_URL.format(
+            index=72 + number,
+            suffix=NEETS_CURRENT_EDITION_SUFFIXES.get(number, "A"),
+        ),
+        "kind": "neets_current",
+        "number": number,
+    }
+    for number, _title, short_title in NEETS_MODULES
+]
+
 ELECTRICIAN_BOOKS = [
     {
         "name": _neets_filename(number, title),
@@ -358,7 +439,7 @@ ELECTRICIAN_BOOKS = [
         "number": number,
     }
     for number, title, short_title in NEETS_MODULES
-] + [
+] + ELECTRICIAN_NEETS_CURRENT_BOOKS + [
     {
         "name": ELECTRICIAN_NEC_BOOK[0],
         "title": ELECTRICIAN_NEC_BOOK[1],
