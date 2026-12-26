@@ -1,5 +1,6 @@
 .chat/
 chat
+chat2
 __pycache__/
 .article_cache/
 .logs/

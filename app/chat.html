@@ -21352,12 +21352,12 @@ async function showElectricianTranslationPage(page) {
       { cache: "no-store" }
     );
     if (htmlResponse.ok) {
-      const document = await htmlResponse.text();
+      const html = await htmlResponse.text();
       if (electricianTranslateState !== state) return;
       if (electricianTranslateBodyEl) {
-        const frame = document.createElement("iframe");
+        const frame = window.document.createElement("iframe");
         frame.title = `${state.title || state.name} — page ${pageNumber}`;
-        frame.srcdoc = document;
+        frame.srcdoc = html;
         electricianTranslateBodyEl.classList.add("has-html");
         electricianTranslateBodyEl.replaceChildren(frame);
       }
