@@ -14,6 +14,13 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+task.shortcut_previous_next (completed) {
+  reference task.simplified_chinese_translation:
+  - create keybord shorcut for the modal of the Simplified Chiense Version modal:
+    - right arrow, go to next page
+    - left arrow, go to previous page
+}
+
 task.simplified_chinese_translation (completed) {
   in the book list, next to the button "Read PDF", add a new button "Translate To Simplified Chinese" {
     - if the specific book already has a simplified chinese version, this button will become "Simplified Chinese Version" {

@@ -35959,6 +35959,30 @@ electricianTranslateNextEl?.addEventListener("click", (event) => {
   if (!electricianTranslateState) return;
   showElectricianTranslationPage(electricianTranslateState.page + 1);
 });
+// prompts/electrician_university.prompt task.shortcut_previous_next:
+// while the Simplified Chinese Version modal is open, the left and right
+// arrow keys page backwards and forwards through the translation.
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  if (!electricianTranslatePanelEl || electricianTranslatePanelEl.hidden) return;
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  const target = event.target;
+  if (
+    target instanceof HTMLElement
+    && target.closest(
+      "input, textarea, select, [contenteditable='true'], [contenteditable='']"
+    )
+  ) {
+    return;
+  }
+  if (!electricianTranslateState) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const delta = event.key === "ArrowRight" ? 1 : -1;
+  showElectricianTranslationPage(electricianTranslateState.page + delta);
+});
 electricianChatMessagesEl?.addEventListener("mousedown", (event) => {
   if (event.button !== 0) return;
   electricianChatPointerDown = true;
