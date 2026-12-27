@@ -1190,7 +1190,11 @@ class HandlerBooksMixin:
         self._send_json(result)
 
     def _handle_electrician_case_study_start(
-        self, category: str = "", model: str = ""
+        self,
+        category: str = "",
+        model: str = "",
+        module_start=None,
+        module_end=None,
     ) -> None:
         """Create one simulated electrician field case study, streamed.
 
@@ -1209,6 +1213,8 @@ class HandlerBooksMixin:
                 model,
                 emit=lambda text: self._sse("delta", {"text": text}),
                 reset=lambda: self._sse("reset", {}),
+                module_start=module_start,
+                module_end=module_end,
             )
             self._sse(
                 "done",
@@ -1216,6 +1222,9 @@ class HandlerBooksMixin:
                     "case_study": result.get("case_study"),
                     "category": result.get("category"),
                     "model": result.get("model"),
+                    "module_start": result.get("module_start"),
+                    "module_end": result.get("module_end"),
+                    "module_scope": result.get("module_scope"),
                     "benchmark": result.get("benchmark"),
                 },
             )
@@ -1236,6 +1245,8 @@ class HandlerBooksMixin:
         history_entry_id: str = "",
         model: str = "",
         category: str = "",
+        module_start=None,
+        module_end=None,
     ) -> None:
         """Stream an in-character mentoring reply for a case study turn.
 
@@ -1253,9 +1264,13 @@ class HandlerBooksMixin:
             get_electrician_case_study_history_entry,
             get_electrician_case_study_state,
             resolve_electrician_knowledge_model,
+            resolve_electrician_module_range,
         )
 
         mentor_model = resolve_electrician_knowledge_model(model)
+        first_module, last_module = resolve_electrician_module_range(
+            module_start, module_end
+        )
 
         try:
             session = get_electrician_case_study_state()
@@ -1344,7 +1359,10 @@ class HandlerBooksMixin:
                 self._begin_sse()
                 try:
                     context = electrician_case_study_context(
-                        f"{scenario}\n{question}", limit=8
+                        f"{scenario}\n{question}",
+                        limit=8,
+                        module_start=first_module,
+                        module_end=last_module,
                     )
                     prompt = ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT.format(
                         case_study=scenario,
@@ -1393,6 +1411,8 @@ class HandlerBooksMixin:
                                 entry_id=new_entry_id,
                                 category=category,
                                 model=mentor_model,
+                                module_start=first_module,
+                                module_end=last_module,
                             )
                             self._sse(
                                 "electrician_case_study_history",
@@ -1408,6 +1428,8 @@ class HandlerBooksMixin:
                         {
                             "history_entry_id": anchor or new_entry_id,
                             "model": mentor_model,
+                            "module_start": first_module,
+                            "module_end": last_module,
                             "state": session.snapshot(),
                             "benchmark": chat.format_benchmark_line(stats),
                         },

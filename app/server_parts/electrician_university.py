@@ -102,6 +102,13 @@ ELECTRICIAN_CASE_STUDY_CATEGORIES = [
 ]
 ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY = "General Electrician"
 
+# prompts/electrician_university.prompt task: the Case Study modal lets the
+# user choose which NEETS modules ground a generated scenario. A range keeps
+# a case focused on the material the apprentice is currently studying; the
+# default covers the introductory Modules 01 through 05.
+ELECTRICIAN_CASE_STUDY_DEFAULT_MODULE_START = 1
+ELECTRICIAN_CASE_STUDY_DEFAULT_MODULE_END = 5
+
 # prompts/electrician_university.prompt knowledge_model: the Case Study modal
 # lets the user choose which knowledge model mentors the apprentice. The
 # cloud model is the default because it follows guided tutoring instructions
@@ -125,8 +132,9 @@ ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT = """You are a master electrician and voc
 
 Case study category: {category}
 Category focus: {category_focus}
+Module range: {module_scope}
 
-Use the reference passages below only for technical grounding and realism. Invent one specific field-service scenario that clearly belongs to the category above: describe the setting, the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
+Use the reference passages below only for technical grounding and realism. Ground the case in the concepts taught by {module_scope}. Invent one specific field-service scenario that clearly belongs to the category above: describe the setting, the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
 
 Do not solve the case. Do not list a diagnosis or a step-by-step procedure. Finish with two or three open questions that ask the apprentice how they would proceed.
 
@@ -745,9 +753,82 @@ def get_electrician_case_study_state() -> ChatState:
         return session
 
 
-def electrician_case_study_context(query: str, limit: int = 8) -> str:
-    """Return reference paragraphs from the learned books for a case turn."""
-    chunks, _signature = electrician_all_chunks()
+def resolve_electrician_module_range(start=None, end=None) -> tuple[int, int]:
+    """Return a valid inclusive NEETS module range.
+
+    prompts/electrician_university.prompt task: the Case Study modal lets the
+    user pick the modules that ground the scenario. Invalid or missing values
+    fall back to Modules 01 through 05, and a reversed selection is swapped so
+    the two dropdowns always describe a usable range.
+    """
+    total = max(number for number, *_ in NEETS_MODULES)
+
+    def _parse(value, default: int) -> int:
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            return default
+        return min(total, max(1, number))
+
+    first = _parse(start, ELECTRICIAN_CASE_STUDY_DEFAULT_MODULE_START)
+    last = _parse(end, ELECTRICIAN_CASE_STUDY_DEFAULT_MODULE_END)
+    if first > last:
+        first, last = last, first
+    return first, last
+
+
+def electrician_module_scope_label(start=None, end=None) -> str:
+    """Return a readable label for one inclusive NEETS module range."""
+    first, last = resolve_electrician_module_range(start, end)
+    if first == last:
+        return f"NEETS Module {first:02d}"
+    return f"NEETS Module {first:02d} through Module {last:02d}"
+
+
+def electrician_chunks_for_modules(
+    start=None, end=None
+) -> list[chat.Chunk]:
+    """Return learned chunks that belong to the selected NEETS modules."""
+    first, last = resolve_electrician_module_range(start, end)
+    chunks: list[chat.Chunk] = []
+    for book in ELECTRICIAN_BOOKS:
+        if book.get("kind") != "neets_current":
+            continue
+        try:
+            number = int(book.get("number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not first <= number <= last:
+            continue
+        path = pdf_book_path(book["name"])
+        if path is None or not path.is_file():
+            continue
+        try:
+            status = pdf_book_status(book["name"])
+        except Exception:
+            status = {}
+        if not status.get("learned"):
+            continue
+        chunks.extend(pdf_book_chunks(book["name"]))
+    return chunks
+
+
+def electrician_case_study_context(
+    query: str,
+    limit: int = 8,
+    module_start=None,
+    module_end=None,
+) -> str:
+    """Return reference paragraphs from the learned books for a case turn.
+
+    When a module range is supplied, retrieval is limited to those NEETS
+    modules so the mentor's reference passages match the scope the case was
+    generated from. Without a range the original all-books behaviour is kept.
+    """
+    if module_start is None and module_end is None:
+        chunks, _signature = electrician_all_chunks()
+    else:
+        chunks = electrician_chunks_for_modules(module_start, module_end)
     if not chunks:
         return ""
     ranked = chat.top_chunks(
@@ -1082,6 +1163,13 @@ def _electrician_case_study_model(entry: dict) -> str:
     return resolve_electrician_knowledge_model(entry.get("model") or "")
 
 
+def _electrician_case_study_module_range(entry: dict) -> tuple[int, int]:
+    """Return the saved NEETS module range, defaulting to Modules 01-05."""
+    return resolve_electrician_module_range(
+        entry.get("module_start"), entry.get("module_end")
+    )
+
+
 def load_electrician_case_study_history() -> list[dict]:
     """Return saved case studies with their full conversations, newest first."""
     path = ELECTRICIAN_CASE_STUDY_HISTORY_PATH
@@ -1104,12 +1192,15 @@ def load_electrician_case_study_history() -> list[dict]:
         ).strip()
         if not case_study:
             continue
+        module_start, module_end = _electrician_case_study_module_range(entry)
         items.append(
             {
                 "id": _electrician_history_entry_id(entry),
                 "case_study": case_study,
                 "category": _electrician_case_study_category(entry),
                 "model": _electrician_case_study_model(entry),
+                "module_start": module_start,
+                "module_end": module_end,
                 "timestamp": str(entry.get("timestamp") or ""),
                 "updated_at": str(entry.get("updated_at") or ""),
                 "turns": _electrician_case_study_turns(entry),
@@ -1143,6 +1234,8 @@ def append_electrician_case_study_history(
     entry_id: str = "",
     category: str = "",
     model: str = "",
+    module_start=None,
+    module_end=None,
 ) -> list[dict]:
     """Append one mentor turn to a saved case study, or start a new one."""
     case_study = str(case_study or "").strip()
@@ -1159,6 +1252,9 @@ def append_electrician_case_study_history(
         resolve_electrician_knowledge_model(model)
         if str(model or "").strip()
         else ""
+    )
+    selected_modules = resolve_electrician_module_range(
+        module_start, module_end
     )
     items = load_electrician_case_study_history()
     target_id = str(history_entry_id or "").strip()
@@ -1184,6 +1280,8 @@ def append_electrician_case_study_history(
                 entry["category"] = selected_category
             if selected_model:
                 entry["model"] = selected_model
+            entry["module_start"] = selected_modules[0]
+            entry["module_end"] = selected_modules[1]
             entry["updated_at"] = datetime.now(timezone.utc).isoformat(
                 timespec="seconds"
             )
@@ -1200,6 +1298,8 @@ def append_electrician_case_study_history(
             or ELECTRICIAN_CASE_STUDY_DEFAULT_CATEGORY,
             "model": selected_model
             or ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL,
+            "module_start": selected_modules[0],
+            "module_end": selected_modules[1],
             "timestamp": datetime.now(timezone.utc).isoformat(
                 timespec="seconds"
             ),
@@ -1252,13 +1352,23 @@ def get_electrician_case_study_history_entry(entry_id: str) -> dict | None:
     return None
 
 
-def _electrician_sample_passages(limit: int = 3) -> list[str]:
-    """Return cleaned passages from up to ``limit`` different books."""
-    chunks, _signature = electrician_all_chunks()
+def _electrician_sample_passages(
+    limit: int = 3, module_start=None, module_end=None
+) -> list[str]:
+    """Return cleaned passages from up to ``limit`` different books.
+
+    The passages come only from the selected NEETS module range, so a case
+    study stays grounded in the material the apprentice chose to practise.
+    """
+    if module_start is None and module_end is None:
+        chunks, _signature = electrician_all_chunks()
+    else:
+        chunks = electrician_chunks_for_modules(module_start, module_end)
     if not chunks:
+        scope = electrician_module_scope_label(module_start, module_end)
         raise RuntimeError(
-            "No electrician books have been learned yet. Let the Learn pass "
-            "finish, then ask again."
+            "No learned passages were found in {}. Let the Learn pass finish "
+            "or choose a different module range, then try again.".format(scope)
         )
     candidates = list(chunks)
     random.shuffle(candidates)
@@ -1280,9 +1390,10 @@ def _electrician_sample_passages(limit: int = 3) -> list[str]:
         if len(passages) >= limit:
             break
     if not passages:
+        scope = electrician_module_scope_label(module_start, module_end)
         raise RuntimeError(
-            "The learned electrician books do not have enough extractable "
-            "text for a random question."
+            "The learned books in {} do not have enough extractable text "
+            "for a case study.".format(scope)
         )
     return passages
 
@@ -1313,14 +1424,17 @@ def start_electrician_case_study(
     model: str = "",
     emit=None,
     reset=None,
+    module_start=None,
+    module_end=None,
 ) -> dict:
     """Write one simulated field case study grounded in the learned books.
 
     prompts/electrician_university.prompt task.case_study: the Case Study
     button presents a realistic electrical problem, then the knowledge model
-    mentors the user through diagnosing and solving it. The case itself is
-    generated from passages across several books so it is not tied to one
-    NEETS module. task.case_study_category selects the kind of field work to
+    mentors the user through diagnosing and solving it. task (module range)
+    lets the user choose an inclusive range of NEETS modules; the scenario is
+    generated only from passages inside that range (Modules 01 through 05 by
+    default). task.case_study_category selects the kind of field work to
     practice, task.case_study_words_cutoff asks for a scenario that ends on a
     complete sentence instead of being truncated by the token limit, and
     task.model_selection chooses which knowledge model writes the case.
@@ -1332,10 +1446,19 @@ def start_electrician_case_study(
     """
     selected = _resolve_case_study_category(category)
     selected_model = resolve_electrician_knowledge_model(model)
-    passages = _electrician_sample_passages(3)
+    first_module, last_module = resolve_electrician_module_range(
+        module_start, module_end
+    )
+    module_scope = electrician_module_scope_label(
+        first_module, last_module
+    )
+    passages = _electrician_sample_passages(
+        3, first_module, last_module
+    )
     base_prompt = ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT.format(
         category=selected["name"],
         category_focus=selected["focus"],
+        module_scope=module_scope,
         passages="\n\n".join(passages),
     )
     scenario = ""
@@ -1385,6 +1508,9 @@ def start_electrician_case_study(
         "case_study": scenario,
         "category": selected["name"],
         "model": selected_model,
+        "module_start": first_module,
+        "module_end": last_module,
+        "module_scope": module_scope,
         "benchmark": chat.format_benchmark_line(benchmark),
     }
 

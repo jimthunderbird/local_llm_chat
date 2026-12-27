@@ -2345,6 +2345,8 @@ class HandlerCoreMixin:
             self._handle_electrician_case_study_start(
                 str(payload.get("category") or "").strip(),
                 str(payload.get("model") or "").strip(),
+                module_start=payload.get("module_start"),
+                module_end=payload.get("module_end"),
             )
             return
         if parsed.path == "/api/electrician_case_study_chat":
@@ -2368,6 +2370,8 @@ class HandlerCoreMixin:
                 ).strip(),
                 model=str(payload.get("model") or "").strip(),
                 category=str(payload.get("category") or "").strip(),
+                module_start=payload.get("module_start"),
+                module_end=payload.get("module_end"),
             )
             return
         if parsed.path == "/api/electrician_chat":

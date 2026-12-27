@@ -16,6 +16,10 @@ knowledge_model {
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
 task (completed) {
+  in the case study, allow selection of multiple modules as the range to generate the case, by default, it should be Module 01 to Module 05
+}
+
+task (completed) {
   in the book list:
   - next to the "Read PDF" link, remove the "Translate to Simplified Chinese" button:
     - if the corresponding pdf book's .simplifed_chinese.pdf exist: 
