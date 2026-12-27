@@ -32,6 +32,18 @@ task (completed) {
 }
 
 task (completed) {
+  source_book: NEETS\ Module\ 05\ \(NAVEDTRA\ 14177A\)\ -\ Generators\ and\ Motors.pdf
+  target_book: NEETS\ Module\ 05\ \(NAVEDTRA\ 14177A\)\ -\ Generators\ and\ Motors.simplified_chinese.pdf
+  please take a look at {directory_of_this_prompt}/../.chat/electrician_university/books/{source_book}, translate it to simplified chinese using ollama local model qwen4:35b-a3b, then save it to {target_book}, in the translated file, please keep all figures in {source_book} 
+}
+
+task (completed) {
+  source_book: NEETS\ Module\ 04\ \(NAVEDTRA\ 14176A\)\ -\ Electrical\ Conductors\,\ Wiring\ Techniques\,\ and\ Schematic\ Reading.pdf
+  target_book: NEETS\ Module\ 04\ \(NAVEDTRA\ 14176A\)\ -\ Electrical\ Conductors\,\ Wiring\ Techniques\,\ and\ Schematic\ Reading.simplified_chinese.pdf
+  please take a look at {directory_of_this_prompt}/../.chat/electrician_university/books/{source_book}, translate it to simplified chinese using ollama local model qwen4:35b-a3b, then save it to {target_book}, in the translated file, please keep all figures in {source_book} 
+}
+
+task (completed) {
   source_book: NEETS\ Module\ 03\ \(NAVEDTRA\ 14175A\)\ -\ Circuit\ Protection\,\ Control\,\ and\ Measurement.pdf
   target_book: NEETS\ Module\ 03\ \(NAVEDTRA\ 14175A\)\ -\ Circuit\ Protection\,\ Control\,\ and\ Measurement.simplified_chinese.pdf
   please take a look at {directory_of_this_prompt}/../.chat/electrician_university/books/{source_book}, translate it to simplified chinese using ollama local model qwen4:35b-a3b, then save it to {target_book}, in the translated file, please keep all figures in {source_book} 

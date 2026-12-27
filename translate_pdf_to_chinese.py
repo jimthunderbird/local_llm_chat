@@ -72,6 +72,9 @@ MIN_SCALE = 0.45            # smallest font scale we will typeset at
 CJK_RE = re.compile(r"[\u3400-\u9fff]")
 WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’\-]*")
 TRANS_CHAR_RE = re.compile(r"[A-Za-z]{2,}")
+SUPERSCRIPT_TRANS = str.maketrans(
+    "⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789"
+)
 
 # Fixed strings that must always get the standard Chinese wording.
 FIXED_TRANSLATIONS = {
@@ -452,18 +455,37 @@ def _looks_complete(src: str, zh: str) -> bool:
     if len(words) < 3:
         return True
     cjk = _cjk_count(zh)
-    if cjk < 0.55 * len(words):
-        return False
     if zh.strip() == src.strip():
+        return False
+    # Count only multi-letter words: single letters are usually answer
+    # choices ("B, C, E, and G") and "and"/"or" may translate to a single
+    # Chinese conjunction.  Formula lines such as "... 10.4 ohms" may also
+    # keep their numbers and units, so half a CJK character per real word is
+    # a safe lower bound.
+    meaningful = [w for w in words if len(w) > 1]
+    # Formula lines may translate "ohms" to "Ω" rather than "欧姆"; count
+    # any non-ASCII character as localised for this gate.
+    localised = cjk + len(re.findall(r"[^\x00-\x7f]", zh))
+    if meaningful and localised < 0.5 * len(meaningful):
         return False
 
     def _nums(t: str) -> list[str]:
+        # Normalise superscript digits (D² -> D2, 25² -> 252) and leading
+        # decimal points (.7854 -> 0.7854), which PDF extraction and the
+        # translation often render differently while preserving the value.
+        t = t.translate(SUPERSCRIPT_TRANS)
         out = []
-        for x in re.findall(r"(?<![A-Za-z])\d[\d,]*(?:\.\d+)?(?![A-Za-z])", t):
+        for x in re.findall(
+            r"(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?![A-Za-z0-9])", t
+        ):
             x = x.replace(",", "")
             digits = sum(ch.isdigit() for ch in x)
             if digits >= 2 or "." in x:
-                out.append(x)      # ignore lone digits (list markers)
+                try:
+                    x = format(float(x), ".12g")
+                except ValueError:
+                    pass
+                out.append(x)  # ignore lone digits (list markers)
         return out
 
     src_nums = _nums(src)
