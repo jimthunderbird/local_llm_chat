@@ -1261,6 +1261,8 @@ class HandlerBooksMixin:
             ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT,
             append_electrician_case_study_history,
             electrician_case_study_context,
+            electrician_module_scope_details,
+            electrician_module_scope_label,
             get_electrician_case_study_history_entry,
             get_electrician_case_study_state,
             resolve_electrician_knowledge_model,
@@ -1288,6 +1290,9 @@ class HandlerBooksMixin:
         try:
             with session.lock:
                 scenario = str(case_study or "").strip()
+                previous_scenario = getattr(
+                    session, "case_study_text", ""
+                )
                 if not scenario:
                     self._begin_sse()
                     try:
@@ -1314,9 +1319,37 @@ class HandlerBooksMixin:
                         session, "case_study_history_anchor", ""
                     ) != anchor
                 )
+                # prompts/electrician_university.prompt task: a follow-up
+                # must stay grounded in the module range that generated its
+                # case. Once a scenario exists, keep using the range stored
+                # with it even if the toolbar now shows a different range; a
+                # new or reopened scenario adopts the requested range.
+                same_case = (
+                    not reset
+                    and not anchor_changed
+                    and previous_scenario == scenario
+                )
+                if same_case:
+                    first_module, last_module = (
+                        resolve_electrician_module_range(
+                            getattr(
+                                session,
+                                "case_study_module_start",
+                                first_module,
+                            ),
+                            getattr(
+                                session,
+                                "case_study_module_end",
+                                last_module,
+                            ),
+                        )
+                    )
+                else:
+                    session.case_study_module_start = first_module
+                    session.case_study_module_end = last_module
                 if (
                     reset
-                    or getattr(session, "case_study_text", "") != scenario
+                    or previous_scenario != scenario
                     or anchor_changed
                 ):
                     session.reset_conversation()
@@ -1356,6 +1389,12 @@ class HandlerBooksMixin:
                     session.turn_seq = len(session.conversation)
                     session.conversation_revision += 1
                 history = format_conversation(session.conversation)
+                module_scope = electrician_module_scope_label(
+                    first_module, last_module
+                )
+                module_details = electrician_module_scope_details(
+                    first_module, last_module
+                )
                 self._begin_sse()
                 try:
                     context = electrician_case_study_context(
@@ -1365,13 +1404,19 @@ class HandlerBooksMixin:
                         module_end=last_module,
                     )
                     prompt = ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT.format(
+                        module_scope=module_scope,
+                        module_details=module_details,
                         case_study=scenario,
                         history=history or "(The apprentice has not spoken yet.)",
                         context=(
                             context
-                            or "(No specific reference passage matched; "
-                            "rely on general electrical theory, safe work "
-                            "practices, and the NEC.)"
+                            or (
+                                f"(No reference passage from {module_scope} "
+                                "matched. Stay inside these modules, ask the "
+                                "apprentice to reason from the material they "
+                                "have studied, and do not introduce material "
+                                "from other NEETS modules.)"
+                            )
                         ),
                         question=question,
                     )

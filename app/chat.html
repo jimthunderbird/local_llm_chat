@@ -34304,6 +34304,8 @@ let electricianCaseStudyFresh = true;
 let electricianCaseStudyCategory = "General Electrician";
 let electricianCaseStudyModuleStart = 1;
 let electricianCaseStudyModuleEnd = 5;
+let electricianCaseStudyActiveModuleStart = 1;
+let electricianCaseStudyActiveModuleEnd = 5;
 let electricianCaseStudyModel = "mimo-v2.6-flash:cloud";
 let electricianChatHistoryAnchor = "";
 let electricianChatHistoryItems = [];
@@ -34912,6 +34914,9 @@ function showElectricianCaseStudyHistoryThread(thread, index = -1) {
       electricianCaseStudyModuleEnd = savedModuleEnd;
     }
   }
+  const activeModuleRange = electricianCaseStudyModuleRange();
+  electricianCaseStudyActiveModuleStart = activeModuleRange.start;
+  electricianCaseStudyActiveModuleEnd = activeModuleRange.end;
   updateElectricianChatModeUi();
   electricianChatClearMessages();
   const scenarioMessage = electricianChatAppendAssistant();
@@ -35794,6 +35799,8 @@ function resetElectricianChat() {
   electricianCaseStudyFresh = true;
   electricianCaseStudyModuleStart = 1;
   electricianCaseStudyModuleEnd = 5;
+  electricianCaseStudyActiveModuleStart = 1;
+  electricianCaseStudyActiveModuleEnd = 5;
   electricianCaseStudyModel = "mimo-v2.6-flash:cloud";
   resetElectricianChatHistoryState();
   if (electricianChatSendEl) electricianChatSendEl.disabled = false;
@@ -35964,6 +35971,9 @@ async function startElectricianCaseStudy() {
       electricianCaseStudyModuleEnd = Number(result.module_end);
     }
     syncElectricianCaseStudyModuleUi();
+    const activeModuleRange = electricianCaseStudyModuleRange();
+    electricianCaseStudyActiveModuleStart = activeModuleRange.start;
+    electricianCaseStudyActiveModuleEnd = activeModuleRange.end;
     electricianCaseStudyText = scenario;
     message.thinking = false;
     message.streaming = false;
@@ -36043,8 +36053,8 @@ function sendElectricianCaseStudyMessage(question) {
       history_entry_id: electricianCaseStudyHistoryAnchor,
       model: electricianCaseStudyModel,
       category: electricianCaseStudyCategory,
-      module_start: electricianCaseStudyModuleStart,
-      module_end: electricianCaseStudyModuleEnd,
+      module_start: electricianCaseStudyActiveModuleStart,
+      module_end: electricianCaseStudyActiveModuleEnd,
     },
     {
       delta: (data) => {
@@ -36247,8 +36257,11 @@ function onElectricianCaseStudyModuleChange() {
     electricianChatRandomNoteEl.textContent =
       `${electricianCaseStudyModuleScopeLabel(
         electricianCaseStudyModuleStart, electricianCaseStudyModuleEnd
-      )} selected. Click New Case Study to create a case grounded in these `
-      + "modules.";
+      )} selected for the next case study. The current case stays grounded `
+      + `in ${electricianCaseStudyModuleScopeLabel(
+        electricianCaseStudyActiveModuleStart,
+        electricianCaseStudyActiveModuleEnd
+      )}.`;
   }
 }
 

@@ -133,8 +133,9 @@ ELECTRICIAN_CASE_STUDY_SCENARIO_PROMPT = """You are a master electrician and voc
 Case study category: {category}
 Category focus: {category_focus}
 Module range: {module_scope}
+Modules in range: {module_details}
 
-Use the reference passages below only for technical grounding and realism. Ground the case in the concepts taught by {module_scope}. Invent one specific field-service scenario that clearly belongs to the category above: describe the setting, the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and code requirements.
+Use the reference passages below only for technical grounding and realism. Ground the case in the concepts taught by {module_scope} and by no other NEETS module. Do not use or mention concepts, equipment, or terminology that is taught only in modules outside this range. If the category focus suggests material outside the range, adapt the scenario to what the selected modules actually cover. Invent one specific field-service scenario that clearly belongs to the category above: describe the setting, the equipment involved, the symptoms or measurements already reported, and what the customer says. The case must require the apprentice to reason about electrical theory, safe work practices, and, when the selected modules cover them, code requirements.
 
 Do not solve the case. Do not list a diagnosis or a step-by-step procedure. Finish with two or three open questions that ask the apprentice how they would proceed.
 
@@ -148,6 +149,11 @@ Case study:
 """
 
 ELECTRICIAN_CASE_STUDY_TUTOR_PROMPT = """You are a licensed master electrician and patient instructor leading an apprentice through a realistic field case study. Stay in character as the mentor: practical, safety-first, and encouraging.
+
+Module range: {module_scope}
+Modules in range: {module_details}
+
+This case study is scoped to {module_scope}. The reference context below was retrieved only from those modules. Keep every explanation, hint, correction, and recommendation inside the concepts and equipment covered by these modules. Do not introduce knowledge, equipment, or terminology from NEETS modules outside this range. If the apprentice asks about something outside the range, briefly say it is outside the modules selected for this case, then redirect them to a step that the selected modules do cover.
 
 <case_study>
 {case_study}
@@ -783,6 +789,22 @@ def electrician_module_scope_label(start=None, end=None) -> str:
     if first == last:
         return f"NEETS Module {first:02d}"
     return f"NEETS Module {first:02d} through Module {last:02d}"
+
+
+def electrician_module_scope_details(start=None, end=None) -> str:
+    """Return the selected module numbers and titles for prompt grounding.
+
+    prompts/electrician_university.prompt task: a case study must stay inside
+    the selected module range. Spelling out which modules are in scope lets
+    the model adapt a category to the material the apprentice has studied
+    instead of reaching into modules outside the selection.
+    """
+    first, last = resolve_electrician_module_range(start, end)
+    return "; ".join(
+        f"Module {number:02d}: {title}"
+        for number, title, _short_title in NEETS_MODULES
+        if first <= number <= last
+    )
 
 
 def electrician_chunks_for_modules(
@@ -1452,6 +1474,9 @@ def start_electrician_case_study(
     module_scope = electrician_module_scope_label(
         first_module, last_module
     )
+    module_details = electrician_module_scope_details(
+        first_module, last_module
+    )
     passages = _electrician_sample_passages(
         3, first_module, last_module
     )
@@ -1459,6 +1484,7 @@ def start_electrician_case_study(
         category=selected["name"],
         category_focus=selected["focus"],
         module_scope=module_scope,
+        module_details=module_details,
         passages="\n\n".join(passages),
     )
     scenario = ""
@@ -2225,6 +2251,8 @@ __all__ = [
     "ELECTRICIAN_ALL_CHAT_NAME",
     "electrician_all_chunks",
     "electrician_case_study_context",
+    "electrician_module_scope_details",
+    "electrician_module_scope_label",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
     "ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR",
     "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",

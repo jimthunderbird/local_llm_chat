@@ -16,6 +16,10 @@ knowledge_model {
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
 task (completed) {
+  for every single case study, please make sure it is generated only from the selected range of modules, DO NOT involve any knowledge from modules that are out of the range!
+}
+
+task (completed) {
   in the case study, allow selection of multiple modules as the range to generate the case, by default, it should be Module 01 to Module 05
 }
 
