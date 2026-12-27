@@ -17,6 +17,7 @@ import random
 import re
 import subprocess
 from html import escape
+from pathlib import Path
 from urllib.parse import quote
 
 from .core import *
@@ -1598,6 +1599,11 @@ def random_electrician_qa() -> dict:
     }
 
 
+def electrician_simplified_pdf_name(name: str) -> str:
+    """Return the Simplified Chinese PDF name expected for an English book."""
+    return f"{Path(name).stem}.simplified_chinese.pdf"
+
+
 def electrician_book_entries() -> list[dict]:
     """Return the present electrician books in module order."""
     by_name = {
@@ -1616,6 +1622,16 @@ def electrician_book_entries() -> list[dict]:
         entry["author"] = ""
         entry["section"] = "electrician"
         entry["pdf"] = True
+        # prompts/electrician_university.prompt task: a book whose
+        # .simplified_chinese.pdf exists gets a "Simplified Chinese" button
+        # that opens the translated PDF in the same page-by-page reader.
+        simplified_name = electrician_simplified_pdf_name(entry["name"])
+        simplified_path = ELECTRICIAN_BOOKS_DIR / simplified_name
+        if simplified_path.is_file():
+            entry["simplified_name"] = simplified_name
+            entry["simplified_url"] = (
+                f"/api/pdf_book_file?name={quote(simplified_name)}"
+            )
         entries.append(entry)
     return entries
 
@@ -2096,6 +2112,7 @@ __all__ = [
     "delete_electrician_case_study_history",
     "delete_electrician_chat_history",
     "electrician_book_entries",
+    "electrician_simplified_pdf_name",
     "electrician_translation_dir",
     "electrician_translation_page_path",
     "electrician_translation_status",

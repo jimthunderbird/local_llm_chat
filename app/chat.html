@@ -3032,6 +3032,8 @@
     min-width: 0;
   }
   .news-simplify { flex: 0 0 auto; }
+  .news-language { flex: 0 0 auto; }
+  .news-language[hidden] { display: none; }
   .news-simplify.is-busy { color: var(--warn); }
   .news-simplified-label {
     color: var(--dim);
@@ -8416,6 +8418,8 @@
       <div class="news-head-main">
         <div class="news-title-row">
           <div id="news-title" class="news-modal-title">News</div>
+          <button id="news-language" class="news-find-btn news-language" type="button" hidden
+                  title="Switch the book's language">Simplified Chinese</button>
           <button id="news-simplify" class="news-find-btn news-simplify" type="button" hidden
                   title="Rewrite this article with the 2,500 most common English words">Simplified</button>
         </div>
@@ -9473,6 +9477,7 @@ const travelGlobeCityMapCloseEl = $("#travel-globe-city-map-close");
 const travelGlobeZoomInEl = $("#travel-globe-zoom-in");
 const travelGlobeZoomOutEl = $("#travel-globe-zoom-out");
 const newsTitleEl = $("#news-title");
+const newsLanguageEl = $("#news-language");
 const newsMetaEl = $("#news-meta");
 const newsBackEl = $("#news-back");
 const newsFontControlsEl = $("#news-font-controls");
@@ -20629,9 +20634,36 @@ function openWrittenBookReaderOnClick(card, item) {
 /* PDF books from /pdf_books open in the same reader modal. The server extracts
  * one PDF page at a time; the header arrows (or the existing ‹/› buttons) move
  * page by page while Find/TTS/translation keep working on the current page. */
+function pdfReaderLanguageInfo(item) {
+  const name = String(item?.name || "").trim();
+  const englishName = String(item?.englishName || name).trim();
+  const simplifiedName = String(item?.simplifiedName || "").trim();
+  if (!englishName || !simplifiedName || englishName === simplifiedName) {
+    return null;
+  }
+  return {
+    englishName,
+    simplifiedName,
+    englishUrl: String(
+      item?.englishUrl
+      || (englishName === name ? item?.url : "")
+      || `/api/pdf_book_file?name=${encodeURIComponent(englishName)}`
+    ),
+    simplifiedUrl: String(
+      item?.simplifiedUrl
+      || (simplifiedName === name ? item?.url : "")
+      || `/api/pdf_book_file?name=${encodeURIComponent(simplifiedName)}`
+    ),
+  };
+}
+
 function openPdfBookReader(item) {
   const name = String(item?.name || "").trim();
   if (!name) return;
+  const languages = pdfReaderLanguageInfo(item);
+  const showingSimplified = Boolean(
+    languages && name === languages.simplifiedName
+  );
   const reader = {
     title: String(item.title || name),
     source: "PDF books",
@@ -20666,11 +20698,18 @@ function openPdfBookReader(item) {
     pdfRequestId: 0,
     pdfTitle: String(item.title || name),
     pdfLearned: false,
-    pdfStatusLoading: true,
+    pdfStatusLoading: !showingSimplified,
     pdfLearning: false,
     pdfLearnError: "",
     pdfLearnProgress: null,
     pdfLearnController: null,
+    // prompts/electrician_university.prompt task: the English and Simplified
+    // Chinese PDFs share one reader. The header language button switches
+    // documents while keeping the current page, and the translated copy is
+    // read-only (it has no separate Learn history to manage).
+    pdfLanguages: languages,
+    pdfLanguage: showingSimplified ? "zh" : "en",
+    pdfReadOnly: showingSimplified,
   };
   // Reopen each book at the zoom level saved on the server for that book.
   // Books that have never been zoomed start at the fit-to-modal zoom.
@@ -20680,7 +20719,7 @@ function openPdfBookReader(item) {
   // arrow keys navigate pages without an extra click.
   newsBodyEl.focus({ preventScroll: true });
   loadPdfBookPage(reader, 1);
-  loadPdfBookStatus(reader);
+  if (!reader.pdfReadOnly) loadPdfBookStatus(reader);
 }
 
 function openPdfBookReaderOnClick(card, item) {
@@ -20726,6 +20765,11 @@ async function loadPdfBookStatus(reader) {
 
 function renderPdfBookAction(item) {
   if (!newsActionEl || !item || newsItem !== item) return;
+  if (item.pdfReadOnly) {
+    newsActionEl.hidden = true;
+    if (newsQaEl) newsQaEl.hidden = true;
+    return;
+  }
   newsActionEl.hidden = false;
   if (newsQaEl) newsQaEl.hidden = false;
   setNewsRelearnButton(item, false);
@@ -21041,6 +21085,48 @@ async function loadPdfBookPage(reader, page) {
   }
 }
 
+function switchPdfLanguage(reader) {
+  if (!reader?.pdf || !reader.pdfLanguages) return;
+  const languages = reader.pdfLanguages;
+  const showingSimplified = reader.pdfLanguage === "zh";
+  const targetName = showingSimplified
+    ? languages.englishName
+    : languages.simplifiedName;
+  if (!targetName) return;
+  const targetLanguage = showingSimplified ? "en" : "zh";
+  const page = Math.max(1, Number(reader.pdfPage) || 1);
+  // Discard any page request still in flight for the other PDF before
+  // replacing the document, so its response cannot overwrite this page.
+  reader.pdfRequestId = (reader.pdfRequestId || 0) + 1;
+  reader.pdfName = targetName;
+  reader.pdfLanguage = targetLanguage;
+  reader.pdfReadOnly = targetLanguage === "zh";
+  reader.link = showingSimplified
+    ? languages.englishUrl
+    : languages.simplifiedUrl;
+  reader.pdfPages = 0;
+  reader.pdfPage = page;
+  reader.blocks = [];
+  reader.paragraphs = [];
+  reader.pdfChapters = [];
+  reader.pdfPageLoading = true;
+  reader.pdfLoadingPage = page;
+  reader.articleLoading = true;
+  reader.articleError = "";
+  reader.complete = true;
+  reader.section = `Page ${page}`;
+  applyBookZoomForBook(targetName, reader);
+  if (newsItem === reader) {
+    renderNewsModal(reader);
+    renderNewsAction(reader);
+    updateRestaurantNav();
+    updatePdfPageJumper();
+    resetNewsBodyScroll(reader);
+  }
+  if (!reader.pdfReadOnly) loadPdfBookStatus(reader);
+  loadPdfBookPage(reader, page);
+}
+
 function goToPdfPage(page) {
   if (!newsItem?.pdf || newsItem.articleLoading || newsItem.pdfPageLoading) return;
   const target = Number(page);
@@ -21104,6 +21190,8 @@ function addBookLibraryEvent(entry, data) {
       author: String(data.author || ""),
       thumbnailUrl: String(data.thumbnail_url || ""),
       url: String(data.url || ""),
+      simplifiedName: String(data.simplified_name || ""),
+      simplifiedUrl: String(data.simplified_url || ""),
       size: Number(data.size) || 0,
       modified: String(data.modified || ""),
       lastOpened: String(data.last_opened || ""),
@@ -21221,10 +21309,41 @@ function buildPdfCoverPlaceholder() {
   return cover;
 }
 
-// prompts/electrician_university.prompt task.simplified_chinese_translation:
-// every electrician book card gets a translate button beside "Read PDF".
-// The button reports whether a full page_N.txt translation already exists and
-// otherwise translates the book page by page with a 0–100% progress bar.
+// prompts/electrician_university.prompt task: a book whose translated PDF
+// exists gets a "Simplified Chinese" button beside "Read PDF". It opens that
+// PDF in the same page-by-page reader, where the header language button
+// switches back to the English PDF on the same page. Books without a
+// translated PDF show no extra button.
+function buildPdfSimplifiedButton(item) {
+  const simplifiedName = String(item?.simplifiedName || "").trim();
+  if (!simplifiedName) return null;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "book-translate";
+  button.textContent = "Simplified Chinese";
+  button.title = "Open the Simplified Chinese PDF page by page";
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const englishName = String(item.name || "").trim();
+    openPdfBookReader({
+      ...item,
+      name: simplifiedName,
+      url: String(item.simplifiedUrl || ""),
+      pdfLanguage: "zh",
+      englishName,
+      englishUrl: String(item.url || ""),
+      simplifiedName,
+      simplifiedUrl: String(item.simplifiedUrl || ""),
+      lastOpened: "",
+    });
+  });
+  return button;
+}
+
+// The old page-by-page text translation modal is kept for saved translation
+// endpoints and older clients, but the book list no longer exposes its
+// translate button when a real .simplified_chinese.pdf exists.
 const electricianTranslationCache = new Map();
 let electricianTranslateState = null;
 let electricianTranslateAbort = null;
@@ -21267,31 +21386,6 @@ async function fetchElectricianTranslationStatus(name, signal) {
   const data = await response.json();
   electricianTranslationCache.set(name, data);
   return data;
-}
-
-function buildPdfTranslateButton(item) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "book-translate";
-  applyElectricianTranslationStatus(button, null);
-  button.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openElectricianTranslation(item, button);
-  });
-  const cached = electricianTranslationCache.get(item.name);
-  if (cached) {
-    applyElectricianTranslationStatus(button, cached);
-  } else {
-    fetchElectricianTranslationStatus(item.name)
-      .then((status) => {
-        if (button.isConnected) {
-          applyElectricianTranslationStatus(button, status);
-        }
-      })
-      .catch(() => { /* the click handler retries the status request */ });
-  }
-  return button;
 }
 
 function setElectricianTranslateProgress(percent, text, isError = false) {
@@ -21574,7 +21668,8 @@ function renderDownloadedPdfCard(entry, item) {
   action.textContent = "Read PDF →";
   actions.appendChild(action);
   if (String(item.section || "") === "electrician") {
-    actions.appendChild(buildPdfTranslateButton(item));
+    const simplified = buildPdfSimplifiedButton(item);
+    if (simplified) actions.appendChild(simplified);
   }
   body.appendChild(actions);
 
@@ -30313,6 +30408,29 @@ function updatePdfPageLoading(item) {
   }
 }
 
+function syncPdfLanguageButton(item) {
+  if (!newsLanguageEl) return;
+  const languages = item?.pdfLanguages;
+  if (!item?.pdf || !languages) {
+    newsLanguageEl.hidden = true;
+    newsLanguageEl.onclick = null;
+    return;
+  }
+  const showingSimplified = item.pdfLanguage === "zh";
+  newsLanguageEl.hidden = false;
+  newsLanguageEl.textContent = showingSimplified
+    ? "English"
+    : "Simplified Chinese";
+  newsLanguageEl.title = showingSimplified
+    ? "Open the English PDF at this page"
+    : "Open the Simplified Chinese PDF at this page";
+  newsLanguageEl.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    switchPdfLanguage(item);
+  };
+}
+
 function renderNewsModal(item) {
   const currentArticleText = newsArticleText(item);
   if (
@@ -30341,6 +30459,7 @@ function renderNewsModal(item) {
   }
   if (item.published) metaParts.push(formatNewsDate(item.published));
   newsMetaEl.textContent = metaParts.join(" · ");
+  syncPdfLanguageButton(item);
   if (item.link) {
     newsLinkEl.href = newsOpenHref(item.link, item.title);
     newsLinkEl.textContent = item.linkLabel

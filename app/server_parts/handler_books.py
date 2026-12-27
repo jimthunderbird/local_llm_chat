@@ -675,6 +675,8 @@ class HandlerBooksMixin:
                     "pages": entry.get("pages", 0),
                     "thumbnail_url": entry.get("thumbnail_url", ""),
                     "url": entry["url"],
+                    "simplified_name": entry.get("simplified_name", ""),
+                    "simplified_url": entry.get("simplified_url", ""),
                     "size": entry["size"],
                     "modified": entry["modified"],
                     "last_open": entry.get("last_open", 0.0),
