@@ -31,6 +31,24 @@ TTS_CANTONESE_MODEL = os.environ.get(
 TTS_CANTONESE_VOICE = (
     os.environ.get("TTS_CANTONESE_VOICE", "Sinji").strip() or "Sinji"
 )
+# The radio broadcast should sound like a male host. macOS ships only Sinji
+# (zh_HK), a female Cantonese voice, so Cantonese spans are pitch-shifted down
+# into a male register. English technical terms are read by a male English
+# voice so they stay clear instead of being pronounced with Cantonese phonemes.
+_CANTONESE_PITCH_ENV = os.environ.get("TTS_CANTONESE_PITCH", "-6").strip()
+TTS_CANTONESE_PITCH = (
+    _CANTONESE_PITCH_ENV
+    if re.fullmatch(r"-?\d{1,2}", _CANTONESE_PITCH_ENV or "")
+    else "-6"
+)
+TTS_CANTONESE_ENGLISH_VOICE = (
+    os.environ.get("TTS_CANTONESE_ENGLISH_VOICE", "Daniel").strip()
+    or "Daniel"
+)
+TTS_CANTONESE_JOIN_SILENCE_MS = 70
+# A different voice treatment produces different audio for the same text;
+# version the cache so old Sinji recordings are not replayed.
+TTS_CANTONESE_CACHE_VERSION = "male-broadcast-v1"
 
 TTS_MAX_CHARS = 12_000
 
@@ -101,8 +119,14 @@ def _tts_cache_path(
     engine = _tts_engine(engine)
     voice = _engine_voice(engine, voice)
     model = _tts_model(model)
+    version = (
+        f"{TTS_CANTONESE_CACHE_VERSION}\0{TTS_CANTONESE_VOICE}\0"
+        f"{TTS_CANTONESE_ENGLISH_VOICE}\0{TTS_CANTONESE_PITCH}\0"
+        if engine == "cantonese"
+        else ""
+    )
     digest = hashlib.sha256(
-        f"{engine}\0{model}\0{voice}\0{_tts_speed(speed):.3f}"
+        f"{version}{engine}\0{model}\0{voice}\0{_tts_speed(speed):.3f}"
         f"\0{_tts_gain(gain):.3f}\0{text}".encode("utf-8")
     ).hexdigest()
     return TTS_CACHE_DIR / f"{digest}.wav"
@@ -304,6 +328,99 @@ def _synthesize_macos(
         timeout=120,
     )
 
+_CANTONESE_LATIN_SPAN = re.compile(
+    r"[A-Za-z][A-Za-z0-9'\u2019._-]*(?:[ \t]+[A-Za-z][A-Za-z0-9'\u2019._-]*)*"
+)
+
+
+def _cantonese_voice_runs(text: str) -> list[tuple[str, str]]:
+    """Split Cantonese text into Cantonese and embedded English spans."""
+    runs: list[tuple[str, str]] = []
+    position = 0
+    for match in _CANTONESE_LATIN_SPAN.finditer(text):
+        if match.start() > position:
+            runs.append(("cantonese", text[position : match.start()]))
+        runs.append(("english", match.group(0)))
+        position = match.end()
+    if position < len(text):
+        runs.append(("cantonese", text[position:]))
+    return [(kind, part) for kind, part in runs if part.strip()]
+
+
+def _synthesize_cantonese_macos(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
+    """Read Cantonese in a male register with clear English terms.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement:
+    macOS ships only Sinji (zh_HK) for Cantonese, so the Cantonese spans are
+    pitch-shifted down to a male broadcast register. Embedded English words
+    are synthesized separately with a male English voice and spliced back in
+    so technical terms are pronounced clearly.
+    """
+    if not shutil.which("say"):
+        raise RuntimeError("macOS 'say' is not available")
+    base_voice = _tts_voice(voice) or TTS_CANTONESE_VOICE
+    english_voice = TTS_CANTONESE_ENGLISH_VOICE
+    cantonese_prefix = f"[[pbas {TTS_CANTONESE_PITCH}]]"
+    runs = _cantonese_voice_runs(text) or [("cantonese", text)]
+    parts: list[Path] = []
+    try:
+        for index, (kind, part) in enumerate(runs):
+            part_path = out_path.with_name(
+                f".{out_path.stem}.{os.getpid()}."
+                f"{threading.get_ident()}.{index}.wav"
+            )
+            if kind == "english":
+                try:
+                    _synthesize_macos(
+                        part, part_path, english_voice, speed
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    _synthesize_macos(
+                        cantonese_prefix + part,
+                        part_path,
+                        base_voice,
+                        speed,
+                    )
+            else:
+                _synthesize_macos(
+                    cantonese_prefix + part, part_path, base_voice, speed
+                )
+            parts.append(part_path)
+        _concat_wavs(parts, out_path, TTS_CANTONESE_JOIN_SILENCE_MS)
+    finally:
+        for part_path in parts:
+            try:
+                part_path.unlink()
+            except OSError:
+                pass
+
+
+def _concat_wavs(
+    paths: list[Path], out_path: Path, gap_ms: int = 0
+) -> None:
+    """Join WAV files recorded in the same format, with optional silence."""
+    if not paths:
+        raise RuntimeError("no speech segments were produced")
+    with wave.open(str(paths[0]), "rb") as first:
+        params = first.getparams()
+    gap = b"\x00" * (
+        int(params.framerate * max(0, gap_ms) / 1000)
+        * max(1, params.nchannels)
+        * params.sampwidth
+    )
+    with wave.open(str(out_path), "wb") as writer:
+        writer.setparams(params)
+        for index, path in enumerate(paths):
+            with wave.open(str(path), "rb") as reader:
+                writer.writeframes(
+                    reader.readframes(reader.getnframes())
+                )
+            if gap and index + 1 < len(paths):
+                writer.writeframes(gap)
+
+
 def _synthesize_espeak(
     text: str, out_path: Path, voice: str = "", speed: float = 1.0
 ) -> None:
@@ -379,12 +496,10 @@ def _synthesize_to_file(
             errors.append(f"{speech_model}: {exc}")
         if sys.platform == "darwin":
             try:
-                _synthesize_macos(
-                    text,
-                    out_path,
-                    voice or TTS_CANTONESE_VOICE,
-                    speed,
-                )
+                if voice:
+                    _synthesize_macos(text, out_path, voice, speed)
+                else:
+                    _synthesize_cantonese_macos(text, out_path, "", speed)
                 _apply_wav_gain(out_path, gain)
                 return
             except Exception as exc:

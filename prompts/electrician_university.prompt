@@ -19,6 +19,11 @@ english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement (completed) {
+  - the voice of broadcasting should be male, the speed should be 20% faster than the current one
+  - when encountering english words, read them out clearly, currently it is not so clear
+}
+
 task."天南地北话电工" (completed) {
   on the right of the "Case Study" button, add a new button "天南地北话电工"
     - when clicked {

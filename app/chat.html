@@ -21935,7 +21935,9 @@ async function startCaseStudyAndOpenChat(button) {
  * concepts from Modules 01-05, translated into casual Cantonese characters,
  * then reads the Cantonese aloud with the configured Cantonese TTS model. */
 const ELECTRICIAN_RADIO_TTS_MODEL = "frozenlab/qwen3-asr:1.7b";
-const ELECTRICIAN_RADIO_TTS_SPEED = 0.98;
+// prompts/electrician_university.prompt task."天南地北话电工".improvement:
+// the broadcast should be 20% faster than the previous 0.98 playback rate.
+const ELECTRICIAN_RADIO_TTS_SPEED = 1.18;
 const ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS = 900;
 let electricianRadioGeneration = 0;
 let electricianRadioController = null;
