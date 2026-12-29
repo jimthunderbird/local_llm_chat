@@ -19,6 +19,12 @@ english_to_cantonese_translation_model: ollama model mimo-v2.6-flash:cloud
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement8 (completed) {
+  - for each tutorial, we must have the heading title and body
+    when displaying the historical tutorial entry, display the heading title
+  - for each highlighted technical term, load its english definition also in the cache, when clicking on the highlighted cantonese term, popup the modal showing the english term and the english definition
+}
+
 task."天南地北话电工".improvement7 (completed) {
   - reference {task."天南地北话电工"} {
     - increase the cantonese reading speed by another 10%, 广东话播放声音要清楚圆润油快速

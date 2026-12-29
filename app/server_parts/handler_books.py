@@ -1169,6 +1169,34 @@ class HandlerBooksMixin:
             return
         self._send_json({"removed": removed, "items": items})
 
+    def _handle_electrician_radio_definition(
+        self, english: str, cantonese: str = ""
+    ) -> None:
+        """Return or generate one technical term's cached English definition.
+
+        prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+        clicking a bold Cantonese term in the radio tutorial opens a small
+        modal with the English term and its English definition.
+        """
+        from .electrician_university import (
+            lookup_electrician_radio_definition,
+        )
+
+        english = str(english or "").strip()
+        if not english:
+            self._send_error_json("Missing technical term", 400)
+            return
+        try:
+            result = lookup_electrician_radio_definition(
+                english, cantonese=str(cantonese or "").strip()
+            )
+        except Exception as exc:
+            self._send_error_json(
+                f"Could not load the term definition: {exc}", 502
+            )
+            return
+        self._send_json(result)
+
     def _handle_electrician_local_answer(
         self, question: str, context: str, paragraph: str = ""
     ) -> None:
@@ -1247,6 +1275,7 @@ class HandlerBooksMixin:
             self._sse(
                 "done",
                 {
+                    "title": result.get("title"),
                     "cantonese": result.get("cantonese"),
                     "glossary": result.get("glossary"),
                     "english": result.get("english"),

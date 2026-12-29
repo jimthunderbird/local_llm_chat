@@ -2352,6 +2352,18 @@ class HandlerCoreMixin:
                 [str(entry_id) for entry_id in ids]
             )
             return
+        if parsed.path == "/api/electrician_radio_definition":
+            # prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+            # a clicked bold technical term asks for its cached English
+            # definition, generating it once if the cache has no entry yet.
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_electrician_radio_definition(
+                str(payload.get("english") or "").strip(),
+                str(payload.get("cantonese") or "").strip(),
+            )
+            return
         if parsed.path == "/api/electrician_cantonese_tutorial":
             # prompts/electrician_university.prompt task."天南地北话电工":
             # the radio button streams a Cantonese tutorial written from

@@ -8052,14 +8052,111 @@
     font-size: 14px;
     line-height: 1.75;
   }
+  .electrician-radio-heading {
+    margin: 0 0 12px;
+    color: #f0c674;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: .02em;
+    overflow-wrap: anywhere;
+  }
   .electrician-radio-cantonese {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .electrician-radio-cantonese strong {
+  .electrician-radio-cantonese strong,
+  .electrician-radio-cantonese .term-link {
     color: #ffd479;
     font-weight: 700;
   }
+  .electrician-radio-cantonese .term-link {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: 700;
+    line-height: inherit;
+    cursor: pointer;
+    text-decoration: underline dotted rgba(255, 212, 121, .55);
+    text-underline-offset: 3px;
+  }
+  .electrician-radio-cantonese .term-link:hover {
+    color: #fff0b8;
+    text-decoration-color: currentColor;
+  }
+  .electrician-radio-glossary-line {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+  .electrician-radio-glossary-line:hover .term-cantonese {
+    text-decoration: underline dotted currentColor;
+    text-underline-offset: 3px;
+  }
+  #electrician-radio-term-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 104;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 4vw;
+    background: rgba(2, 6, 10, .58);
+  }
+  #electrician-radio-term-panel[hidden] { display: none; }
+  .electrician-radio-term-dialog {
+    width: min(520px, 92vw);
+    max-height: 70vh;
+    overflow: auto;
+    border: 1px solid #7a6230;
+    border-radius: 10px;
+    background: #12100b;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .62);
+  }
+  .electrician-radio-term-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #332a1a;
+    background: #1a160e;
+  }
+  .electrician-radio-term-title {
+    color: #f0c674;
+    font-size: 15px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  .electrician-radio-term-cantonese {
+    margin-top: 4px;
+    color: #ffd479;
+    font-size: 13px;
+  }
+  #electrician-radio-term-close {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  #electrician-radio-term-close:hover { color: var(--text); }
+  .electrician-radio-term-definition {
+    padding: 14px 16px 18px;
+    color: #e4dcc8;
+    font-size: 13.5px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .electrician-radio-term-definition.is-loading { color: var(--dim); }
   .electrician-radio-glossary {
     margin-top: 18px;
     padding-top: 12px;
@@ -9230,6 +9327,22 @@
   </div>
 </div>
 
+<div id="electrician-radio-term-panel" hidden>
+  <div class="electrician-radio-term-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="electrician-radio-term-title">
+    <div class="electrician-radio-term-head">
+      <div>
+        <div id="electrician-radio-term-title" class="electrician-radio-term-title"></div>
+        <div id="electrician-radio-term-cantonese" class="electrician-radio-term-cantonese"></div>
+      </div>
+      <button id="electrician-radio-term-close" type="button"
+              title="Close (Esc)">×</button>
+    </div>
+    <div id="electrician-radio-term-definition"
+         class="electrician-radio-term-definition"></div>
+  </div>
+</div>
+
 <div id="learn-git-repo-chat" class="video-chat" hidden>
   <div class="video-chat-head">
     <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
@@ -9903,6 +10016,13 @@ const electricianRadioHistoryToggleEl = $("#electrician-radio-history-toggle");
 const electricianRadioHistoryEl = $("#electrician-radio-history");
 const electricianRadioHistoryListEl = $("#electrician-radio-history-list");
 const electricianRadioCloseEl = $("#electrician-radio-close");
+// prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+// a clicked bold technical term opens this small term-definition modal.
+const electricianRadioTermPanelEl = $("#electrician-radio-term-panel");
+const electricianRadioTermTitleEl = $("#electrician-radio-term-title");
+const electricianRadioTermCantoneseEl = $("#electrician-radio-term-cantonese");
+const electricianRadioTermDefinitionEl = $("#electrician-radio-term-definition");
+const electricianRadioTermCloseEl = $("#electrician-radio-term-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -22041,6 +22161,7 @@ let electricianRadioGeneration = 0;
 let electricianRadioController = null;
 let electricianRadioButton = null;
 let electricianRadioButtonLabel = "天南地北话电工";
+let electricianRadioTitle = "";
 let electricianRadioText = "";
 let electricianRadioEnglish = "";
 let electricianRadioGlossary = [];
@@ -22080,6 +22201,13 @@ function electricianRadioHistorySetOpen(open) {
 }
 
 function electricianRadioHistoryLabel(entry) {
+  // improvement8: the saved entry shows its heading title, not a clipped
+  // snippet of the tutorial body.
+  const title = String(entry?.title || "")
+    .replace(/\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (title) return title;
   const text = String(entry?.cantonese || "")
     .replace(/\*\*/g, "")
     .replace(/\s+/g, " ")
@@ -22295,6 +22423,7 @@ function showElectricianRadioHistoryEntry(entry) {
     return;
   }
   stopElectricianRadioSpeech();
+  electricianRadioTitle = String(entry.title || "").trim();
   electricianRadioText = String(entry.cantonese || "");
   electricianRadioEnglish = String(entry.english || "");
   electricianRadioGlossary = Array.isArray(entry.glossary)
@@ -22302,6 +22431,7 @@ function showElectricianRadioHistoryEntry(entry) {
         .map((term) => ({
           english: String(term?.english || "").trim(),
           cantonese: String(term?.cantonese || "").trim(),
+          definition: String(term?.definition || "").trim(),
         }))
         .filter((term) => term.english && term.cantonese)
     : [];
@@ -22363,9 +22493,115 @@ function electricianRadioSplitGlossary(text) {
   return { body, glossary };
 }
 
-function electricianRadioAppendBold(container, text) {
+function electricianRadioSplitTitle(text) {
+  // improvement8: the streamed translation starts with 【標題】<title>.
+  // Hide that heading line from the spoken/body text and show it above it.
+  const raw = String(text || "");
+  const match = /^\s*(?:【\s*標題\s*】|標題\s*[:：])\s*([^\n]*)(?:\n+|$)/.exec(raw);
+  if (match) {
+    return { title: match[1].trim(), body: raw.slice(match[0].length) };
+  }
+  // While the heading marker itself is still streaming, keep it hidden.
+  if (/^\s*(?:【[^\n]*|標題\s*[:：]?)/.test(raw) && !raw.includes("\n")) {
+    return { title: "", body: "" };
+  }
+  return { title: "", body: raw };
+}
+
+function electricianRadioTermKey(value) {
+  return String(value || "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function electricianRadioGlossaryIndex(glossary) {
+  const index = new Map();
+  for (const term of glossary || []) {
+    const key = electricianRadioTermKey(term?.cantonese);
+    if (key && !index.has(key)) index.set(key, term);
+  }
+  return index;
+}
+
+let electricianRadioTermRequest = 0;
+
+function closeElectricianRadioTerm() {
+  electricianRadioTermRequest += 1;
+  if (electricianRadioTermPanelEl) electricianRadioTermPanelEl.hidden = true;
+}
+
+async function openElectricianRadioTerm(term) {
+  if (!electricianRadioTermPanelExists()) return;
+  const english = String(term?.english || "").trim();
+  const cantonese = String(term?.cantonese || "").trim();
+  const request = ++electricianRadioTermRequest;
+  if (electricianRadioTermTitleEl) {
+    electricianRadioTermTitleEl.textContent = english || cantonese;
+  }
+  if (electricianRadioTermCantoneseEl) {
+    electricianRadioTermCantoneseEl.textContent = [
+      cantonese ? `粵語：${cantonese}` : "",
+      english && cantonese ? `English: ${english}` : "",
+    ].filter(Boolean).join("   ·   ");
+  }
+  if (electricianRadioTermDefinitionEl) {
+    const definition = String(term?.definition || "").trim();
+    electricianRadioTermDefinitionEl.textContent = definition
+      || (english
+        ? "Loading the English definition…"
+        : "No English definition is available for this term.");
+    electricianRadioTermDefinitionEl.classList.toggle(
+      "is-loading", !definition && Boolean(english)
+    );
+  }
+  if (electricianRadioTermPanelEl) electricianRadioTermPanelEl.hidden = false;
+  if (!english || term?.definition) return;
+  try {
+    const response = await fetch("/api/electrician_radio_definition", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ english, cantonese }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (request !== electricianRadioTermRequest) return;
+    const definition = String(data?.definition || "").trim();
+    if (definition && term && typeof term === "object") {
+      term.definition = definition;
+    }
+    if (electricianRadioTermDefinitionEl) {
+      electricianRadioTermDefinitionEl.textContent = definition
+        || "No English definition could be generated for this term.";
+      electricianRadioTermDefinitionEl.classList.remove("is-loading");
+    }
+  } catch (error) {
+    if (request !== electricianRadioTermRequest) return;
+    if (electricianRadioTermDefinitionEl) {
+      electricianRadioTermDefinitionEl.textContent =
+        `Could not load the English definition: ${
+          error?.message || String(error)
+        }`;
+      electricianRadioTermDefinitionEl.classList.remove("is-loading");
+    }
+  }
+}
+
+function electricianRadioTermPanelExists() {
+  return Boolean(
+    electricianRadioTermPanelEl && electricianRadioTermDefinitionEl
+  );
+}
+
+function electricianRadioAppendBold(container, text, glossary = []) {
   // Render the **Cantonese term** markers as bold text without innerHTML.
+  // improvement8: every highlighted technical term is a button that opens
+  // the English term and its cached English definition.
   const pattern = /\*\*([^*]+)\*\*/g;
+  const index = electricianRadioGlossaryIndex(glossary);
   let last = 0;
   for (const match of String(text || "").matchAll(pattern)) {
     if (match.index > last) {
@@ -22373,9 +22609,26 @@ function electricianRadioAppendBold(container, text) {
         document.createTextNode(String(text).slice(last, match.index))
       );
     }
-    const strong = document.createElement("strong");
-    strong.textContent = match[1];
-    container.appendChild(strong);
+    const label = match[1];
+    const key = electricianRadioTermKey(label);
+    const term = index.get(key) || {
+      english: key,
+      cantonese: label,
+      definition: "",
+    };
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "term-link";
+    button.textContent = label;
+    button.title = term.english
+      ? `${term.english} — click for the English definition`
+      : "Click for the English definition";
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void openElectricianRadioTerm(term);
+    });
+    container.appendChild(button);
     last = match.index + match[0].length;
   }
   if (last < String(text || "").length) {
@@ -22387,14 +22640,22 @@ function electricianRadioRender() {
   const body = electricianRadioBodyEl;
   if (!body) return;
   body.textContent = "";
-  const split = electricianRadioSplitGlossary(electricianRadioText);
+  const titled = electricianRadioSplitTitle(electricianRadioText);
+  const split = electricianRadioSplitGlossary(titled.body);
   const glossary = electricianRadioGlossary.length
     ? electricianRadioGlossary
     : split.glossary;
+  const heading = electricianRadioTitle || titled.title;
+  if (heading) {
+    const title = document.createElement("div");
+    title.className = "electrician-radio-heading";
+    title.textContent = heading;
+    body.appendChild(title);
+  }
   if (split.body) {
     const cantonese = document.createElement("div");
     cantonese.className = "electrician-radio-cantonese";
-    electricianRadioAppendBold(cantonese, split.body);
+    electricianRadioAppendBold(cantonese, split.body, glossary);
     body.appendChild(cantonese);
   }
   if (glossary.length) {
@@ -22405,8 +22666,12 @@ function electricianRadioRender() {
     title.textContent = "技術用語對照";
     section.appendChild(title);
     for (const term of glossary) {
-      const line = document.createElement("div");
+      const line = document.createElement("button");
+      line.type = "button";
       line.className = "electrician-radio-glossary-line";
+      line.title = term.english
+        ? `${term.english} — click for the English definition`
+        : "Click for the English definition";
       const english = document.createElement("span");
       english.className = "term-english";
       english.textContent = term.english;
@@ -22414,6 +22679,11 @@ function electricianRadioRender() {
       cantonese.className = "term-cantonese";
       cantonese.textContent = term.cantonese;
       line.append(english, "  |  ", cantonese);
+      line.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        void openElectricianRadioTerm(term);
+      });
       section.appendChild(line);
     }
     body.appendChild(section);
@@ -22478,8 +22748,10 @@ function closeElectricianRadioPanel() {
     electricianRadioController = null;
   }
   stopElectricianRadioSpeech();
+  closeElectricianRadioTerm();
   electricianRadioBusy = false;
   electricianRadioHistoryActiveId = "";
+  electricianRadioTitle = "";
   if (electricianRadioHistoryOpen) electricianRadioHistorySetOpen(false);
   if (electricianRadioPanelEl) electricianRadioPanelEl.hidden = true;
   if (electricianRadioButton) {
@@ -22492,7 +22764,9 @@ function closeElectricianRadioPanel() {
 }
 
 function electricianRadioSpeechSegments(text) {
-  const spoken = electricianRadioSplitGlossary(text).body.replace(/\*\*/g, "");
+  const spoken = electricianRadioSplitGlossary(
+    electricianRadioSplitTitle(text).body
+  ).body.replace(/\*\*/g, "");
   const chunks = String(spoken || "")
     .split(/\n+/)
     .map((part) => part.trim())
@@ -22692,6 +22966,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
     }
   }
   const generation = ++electricianRadioGeneration;
+  electricianRadioTitle = "";
   electricianRadioText = "";
   electricianRadioEnglish = "";
   electricianRadioGlossary = [];
@@ -22742,12 +23017,14 @@ async function startElectricianRadioTutorial(button, options = {}) {
         done: (data) => {
           if (!isCurrent()) return;
           if (data && typeof data === "object") {
+            if (data.title) electricianRadioTitle = String(data.title);
             if (data.cantonese) electricianRadioText = String(data.cantonese);
             if (Array.isArray(data.glossary)) {
               electricianRadioGlossary = data.glossary
                 .map((term) => ({
                   english: String(term?.english || "").trim(),
                   cantonese: String(term?.cantonese || "").trim(),
+                  definition: String(term?.definition || "").trim(),
                 }))
                 .filter((term) => term.english && term.cantonese);
             }
@@ -22832,6 +23109,16 @@ electricianRadioPanelEl?.addEventListener("click", (event) => {
   if (event.target !== electricianRadioPanelEl) return;
   event.preventDefault();
   closeElectricianRadioPanel();
+});
+electricianRadioTermCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  closeElectricianRadioTerm();
+});
+electricianRadioTermPanelEl?.addEventListener("click", (event) => {
+  if (event.target !== electricianRadioTermPanelEl) return;
+  event.preventDefault();
+  closeElectricianRadioTerm();
 });
 
 async function learnAllBooksAndOpenChat(button) {
@@ -37618,6 +37905,12 @@ chatModalEl?.addEventListener("click", (event) => {
 });
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (electricianRadioTermPanelEl && !electricianRadioTermPanelEl.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeElectricianRadioTerm();
+    return;
+  }
   if (electricianRadioPanelEl && !electricianRadioPanelEl.hidden) {
     event.preventDefault();
     event.stopPropagation();

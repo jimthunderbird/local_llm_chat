@@ -234,6 +234,10 @@ ELECTRICIAN_CANTONESE_ENGLISH_PROMPT = """You are a master electrician and a war
 
 Choose exactly two or three central electrical concepts that are clearly explained in the reference passages below. Do not try to cover every topic. For each chosen concept, explain what it is, how it behaves in a real circuit, and one practical safety or troubleshooting point. Use the passages only for technical grounding; do not invent names, numbers, or code rules that are not supported by them.
 
+Start with a heading line in exactly this format:
+TITLE: <a 4 to 8 word title for this tutorial>
+Then leave one blank line, and write the tutorial body.
+
 Length: about 550 to 650 words. Write in complete sentences, in a friendly spoken-radio style that will sound natural when translated into Cantonese. End on a finished sentence.
 
 <reference_passages>
@@ -244,6 +248,16 @@ English tutorial:
 """
 
 ELECTRICIAN_CANTONESE_GLOSSARY_MARKER = "【技術用語對照】"
+# prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+# every saved tutorial has a heading title above its body, and every bold
+# technical term carries a cached English definition for its popup.
+ELECTRICIAN_CANTONESE_TITLE_MARKER = "【標題】"
+ELECTRICIAN_CANTONESE_TITLE_RE = re.compile(
+    r"(?m)^\s*(?:【\s*標題\s*】|標題\s*[:：])\s*(.+?)\s*$"
+)
+ELECTRICIAN_ENGLISH_TITLE_RE = re.compile(
+    r"(?im)^\s*(?:title|heading)\s*[:：]\s*(.+?)\s*$"
+)
 ELECTRICIAN_CANTONESE_GLOSSARY_RE = re.compile(
     r"(?m)^\s*(?:[#*]{1,6}\s*)?(?:\*\*)?(?:【\s*技術用語(?:對照|對譯)?\s*】|"
     r"技術用語(?:對照|對譯)?\s*[:：]?|"
@@ -254,6 +268,9 @@ ELECTRICIAN_CANTONESE_GLOSSARY_RE = re.compile(
 ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT = """You are a veteran Hong Kong radio host who explains electrical work to apprentices in casual Cantonese. Translate the English tutorial below into natural, colloquial Cantonese in Traditional Chinese characters.
 
 Rules:
+- Begin with exactly one heading line in this format:
+【標題】<a Cantonese title of 4 to 12 characters>
+Then leave one blank line before the tutorial body.
 - Use Cantonese as it is actually spoken in Hong Kong, not written Mandarin. Use Cantonese particles and wording such as 嘅, 咗, 喺, 唔, 啲, 咁, 嚟, 睇, 搞, 嗰, 呢 when they fit.
 - Keep the style of a relaxed radio broadcast: speak directly to the listener, use short sentences, and sound like a friendly master electrician chatting on air.
 - Make the delivery lively and expressive, with a clear rising-and-falling rhythm: vary sentence length, use rhetorical questions, emphasis, and natural pauses so the host never sounds flat.
@@ -437,6 +454,29 @@ ELECTRICIAN_RADIO_HISTORY_PATH = (
     SCRIPT_DIR / ".chat" / "electrician_university" / "radio_history.json"
 )
 ELECTRICIAN_RADIO_HISTORY_LIMIT = 200
+# prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+# English definitions for the bold technical terms are generated once and
+# cached here, so opening a term popup is instant on later tutorials.
+ELECTRICIAN_RADIO_DEFINITION_PATH = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "radio_definitions.json"
+)
+ELECTRICIAN_RADIO_DEFINITION_LIMIT = 4000
+ELECTRICIAN_RADIO_DEFINITION_MODEL = os.environ.get(
+    "ELECTRICIAN_RADIO_DEFINITION_MODEL",
+    ELECTRICIAN_DEFAULT_KNOWLEDGE_MODEL,
+)
+ELECTRICIAN_RADIO_DEFINITION_PROMPT = """You are a master electrician writing a short reference for an apprentice who is studying NEETS Modules 01 through 05.
+
+For each electrical technical term below, write one precise English definition of at most 30 words. Explain the term as it applies to practical electrical work and, when relevant, name the unit or the safety role. Do not repeat the Cantonese translation and do not add examples or commentary.
+
+Return exactly one line per term in this format:
+English term | English definition
+
+Terms:
+{terms}
+
+Definitions:
+"""
 ELECTRICIAN_DOWNLOAD_TIMEOUT = 120
 ELECTRICIAN_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -1635,6 +1675,107 @@ def _electrician_cantonese_remove_english(
     return current
 
 
+def _electrician_radio_definition_key(english: str) -> str:
+    """Return the cache key for one English technical term."""
+    return " ".join(str(english or "").split()).casefold()
+
+
+def _load_electrician_radio_definitions() -> dict[str, str]:
+    """Return the cached English definitions keyed by lowercase term."""
+    path = ELECTRICIAN_RADIO_DEFINITION_PATH
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    definitions = raw.get("definitions") if isinstance(raw, dict) else raw
+    if not isinstance(definitions, dict):
+        return {}
+    cached: dict[str, str] = {}
+    for term, value in definitions.items():
+        if isinstance(value, dict):
+            value = value.get("definition")
+        key = _electrician_radio_definition_key(term)
+        definition = " ".join(str(value or "").split())
+        if key and definition:
+            cached[key] = definition
+    return cached
+
+
+def _write_electrician_radio_definitions(definitions: dict[str, str]) -> None:
+    """Atomically save the English-definition cache."""
+    path = ELECTRICIAN_RADIO_DEFINITION_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(
+                {"definitions": definitions},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def _electrician_radio_generate_definitions(
+    terms, model: str = ""
+) -> dict[str, str]:
+    """Ask the knowledge model for concise English term definitions."""
+    wanted: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for term in terms or []:
+        if not isinstance(term, dict):
+            continue
+        english = " ".join(str(term.get("english") or "").split())
+        cantonese = " ".join(str(term.get("cantonese") or "").split())
+        key = _electrician_radio_definition_key(english)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        wanted.append((english, cantonese))
+    if not wanted:
+        return {}
+    prompt = ELECTRICIAN_RADIO_DEFINITION_PROMPT.format(
+        terms="\n".join(
+            f"{english} | {cantonese}" if cantonese else english
+            for english, cantonese in wanted
+        )
+    )
+    definition_model = (
+        " ".join(str(model or "").split())
+        or ELECTRICIAN_RADIO_DEFINITION_MODEL
+    )
+    try:
+        answer = chat.stream_answer(
+            prompt,
+            model=definition_model,
+            emit=lambda _text: None,
+            think=False,
+            temperature=0.2,
+            num_predict=min(2000, max(240, 90 * len(wanted))),
+        )
+    except Exception:
+        return {}
+    generated: dict[str, str] = {}
+    for line in str(answer or "").splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*•·]+|\d+[.)])\s*", "", line).strip()
+        if not cleaned:
+            continue
+        parts = re.split(r"\s*(?:\||｜)\s*", cleaned, maxsplit=1)
+        if len(parts) != 2:
+            continue
+        english = parts[0].strip().strip("*`_ ")
+        definition = " ".join(parts[1].strip().split())
+        key = _electrician_radio_definition_key(english)
+        if key and definition:
+            generated[key] = definition
+    return generated
+
+
 def _electrician_radio_glossary(value) -> list[dict]:
     """Return a normalized English/Cantonese glossary list."""
     if not isinstance(value, list):
@@ -1645,9 +1786,124 @@ def _electrician_radio_glossary(value) -> list[dict]:
             continue
         english = " ".join(str(term.get("english") or "").split())
         cantonese = " ".join(str(term.get("cantonese") or "").split())
+        definition = " ".join(str(term.get("definition") or "").split())
         if english and cantonese:
-            items.append({"english": english, "cantonese": cantonese})
+            items.append(
+                {
+                    "english": english,
+                    "cantonese": cantonese,
+                    "definition": definition,
+                }
+            )
     return items
+
+
+def _electrician_radio_apply_cached_definitions(
+    glossary: list[dict], cache: dict[str, str] | None = None
+) -> list[dict]:
+    """Attach cached English definitions to glossary terms in place."""
+    if cache is None:
+        cache = _load_electrician_radio_definitions()
+    if not cache:
+        return glossary
+    for term in glossary:
+        if term.get("definition"):
+            continue
+        key = _electrician_radio_definition_key(term.get("english") or "")
+        if key and key in cache:
+            term["definition"] = cache[key]
+    return glossary
+
+
+def fill_electrician_radio_definitions(
+    glossary, model: str = ""
+) -> list[dict]:
+    """Return glossary terms with cached or newly generated definitions.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+    definitions are generated once per English term and stored in a shared
+    cache, so opening a term popup is instant and later tutorials reuse them.
+    """
+    items = _electrician_radio_glossary(glossary)
+    if not items:
+        return items
+    cache = _load_electrician_radio_definitions()
+    _electrician_radio_apply_cached_definitions(items, cache)
+    missing = [
+        item
+        for item in items
+        if _electrician_radio_definition_key(item.get("english") or "")
+        not in cache
+    ]
+    if missing:
+        generated = _electrician_radio_generate_definitions(
+            missing, model=model
+        )
+        if generated:
+            cache.update(generated)
+            if len(cache) > ELECTRICIAN_RADIO_DEFINITION_LIMIT:
+                cache = dict(
+                    list(cache.items())[-ELECTRICIAN_RADIO_DEFINITION_LIMIT:]
+                )
+            _write_electrician_radio_definitions(cache)
+            _electrician_radio_apply_cached_definitions(items, cache)
+    return items
+
+
+def lookup_electrician_radio_definition(
+    english: str, cantonese: str = "", model: str = ""
+) -> dict:
+    """Return one technical term's English definition, generating on miss."""
+    english = " ".join(str(english or "").split())
+    cantonese = " ".join(str(cantonese or "").split())
+    key = _electrician_radio_definition_key(english)
+    if not key:
+        return {"english": english, "cantonese": cantonese, "definition": ""}
+    cache = _load_electrician_radio_definitions()
+    if key in cache:
+        return {
+            "english": english,
+            "cantonese": cantonese,
+            "definition": cache[key],
+            "cached": True,
+        }
+    generated = _electrician_radio_generate_definitions(
+        [{"english": english, "cantonese": cantonese}], model=model
+    )
+    definition = generated.get(key, "")
+    if definition:
+        cache[key] = definition
+        if len(cache) > ELECTRICIAN_RADIO_DEFINITION_LIMIT:
+            cache = dict(
+                list(cache.items())[-ELECTRICIAN_RADIO_DEFINITION_LIMIT:]
+            )
+        _write_electrician_radio_definitions(cache)
+    return {
+        "english": english,
+        "cantonese": cantonese,
+        "definition": definition,
+        "cached": False,
+    }
+
+
+def _electrician_radio_clean_title(value) -> str:
+    """Return a short single-line heading title for a saved tutorial."""
+    text = re.sub(r"[*`_#]+", "", str(value or ""))
+    text = " ".join(text.split())
+    return text.strip(" ，。！？、,.!?;:：")
+
+
+def _electrician_radio_fallback_title(cantonese: str, english: str = "") -> str:
+    """Derive a heading title for tutorials saved before titles existed."""
+    for source in (cantonese, english):
+        text = _electrician_radio_clean_title(source)
+        if not text:
+            continue
+        first = re.split(r"[。！？.!?\n]", text, maxsplit=1)[0].strip()
+        title = _electrician_radio_clean_title(first or text)
+        if title:
+            return title[:60].rstrip(" ，。！？、,.!?;:：")
+    return ""
 
 
 def load_electrician_radio_history() -> list[dict]:
@@ -1660,6 +1916,7 @@ def load_electrician_radio_history() -> list[dict]:
     entries = raw.get("entries") if isinstance(raw, dict) else raw
     if not isinstance(entries, list):
         return []
+    cached_definitions = _load_electrician_radio_definitions()
     items: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -1677,14 +1934,21 @@ def load_electrician_radio_history() -> list[dict]:
         module_start, module_end = resolve_electrician_module_range(
             entry.get("module_start"), entry.get("module_end")
         )
+        english = str(entry.get("english") or "").strip()
+        title = _electrician_radio_clean_title(entry.get("title")) or (
+            _electrician_radio_fallback_title(cantonese, english)
+        )
+        glossary = _electrician_radio_apply_cached_definitions(
+            _electrician_radio_glossary(entry.get("glossary")),
+            cached_definitions,
+        )
         items.append(
             {
                 "id": entry_id,
+                "title": title,
                 "cantonese": cantonese,
-                "english": str(entry.get("english") or "").strip(),
-                "glossary": _electrician_radio_glossary(
-                    entry.get("glossary")
-                ),
+                "english": english,
+                "glossary": glossary,
                 "model": str(entry.get("model") or "").strip(),
                 "tts_model": str(entry.get("tts_model") or "").strip(),
                 "module_start": module_start,
@@ -1725,6 +1989,7 @@ def append_electrician_radio_history(
     module_start=None,
     module_end=None,
     module_scope: str = "",
+    title: str = "",
 ) -> dict:
     """Save one generated short tutorial and return its stored entry."""
     cantonese = str(cantonese or "").strip()
@@ -1734,8 +1999,12 @@ def append_electrician_radio_history(
         module_start, module_end
     )
     timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    display_title = _electrician_radio_clean_title(title) or (
+        _electrician_radio_fallback_title(cantonese, english)
+    )
     entry = {
         "id": f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}",
+        "title": display_title,
         "cantonese": cantonese,
         "english": str(english or "").strip(),
         "glossary": _electrician_radio_glossary(glossary),
@@ -1986,10 +2255,17 @@ def start_electrician_cantonese_tutorial(
             "The local model did not return an English tutorial. Try again."
         )
 
+    # prompts/electrician_university.prompt task."天南地北话电工".improvement8:
+    # each tutorial starts with a heading title. The English model writes it
+    # first; the Cantonese model translates it into the tutorial heading.
+    english_title, english_body = _split_electrician_english_title(english)
+    if not english_body:
+        english_body = english
+
     if status is not None:
         status("Translating into casual Cantonese radio style…")
     translation_prompt = ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT.format(
-        english=english
+        english=english_body
     )
     translation_stats: dict = {}
     cantonese = chat.stream_answer(
@@ -2007,6 +2283,7 @@ def start_electrician_cantonese_tutorial(
             "The local model did not return a Cantonese tutorial. Try again."
         )
 
+    cantonese_title, cantonese = _split_electrician_cantonese_title(cantonese)
     cantonese, glossary = _split_electrician_cantonese_glossary(cantonese)
     if not cantonese:
         if reset is not None:
@@ -2058,10 +2335,20 @@ def start_electrician_cantonese_tutorial(
         ELECTRICIAN_CANTONESE_MODULE_START,
         ELECTRICIAN_CANTONESE_MODULE_END,
     )
+    tutorial_title = (
+        cantonese_title
+        or english_title
+        or _electrician_radio_fallback_title(cantonese, english_body)
+    )
+    if glossary:
+        if status is not None:
+            status("Caching English definitions for the technical terms…")
+        glossary = fill_electrician_radio_definitions(glossary)
     result = {
+        "title": tutorial_title,
         "cantonese": cantonese,
         "glossary": glossary,
-        "english": english,
+        "english": english_body,
         "model": tutor_model,
         "tts_model": ELECTRICIAN_CANTONESE_TTS_MODEL,
         "module_start": ELECTRICIAN_CANTONESE_MODULE_START,
@@ -2072,18 +2359,43 @@ def start_electrician_cantonese_tutorial(
     try:
         history_entry = append_electrician_radio_history(
             cantonese,
-            english=english,
+            english=english_body,
             glossary=glossary,
             model=tutor_model,
             tts_model=ELECTRICIAN_CANTONESE_TTS_MODEL,
             module_start=ELECTRICIAN_CANTONESE_MODULE_START,
             module_end=ELECTRICIAN_CANTONESE_MODULE_END,
             module_scope=module_scope,
+            title=tutorial_title,
         )
         result["history_entry_id"] = str(history_entry.get("id") or "")
     except (OSError, RuntimeError):
         result["history_entry_id"] = ""
     return result
+
+
+def _split_electrician_english_title(text: str) -> tuple[str, str]:
+    """Split the optional TITLE line from the English tutorial body."""
+    raw = str(text or "").strip()
+    if not raw:
+        return "", ""
+    match = ELECTRICIAN_ENGLISH_TITLE_RE.match(raw)
+    if match is None:
+        return "", raw
+    title = _electrician_radio_clean_title(match.group(1))
+    return title, raw[match.end():].lstrip("\n")
+
+
+def _split_electrician_cantonese_title(text: str) -> tuple[str, str]:
+    """Split the streamed 【標題】 heading from the Cantonese body."""
+    raw = str(text or "").strip()
+    if not raw:
+        return "", ""
+    match = ELECTRICIAN_CANTONESE_TITLE_RE.match(raw)
+    if match is None:
+        return "", raw
+    title = _electrician_radio_clean_title(match.group(1))
+    return title, raw[match.end():].lstrip("\n")
 
 
 def _split_electrician_cantonese_glossary(text: str) -> tuple[str, list[dict]]:
@@ -2841,6 +3153,9 @@ __all__ = [
     "electrician_module_scope_label",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
     "ELECTRICIAN_RADIO_HISTORY_PATH",
+    "ELECTRICIAN_RADIO_DEFINITION_PATH",
+    "fill_electrician_radio_definitions",
+    "lookup_electrician_radio_definition",
     "ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR",
     "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",
     "ELECTRICIAN_LOCAL_ANSWER_MODEL",
