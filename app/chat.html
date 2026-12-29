@@ -7968,7 +7968,8 @@
     padding: 8px 16px;
     border-bottom: 1px solid #2a2315;
   }
-  #electrician-radio-play {
+  #electrician-radio-play,
+  #electrician-radio-new {
     padding: 4px 12px;
     color: #f5dfa6;
     background: #2c2414;
@@ -7978,11 +7979,13 @@
     font-size: 11.5px;
     cursor: pointer;
   }
-  #electrician-radio-play:hover:not(:disabled) {
+  #electrician-radio-play:hover:not(:disabled),
+  #electrician-radio-new:hover:not(:disabled) {
     border-color: #c9a24a;
     color: #fff;
   }
-  #electrician-radio-play:disabled { opacity: .55; cursor: default; }
+  #electrician-radio-play:disabled,
+  #electrician-radio-new:disabled { opacity: .55; cursor: default; }
   .electrician-radio-status {
     color: var(--dim);
     font-size: 11.5px;
@@ -9157,6 +9160,8 @@
     </div>
     <div class="electrician-radio-toolbar">
       <button id="electrician-radio-play" type="button" disabled>▶ Play Cantonese audio</button>
+      <button id="electrician-radio-new" type="button"
+              title="Write a fresh Cantonese radio tutorial from Modules 01-05">↻ New tutorial</button>
       <span id="electrician-radio-status" class="electrician-radio-status"></span>
     </div>
     <div id="electrician-radio-body" class="electrician-radio-body"></div>
@@ -9831,6 +9836,7 @@ const electricianRadioMetaEl = $("#electrician-radio-meta");
 const electricianRadioBodyEl = $("#electrician-radio-body");
 const electricianRadioStatusEl = $("#electrician-radio-status");
 const electricianRadioPlayEl = $("#electrician-radio-play");
+const electricianRadioNewEl = $("#electrician-radio-new");
 const electricianRadioCloseEl = $("#electrician-radio-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
@@ -22321,16 +22327,33 @@ async function startElectricianRadioSpeech() {
   }
 }
 
-async function startElectricianRadioTutorial(button) {
-  if (button?.disabled) return;
-  closeElectricianRadioPanel();
-  const generation = ++electricianRadioGeneration;
-  electricianRadioButton = button || null;
-  electricianRadioButtonLabel = button?.textContent || "天南地北话电工";
-  if (button) {
-    button.disabled = true;
-    button.textContent = "準備中…";
+async function startElectricianRadioTutorial(button, options = {}) {
+  // prompts/electrician_university.prompt task."天南地北话电工".improvement3:
+  // the modal's New tutorial button restarts generation in place. Keep the
+  // library button anchor so its busy label is restored when generation ends.
+  const fromPanel = Boolean(options.fromPanel);
+  if (!fromPanel && button?.disabled) return;
+  if (fromPanel) {
+    electricianRadioGeneration += 1;
+    if (electricianRadioController) {
+      electricianRadioController.abort();
+      electricianRadioController = null;
+    }
+    stopElectricianRadioSpeech();
+    if (electricianRadioButton?.isConnected) {
+      electricianRadioButton.disabled = true;
+      electricianRadioButton.textContent = "準備中…";
+    }
+  } else {
+    closeElectricianRadioPanel();
+    electricianRadioButton = button || null;
+    electricianRadioButtonLabel = button?.textContent || "天南地北话电工";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "準備中…";
+    }
   }
+  const generation = ++electricianRadioGeneration;
   electricianRadioText = "";
   electricianRadioEnglish = "";
   electricianRadioGlossary = [];
@@ -22440,6 +22463,14 @@ electricianRadioPlayEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
   startElectricianRadioSpeech();
+});
+electricianRadioNewEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  // Regenerate from the open panel without closing and reopening it.
+  void startElectricianRadioTutorial(electricianRadioButton, {
+    fromPanel: true,
+  });
 });
 electricianRadioCloseEl?.addEventListener("click", (event) => {
   event.preventDefault();

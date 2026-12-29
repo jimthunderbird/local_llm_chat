@@ -19,6 +19,13 @@ english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement3 (completed) {
+  - reference {task."天南地北话电工"} {
+    in the cantonese tutorial modal:
+    - please allow generating a new tutorial
+  }
+}
+
 task."天南地北话电工".improvement2 (completed) {
   - reference {task."天南地北话电工"} {
     - please try your best to translate all words into cantonese chinese, no english words
@@ -34,10 +41,10 @@ task."天南地北话电工".improvement (completed) {
 
 task."天南地北话电工" (completed) {
   on the right of the "Case Study" button, add a new button "天南地北话电工"
-    - when clicked {
-      generate a 600 words of short tutorial focusing on 2-3 concepts from module 1 to module 5, but translate the corresponding english context to cantonese characters using {english_to_cantonese_translation_model}, then we should read the translated words out using {cantonese_tts_model}, the style of the wording should be very similar to a casual radio broacasting in Cantonese!
-    }
+  - when clicked {
+    generate a 600 words of short tutorial focusing on 2-3 concepts from module 1 to module 5, but translate the corresponding english context to cantonese characters using {english_to_cantonese_translation_model}, then we should read the translated words out using {cantonese_tts_model}, the style of the wording should be very similar to a casual radio broacasting in Cantonese!
   }
+}
 }
 
 task (completed) {
@@ -51,9 +58,9 @@ task (completed) {
 task (completed) {
   in the book list:
   - next to the "Read PDF" link, remove the "Translate to Simplified Chinese" button:
-    - if the corresponding pdf book's .simplifed_chinese.pdf exist: 
-      - add "Simplified Chinese" button:
-        - when clicked, open up the "simplified content modal" with the .simplified_chinese.pdf as the content
+  - if the corresponding pdf book's .simplifed_chinese.pdf exist: 
+  - add "Simplified Chinese" button:
+  - when clicked, open up the "simplified content modal" with the .simplified_chinese.pdf as the content
   - on top of the "simplifed content modal" and the english pdf's content modal, add the "language button", for this button {
     if it is on top of "simplifed content modal", button.text should be "English" {
       when clicked: load the page content of the english pdf by jumping directly to that page
