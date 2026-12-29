@@ -7969,6 +7969,7 @@
     border-bottom: 1px solid #2a2315;
   }
   #electrician-radio-play,
+  #electrician-radio-pause,
   #electrician-radio-new,
   #electrician-radio-history-toggle {
     padding: 4px 12px;
@@ -7981,12 +7982,14 @@
     cursor: pointer;
   }
   #electrician-radio-play:hover:not(:disabled),
+  #electrician-radio-pause:hover:not(:disabled),
   #electrician-radio-new:hover:not(:disabled),
   #electrician-radio-history-toggle:hover:not(:disabled) {
     border-color: #c9a24a;
     color: #fff;
   }
   #electrician-radio-play:disabled,
+  #electrician-radio-pause:disabled,
   #electrician-radio-new:disabled,
   #electrician-radio-history-toggle:disabled { opacity: .55; cursor: default; }
   #electrician-radio-history-toggle[aria-expanded="true"] {
@@ -9308,6 +9311,7 @@
     </div>
     <div class="electrician-radio-toolbar">
       <button id="electrician-radio-play" type="button" disabled>▶ Play Cantonese audio</button>
+      <button id="electrician-radio-pause" type="button" disabled>⏸ Pause audio</button>
       <button id="electrician-radio-new" type="button"
               title="Write a fresh Cantonese radio tutorial from Modules 01-05">↻ New tutorial</button>
       <button id="electrician-radio-history-toggle" type="button"
@@ -10011,6 +10015,7 @@ const electricianRadioMetaEl = $("#electrician-radio-meta");
 const electricianRadioBodyEl = $("#electrician-radio-body");
 const electricianRadioStatusEl = $("#electrician-radio-status");
 const electricianRadioPlayEl = $("#electrician-radio-play");
+const electricianRadioPauseEl = $("#electrician-radio-pause");
 const electricianRadioNewEl = $("#electrician-radio-new");
 const electricianRadioHistoryToggleEl = $("#electrician-radio-history-toggle");
 const electricianRadioHistoryEl = $("#electrician-radio-history");
@@ -22468,6 +22473,42 @@ function electricianRadioSyncPlayButton() {
   } else {
     electricianRadioPlayEl.textContent = "▶ Play Cantonese audio";
   }
+  electricianRadioSyncPauseButton();
+}
+
+function electricianRadioSyncPauseButton() {
+  // prompts/electrician_university.prompt task."天南地北话电工".improvement9:
+  // pause/resume the currently playing Cantonese segment in place.
+  if (!electricianRadioPauseEl) return;
+  const run = electricianRadioTtsRun;
+  const audio = run?.audio;
+  const canPause = Boolean(run && run.audioStarted && audio && !run.cancelled);
+  electricianRadioPauseEl.disabled = !canPause;
+  electricianRadioPauseEl.textContent = canPause && audio.paused
+    ? "▶ Resume audio"
+    : "⏸ Pause audio";
+}
+
+function toggleElectricianRadioPause() {
+  const run = electricianRadioTtsRun;
+  const audio = run?.audio;
+  if (!run || !audio || run.cancelled) return;
+  if (audio.paused) {
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        electricianRadioSetStatus(
+          `Could not resume the audio: ${error?.message || error}`, true
+        );
+        electricianRadioSyncPauseButton();
+      });
+    }
+    electricianRadioSetStatus("Audio resumed.");
+  } else {
+    audio.pause();
+    electricianRadioSetStatus("Audio paused.");
+  }
+  electricianRadioSyncPauseButton();
 }
 
 function electricianRadioSplitGlossary(text) {
@@ -22855,10 +22896,12 @@ function playElectricianRadioTtsSegment(run, url) {
     run.audioResolve = resolve;
     audio.onended = () => {
       run.audioResolve = null;
+      electricianRadioSyncPauseButton();
       resolve();
     };
     audio.onerror = () => {
       run.audioResolve = null;
+      electricianRadioSyncPauseButton();
       reject(new Error("Could not play the generated Cantonese audio."));
     };
     const playback = audio.play();
@@ -23091,6 +23134,11 @@ electricianRadioPlayEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
   startElectricianRadioSpeech();
+});
+electricianRadioPauseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  toggleElectricianRadioPause();
 });
 electricianRadioNewEl?.addEventListener("click", (event) => {
   event.preventDefault();
