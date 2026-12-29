@@ -8002,6 +8002,31 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  .electrician-radio-cantonese strong {
+    color: #ffd479;
+    font-weight: 700;
+  }
+  .electrician-radio-glossary {
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid #2a2315;
+  }
+  .electrician-radio-glossary-title {
+    margin-bottom: 6px;
+    color: #f0c674;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: .04em;
+  }
+  .electrician-radio-glossary-line {
+    color: #d8cfba;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+  }
+  .electrician-radio-glossary-line .term-english { color: #9fc7e8; }
+  .electrician-radio-glossary-line .term-cantonese { color: #ffd479; }
   .electrician-radio-source {
     margin-top: 18px;
     padding-top: 12px;
@@ -21945,6 +21970,7 @@ let electricianRadioButton = null;
 let electricianRadioButtonLabel = "天南地北话电工";
 let electricianRadioText = "";
 let electricianRadioEnglish = "";
+let electricianRadioGlossary = [];
 let electricianRadioMeta = "";
 let electricianRadioError = "";
 let electricianRadioBusy = false;
@@ -21972,15 +21998,83 @@ function electricianRadioSyncPlayButton() {
   }
 }
 
+function electricianRadioSplitGlossary(text) {
+  // prompts/electrician_university.prompt task."天南地北话电工".improvement2:
+  // the glossary is a written reference and must never be read aloud. Keep
+  // this client-side split as well so the streamed tail is hidden promptly.
+  const raw = String(text || "");
+  const header = /(?:^|\n)\s*(?:[#*]{1,6}\s*)?(?:\*\*)?(?:【\s*技術用語(?:對照|對譯)?\s*】|技術用語(?:對照|對譯)?\s*[:：]?|technical\s+terms?\s*[:：]?)(?:\*\*)?\s*(?=\n|$)/i;
+  const match = header.exec(raw);
+  if (!match) return { body: raw.trim(), glossary: [] };
+  const body = raw.slice(0, match.index).trim();
+  const glossary = [];
+  for (const line of raw.slice(match.index + match[0].length).split(/\n+/)) {
+    const cleaned = line.trim().replace(/^(?:[-*•·]+|\d+[.)])\s*/, "").trim();
+    if (!cleaned) continue;
+    const parts = cleaned.split(/\s*(?:\||｜|—|–|：|:|\t)\s*/, 2);
+    if (parts.length !== 2) continue;
+    const english = parts[0].replace(/[*`_\s]+/g, " ").trim();
+    const cantonese = parts[1].replace(/[*`_\s]+/g, " ").trim();
+    if (!english || !cantonese) continue;
+    glossary.push({ english, cantonese });
+  }
+  return { body, glossary };
+}
+
+function electricianRadioAppendBold(container, text) {
+  // Render the **Cantonese term** markers as bold text without innerHTML.
+  const pattern = /\*\*([^*]+)\*\*/g;
+  let last = 0;
+  for (const match of String(text || "").matchAll(pattern)) {
+    if (match.index > last) {
+      container.appendChild(
+        document.createTextNode(String(text).slice(last, match.index))
+      );
+    }
+    const strong = document.createElement("strong");
+    strong.textContent = match[1];
+    container.appendChild(strong);
+    last = match.index + match[0].length;
+  }
+  if (last < String(text || "").length) {
+    container.appendChild(document.createTextNode(String(text).slice(last)));
+  }
+}
+
 function electricianRadioRender() {
   const body = electricianRadioBodyEl;
   if (!body) return;
   body.textContent = "";
-  if (electricianRadioText) {
+  const split = electricianRadioSplitGlossary(electricianRadioText);
+  const glossary = electricianRadioGlossary.length
+    ? electricianRadioGlossary
+    : split.glossary;
+  if (split.body) {
     const cantonese = document.createElement("div");
     cantonese.className = "electrician-radio-cantonese";
-    cantonese.textContent = electricianRadioText;
+    electricianRadioAppendBold(cantonese, split.body);
     body.appendChild(cantonese);
+  }
+  if (glossary.length) {
+    const section = document.createElement("div");
+    section.className = "electrician-radio-glossary";
+    const title = document.createElement("div");
+    title.className = "electrician-radio-glossary-title";
+    title.textContent = "技術用語對照";
+    section.appendChild(title);
+    for (const term of glossary) {
+      const line = document.createElement("div");
+      line.className = "electrician-radio-glossary-line";
+      const english = document.createElement("span");
+      english.className = "term-english";
+      english.textContent = term.english;
+      const cantonese = document.createElement("span");
+      cantonese.className = "term-cantonese";
+      cantonese.textContent = term.cantonese;
+      line.append(english, "  |  ", cantonese);
+      section.appendChild(line);
+    }
+    body.appendChild(section);
   }
   if (electricianRadioEnglish) {
     const source = document.createElement("details");
@@ -22054,7 +22148,8 @@ function closeElectricianRadioPanel() {
 }
 
 function electricianRadioSpeechSegments(text) {
-  const chunks = String(text || "")
+  const spoken = electricianRadioSplitGlossary(text).body.replace(/\*\*/g, "");
+  const chunks = String(spoken || "")
     .split(/\n+/)
     .map((part) => part.trim())
     .filter(Boolean);
@@ -22238,6 +22333,7 @@ async function startElectricianRadioTutorial(button) {
   }
   electricianRadioText = "";
   electricianRadioEnglish = "";
+  electricianRadioGlossary = [];
   electricianRadioMeta = "";
   electricianRadioError = "";
   electricianRadioBusy = true;
@@ -22284,6 +22380,14 @@ async function startElectricianRadioTutorial(button) {
           if (!isCurrent()) return;
           if (data && typeof data === "object") {
             if (data.cantonese) electricianRadioText = String(data.cantonese);
+            if (Array.isArray(data.glossary)) {
+              electricianRadioGlossary = data.glossary
+                .map((term) => ({
+                  english: String(term?.english || "").trim(),
+                  cantonese: String(term?.cantonese || "").trim(),
+                }))
+                .filter((term) => term.english && term.cantonese);
+            }
             if (data.english) electricianRadioEnglish = String(data.english);
             if (data.model || data.module_scope || data.tts_model) {
               electricianRadioMeta = [

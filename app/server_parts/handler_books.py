@@ -1216,6 +1216,7 @@ class HandlerBooksMixin:
                 "done",
                 {
                     "cantonese": result.get("cantonese"),
+                    "glossary": result.get("glossary"),
                     "english": result.get("english"),
                     "model": result.get("model"),
                     "tts_model": result.get("tts_model"),

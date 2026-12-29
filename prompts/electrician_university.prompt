@@ -19,6 +19,14 @@ english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement2 (completed) {
+  - reference {task."天南地北话电工"} {
+    - please try your best to translate all words into cantonese chinese, no english words
+    - in the short tutorial, make the key technical terms bold
+    - at the end of the tutorial, present a list of all technical terms, each one with english and corresponding cantonese translation, one word per line. the technical terms list should not be read out
+  }
+}
+
 task."天南地北话电工".improvement (completed) {
   - the voice of broadcasting should be male, the speed should be 20% faster than the current one
   - when encountering english words, read them out clearly, currently it is not so clear

@@ -242,21 +242,39 @@ Length: about 550 to 650 words. Write in complete sentences, in a friendly spoke
 English tutorial:
 """
 
+ELECTRICIAN_CANTONESE_GLOSSARY_MARKER = "【技術用語對照】"
+ELECTRICIAN_CANTONESE_GLOSSARY_RE = re.compile(
+    r"(?m)^\s*(?:[#*]{1,6}\s*)?(?:\*\*)?(?:【\s*技術用語(?:對照|對譯)?\s*】|"
+    r"技術用語(?:對照|對譯)?\s*[:：]?|"
+    r"technical\s+terms?\s*[:：]?)(?:\*\*)?\s*$",
+    re.IGNORECASE,
+)
+
 ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT = """You are a veteran Hong Kong radio host who explains electrical work to apprentices in casual Cantonese. Translate the English tutorial below into natural, colloquial Cantonese in Traditional Chinese characters.
 
 Rules:
 - Use Cantonese as it is actually spoken in Hong Kong, not written Mandarin. Use Cantonese particles and wording such as 嘅, 咗, 喺, 唔, 啲, 咁, 嚟, 睇, 搞, 嗰, 呢 when they fit.
 - Keep the style of a relaxed radio broadcast: speak directly to the listener, use short sentences, and sound like a friendly master electrician chatting on air.
-- Keep every technical meaning, number, unit, and safety point accurate. Keep common English electrical terms where a Hong Kong electrician would naturally say them, but explain them in Cantonese. Write those terms in Latin letters (for example voltage, circuit breaker, resistor) rather than Chinese phonetic transliteration, so the reader can pronounce them clearly.
+- Translate every spoken word into Cantonese Chinese. The tutorial body must contain NO English words and NO Latin letters, including common electrical terms. Write each technical term in Cantonese characters instead of English or Chinese phonetic transliteration.
+- Keep every technical meaning, number, unit, and safety point accurate.
+- In the tutorial, make every key technical term bold by wrapping the Cantonese term in double asterisks, like **電壓** or **斷路器**. Only Cantonese terms may be bolded.
 - Do not summarize, add new technical facts, or add commentary about the translation.
-- Reply with the Cantonese tutorial only.
+
+After the tutorial, add a technical-terms glossary for the reader. Start that section on a new line with exactly this header:
+{marker}
+Then list every technical term that appears in the tutorial, one term per line, in this exact format:
+English term | Cantonese term
+For example:
+voltage | 電壓
+circuit breaker | 斷路器
+Include the English term in the first column and its Cantonese translation in the second column. Add no headings, bullets, numbering, or explanation inside the glossary. The glossary is a written reference only: never read it aloud, mention it, or refer to it during the tutorial.
 
 <english_tutorial>
 {english}
 </english_tutorial>
 
 Cantonese radio tutorial:
-"""
+""".replace("{marker}", ELECTRICIAN_CANTONESE_GLOSSARY_MARKER)
 
 ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
@@ -1649,6 +1667,14 @@ def start_electrician_cantonese_tutorial(
             "The local model did not return a Cantonese tutorial. Try again."
         )
 
+    cantonese, glossary = _split_electrician_cantonese_glossary(cantonese)
+    if not cantonese:
+        if reset is not None:
+            reset()
+        raise RuntimeError(
+            "The local model did not return a Cantonese tutorial. Try again."
+        )
+
     benchmark = {
         "end_to_end_ttft": translation_stats.get("request_ttft", 0.0),
         "prefill": translation_stats.get("prompt_eval_duration", 0.0),
@@ -1663,6 +1689,7 @@ def start_electrician_cantonese_tutorial(
     }
     return {
         "cantonese": cantonese,
+        "glossary": glossary,
         "english": english,
         "model": tutor_model,
         "tts_model": ELECTRICIAN_CANTONESE_TTS_MODEL,
@@ -1674,6 +1701,47 @@ def start_electrician_cantonese_tutorial(
         ),
         "benchmark": chat.format_benchmark_line(benchmark),
     }
+
+
+def _split_electrician_cantonese_glossary(text: str) -> tuple[str, list[dict]]:
+    """Split the streamed Cantonese tutorial from its glossary appendix.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement2:
+    the written tutorial ends with a one-term-per-line English/Cantonese
+    list that must be shown but never read aloud. The model is asked for an
+    exact header; this helper also tolerates a few common header variants so
+    a stray formatting change cannot make the glossary part of the audio.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return "", []
+
+    marker_match = ELECTRICIAN_CANTONESE_GLOSSARY_RE.search(raw)
+    if marker_match is None:
+        return raw, []
+
+    tutorial = raw[: marker_match.start()].strip()
+    glossary_text = raw[marker_match.end() :]
+    glossary: list[dict] = []
+    for line in glossary_text.splitlines():
+        cleaned = re.sub(r"^\s*(?:[-*•·]+|\d+[.)])\s*", "", line).strip()
+        if not cleaned:
+            continue
+        parts = re.split(r"\s*(?:\||｜|—|–|：|:|\t)\s*", cleaned, maxsplit=1)
+        if len(parts) != 2:
+            continue
+        english = parts[0].strip().strip("*`_ ")
+        cantonese_term = parts[1].strip().strip("*`_ ")
+        if not english or not cantonese_term:
+            continue
+        # Stop if the model starts a second prose section after the list.
+        if " " in english and not re.search(r"[A-Za-z]", english):
+            continue
+        glossary.append(
+            {"english": english, "cantonese": cantonese_term}
+        )
+
+    return tutorial, glossary
 
 
 def _electrician_local_answer_cache_key(
