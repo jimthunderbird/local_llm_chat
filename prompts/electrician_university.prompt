@@ -19,6 +19,12 @@ english_to_cantonese_translation_model: ollama model mimo-v2.6-flash:cloud
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement10 (completed) {
+  - reference {task."天南地北话电工"} {
+    - as the tutorial is being read, highlight the current sentence that's being read
+  }
+}
+
 task."天南地北话电工".improvement9 (completed) {
   - reference {task."天南地北话电工"} {
     - on the right side of "Stop audio" button, add a new button "Pause/Resume audio", it should pause or resume the audio

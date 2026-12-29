@@ -8068,6 +8068,20 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
+  /* prompts/electrician_university.prompt improvement10: mark the sentence
+     that the Cantonese audio is reading right now. */
+  .electrician-radio-sentence {
+    border-radius: 3px;
+    transition: background-color .18s ease, color .18s ease;
+  }
+  .electrician-radio-sentence.is-reading {
+    background: rgba(240, 198, 116, .22);
+    color: #fff4d2;
+    box-shadow: 0 0 0 2px rgba(240, 198, 116, .18);
+  }
+  .electrician-radio-sentence.is-reading .term-link {
+    color: #ffe9a8;
+  }
   .electrician-radio-cantonese strong,
   .electrician-radio-cantonese .term-link {
     color: #ffd479;
@@ -22161,7 +22175,10 @@ const ELECTRICIAN_RADIO_TTS_MODEL = "frozenlab/qwen3-asr:1.7b";
 // at a 1.50 broadcast rate, for a male host with clear, brisk, lively cadence.
 const ELECTRICIAN_RADIO_TRANSLATION_MODEL = "mimo-v2.6-flash:cloud";
 const ELECTRICIAN_RADIO_TTS_SPEED = 1.50;
-const ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS = 900;
+// prompts/electrician_university.prompt improvement10: each TTS clip is one
+// sentence so the transcript can highlight exactly what is being read.
+const ELECTRICIAN_RADIO_TTS_MAX_SENTENCE_CHARS = 220;
+const ELECTRICIAN_RADIO_TTS_PREFETCH = 3;
 let electricianRadioGeneration = 0;
 let electricianRadioController = null;
 let electricianRadioButton = null;
@@ -22677,6 +22694,94 @@ function electricianRadioAppendBold(container, text, glossary = []) {
   }
 }
 
+function electricianRadioVisibleLength(text) {
+  return String(text || "").replace(/\*\*/g, "").length;
+}
+
+function electricianRadioSentenceSegments(text) {
+  // improvement10: split the tutorial into the same sentence-sized units that
+  // are sent to TTS, so the highlighted span always matches the audio clip.
+  const body = electricianRadioSplitGlossary(
+    electricianRadioSplitTitle(text).body
+  ).body;
+  const segments = [];
+  const maxChars = ELECTRICIAN_RADIO_TTS_MAX_SENTENCE_CHARS;
+  for (const paragraph of String(body || "").split(/\n+/)) {
+    const trimmed = paragraph.trim();
+    if (!trimmed) continue;
+    const sentences = trimmed.match(
+      /[^。！？；]+[。！？；]+[”’」』】）)]*|[^。！？；]+$/g
+    ) || [trimmed];
+    let firstInParagraph = true;
+    for (const raw of sentences) {
+      let rest = raw.trim();
+      while (rest && electricianRadioVisibleLength(rest) > maxChars) {
+        // Cut at the last comma/space before the limit, never inside a
+        // **technical term** marker.
+        let cut = -1;
+        let visible = 0;
+        let index = 0;
+        while (index < rest.length) {
+          if (rest.slice(index, index + 2) === "**") {
+            index += 2;
+            continue;
+          }
+          visible += 1;
+          if (visible > maxChars) break;
+          if ("，、, ".includes(rest[index])) cut = index;
+          index += 1;
+        }
+        if (cut < 0) cut = Math.max(0, index - 1);
+        const piece = rest.slice(0, cut + 1).trim();
+        rest = rest.slice(cut + 1).trim();
+        if (piece) {
+          segments.push({ text: piece, paragraph: firstInParagraph });
+          firstInParagraph = false;
+        }
+      }
+      if (rest) {
+        segments.push({ text: rest, paragraph: firstInParagraph });
+        firstInParagraph = false;
+      }
+    }
+  }
+  return segments;
+}
+
+function electricianRadioAppendSentences(container, text, glossary) {
+  const segments = electricianRadioSentenceSegments(text);
+  segments.forEach((segment, index) => {
+    if (segment.paragraph && index > 0) {
+      container.appendChild(document.createTextNode("\n\n"));
+    }
+    const span = document.createElement("span");
+    span.className = "electrician-radio-sentence";
+    span.dataset.sentenceIndex = String(index);
+    electricianRadioAppendBold(span, segment.text, glossary);
+    container.appendChild(span);
+  });
+}
+
+let electricianRadioReadingSentence = -1;
+
+function electricianRadioSetReadingSentence(index, scroll = false) {
+  const body = electricianRadioBodyEl;
+  electricianRadioReadingSentence = index;
+  if (!body) return;
+  for (const el of body.querySelectorAll(
+    ".electrician-radio-sentence.is-reading"
+  )) {
+    el.classList.remove("is-reading");
+  }
+  if (index < 0) return;
+  const span = body.querySelector(
+    `.electrician-radio-sentence[data-sentence-index="${index}"]`
+  );
+  if (!span) return;
+  span.classList.add("is-reading");
+  if (scroll) span.scrollIntoView({ block: "nearest" });
+}
+
 function electricianRadioRender() {
   const body = electricianRadioBodyEl;
   if (!body) return;
@@ -22696,7 +22801,7 @@ function electricianRadioRender() {
   if (split.body) {
     const cantonese = document.createElement("div");
     cantonese.className = "electrician-radio-cantonese";
-    electricianRadioAppendBold(cantonese, split.body, glossary);
+    electricianRadioAppendSentences(cantonese, split.body, glossary);
     body.appendChild(cantonese);
   }
   if (glossary.length) {
@@ -22756,6 +22861,7 @@ function electricianRadioRender() {
 }
 
 function stopElectricianRadioSpeech() {
+  electricianRadioSetReadingSentence(-1);
   electricianRadioTtsGeneration += 1;
   const run = electricianRadioTtsRun;
   electricianRadioTtsRun = null;
@@ -22805,30 +22911,11 @@ function closeElectricianRadioPanel() {
 }
 
 function electricianRadioSpeechSegments(text) {
-  const spoken = electricianRadioSplitGlossary(
-    electricianRadioSplitTitle(text).body
-  ).body.replace(/\*\*/g, "");
-  const chunks = String(spoken || "")
-    .split(/\n+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const segments = [];
-  const maxChars = ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS;
-  for (const chunk of chunks) {
-    let rest = chunk;
-    while (rest.length > maxChars) {
-      let cut = -1;
-      for (const mark of ["。", "！", "？", "；", "，"]) {
-        const found = rest.lastIndexOf(mark, maxChars);
-        if (found > cut) cut = found;
-      }
-      if (cut < maxChars * 0.45) cut = maxChars - 1;
-      segments.push(rest.slice(0, cut + 1).trim());
-      rest = rest.slice(cut + 1).trim();
-    }
-    if (rest) segments.push(rest);
-  }
-  return segments.filter(Boolean);
+  // Keep the same indexes as electricianRadioSentenceSegments so the audio
+  // run's current segment is also the highlighted sentence.
+  return electricianRadioSentenceSegments(text).map((segment) =>
+    String(segment.text || "").replace(/\*\*/g, "").trim()
+  );
 }
 
 function fetchElectricianRadioTtsSegment(run, index) {
@@ -22943,18 +23030,25 @@ async function startElectricianRadioSpeech() {
     `Preparing Cantonese audio with ${ELECTRICIAN_RADIO_TTS_MODEL}…`
   );
   electricianRadioSyncPlayButton();
+  for (let ahead = 0; ahead < ELECTRICIAN_RADIO_TTS_PREFETCH; ahead += 1) {
+    prefetchElectricianRadioTtsSegment(run, ahead);
+  }
   try {
     for (let index = 0; index < segments.length; index += 1) {
       if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
       const url = await fetchElectricianRadioTtsSegment(run, index);
       if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
-      prefetchElectricianRadioTtsSegment(run, index + 1);
+      for (let ahead = 1; ahead <= ELECTRICIAN_RADIO_TTS_PREFETCH; ahead += 1) {
+        prefetchElectricianRadioTtsSegment(run, index + ahead);
+      }
       electricianRadioSetStatus(
         `Reading aloud · part ${index + 1} of ${segments.length}`
       );
+      electricianRadioSetReadingSentence(index, true);
       await playElectricianRadioTtsSegment(run, url);
     }
     if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+    electricianRadioSetReadingSentence(-1);
     electricianRadioSetStatus("Finished reading the Cantonese tutorial.");
   } catch (error) {
     if (
@@ -22971,6 +23065,7 @@ async function startElectricianRadioSpeech() {
     if (electricianRadioTtsRun === run) {
       electricianRadioTtsRun = null;
       run.cancelled = true;
+      electricianRadioSetReadingSentence(-1);
       if (run.audioResolve) {
         run.audioResolve();
         run.audioResolve = null;
