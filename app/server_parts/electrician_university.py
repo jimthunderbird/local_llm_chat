@@ -215,6 +215,49 @@ Simplified Chinese translation:
 _ELECTRICIAN_TRANSLATION_LOCKS: dict[str, threading.Lock] = {}
 _ELECTRICIAN_TRANSLATION_LOCKS_LOCK = threading.Lock()
 
+# prompts/electrician_university.prompt task."天南地北话电工": the radio
+# button writes a 600-word tutorial from Modules 01-05 in English, turns it
+# into colloquial Cantonese, then reads the Cantonese aloud. The configured
+# TTS model is tried first; tts.py falls back to a local Cantonese voice when
+# that model does not support speech synthesis.
+ELECTRICIAN_CANTONESE_MODEL = os.environ.get(
+    "OLLAMA_ELECTRICIAN_CANTONESE_MODEL", "qwen4:35b-a3b"
+)
+ELECTRICIAN_CANTONESE_TTS_MODEL = os.environ.get(
+    "ELECTRICIAN_CANTONESE_TTS_MODEL", "frozenlab/qwen3-asr:1.7b"
+)
+ELECTRICIAN_CANTONESE_MODULE_START = 1
+ELECTRICIAN_CANTONESE_MODULE_END = 5
+
+ELECTRICIAN_CANTONESE_ENGLISH_PROMPT = """You are a master electrician and a warm radio instructor. Write a short English tutorial for an apprentice who has studied NEETS Modules 01 through 05.
+
+Choose exactly two or three central electrical concepts that are clearly explained in the reference passages below. Do not try to cover every topic. For each chosen concept, explain what it is, how it behaves in a real circuit, and one practical safety or troubleshooting point. Use the passages only for technical grounding; do not invent names, numbers, or code rules that are not supported by them.
+
+Length: about 550 to 650 words. Write in complete sentences, in a friendly spoken-radio style that will sound natural when translated into Cantonese. End on a finished sentence.
+
+<reference_passages>
+{passages}
+</reference_passages>
+
+English tutorial:
+"""
+
+ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT = """You are a veteran Hong Kong radio host who explains electrical work to apprentices in casual Cantonese. Translate the English tutorial below into natural, colloquial Cantonese in Traditional Chinese characters.
+
+Rules:
+- Use Cantonese as it is actually spoken in Hong Kong, not written Mandarin. Use Cantonese particles and wording such as 嘅, 咗, 喺, 唔, 啲, 咁, 嚟, 睇, 搞, 嗰, 呢 when they fit.
+- Keep the style of a relaxed radio broadcast: speak directly to the listener, use short sentences, and sound like a friendly master electrician chatting on air.
+- Keep every technical meaning, number, unit, and safety point accurate. Keep common English electrical terms where a Hong Kong electrician would naturally say them, but explain them in Cantonese.
+- Do not summarize, add new technical facts, or add commentary about the translation.
+- Reply with the Cantonese tutorial only.
+
+<english_tutorial>
+{english}
+</english_tutorial>
+
+Cantonese radio tutorial:
+"""
+
 ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
 <context>
@@ -1541,6 +1584,98 @@ def start_electrician_case_study(
     }
 
 
+def start_electrician_cantonese_tutorial(
+    emit=None,
+    reset=None,
+    status=None,
+    model: str = "",
+) -> dict:
+    """Write a Cantonese radio tutorial from NEETS Modules 01 through 05.
+
+    prompts/electrician_university.prompt task."天南地北话电工": the button
+    produces a 600-word tutorial on two or three concepts from the first five
+    modules. The English tutorial is written first from learned passages, then
+    translated into colloquial Cantonese characters with qwen4:35b-a3b. The
+    Cantonese translation is streamed back through ``emit`` so the browser can
+    show it while it is being written; the browser then reads it aloud with
+    the configured Cantonese TTS model.
+    """
+    tutor_model = (
+        " ".join(str(model or "").split())
+        or ELECTRICIAN_CANTONESE_MODEL
+    )
+    passages = _electrician_sample_passages(
+        6,
+        ELECTRICIAN_CANTONESE_MODULE_START,
+        ELECTRICIAN_CANTONESE_MODULE_END,
+    )
+    english_prompt = ELECTRICIAN_CANTONESE_ENGLISH_PROMPT.format(
+        passages="\n\n".join(passages)
+    )
+    if status is not None:
+        status("Writing the English tutorial from Modules 01 through 05…")
+    english_stats: dict = {}
+    english = chat.stream_answer(
+        english_prompt,
+        model=tutor_model,
+        metrics=english_stats,
+        emit=lambda _text: None,
+        temperature=0.65,
+        num_predict=2000,
+    ).strip()
+    if not english:
+        raise RuntimeError(
+            "The local model did not return an English tutorial. Try again."
+        )
+
+    if status is not None:
+        status("Translating into casual Cantonese radio style…")
+    translation_prompt = ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT.format(
+        english=english
+    )
+    translation_stats: dict = {}
+    cantonese = chat.stream_answer(
+        translation_prompt,
+        model=tutor_model,
+        metrics=translation_stats,
+        emit=emit,
+        temperature=0.35,
+        num_predict=2600,
+    ).strip()
+    if not cantonese:
+        if reset is not None:
+            reset()
+        raise RuntimeError(
+            "The local model did not return a Cantonese tutorial. Try again."
+        )
+
+    benchmark = {
+        "end_to_end_ttft": translation_stats.get("request_ttft", 0.0),
+        "prefill": translation_stats.get("prompt_eval_duration", 0.0),
+        "load": translation_stats.get("load_duration", 0.0),
+        "prompt_tokens": translation_stats.get("prompt_eval_count", 0),
+        "prompt_tokens_cached": translation_stats.get(
+            "prompt_eval_cached_count", 0
+        ),
+        "response_tokens": translation_stats.get("eval_count", 0),
+        "total": translation_stats.get("request_ttft", 0.0)
+        + translation_stats.get("eval_duration", 0.0),
+    }
+    return {
+        "cantonese": cantonese,
+        "english": english,
+        "model": tutor_model,
+        "tts_model": ELECTRICIAN_CANTONESE_TTS_MODEL,
+        "module_start": ELECTRICIAN_CANTONESE_MODULE_START,
+        "module_end": ELECTRICIAN_CANTONESE_MODULE_END,
+        "module_scope": electrician_module_scope_label(
+            ELECTRICIAN_CANTONESE_MODULE_START,
+            ELECTRICIAN_CANTONESE_MODULE_END,
+        ),
+        "benchmark": chat.format_benchmark_line(benchmark),
+    }
+
+
 def _electrician_local_answer_cache_key(
     question: str, context: str, paragraph: str
 ) -> str:
@@ -2288,5 +2423,6 @@ __all__ = [
     "load_electrician_chat_history",
     "random_electrician_qa",
     "start_electrician_case_study",
+    "start_electrician_cantonese_tutorial",
     "start_electrician_learning",
 ]

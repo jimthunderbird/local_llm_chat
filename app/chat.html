@@ -5896,6 +5896,7 @@
   .book-group-actions {
     display: flex;
     align-items: stretch;
+    flex-wrap: wrap;
     gap: 8px;
     margin: 9px 0 2px;
   }
@@ -5928,6 +5929,14 @@
   .book-group-case-study:hover:not(:disabled) {
     background: #4a376b;
     border-color: #8a6fbd;
+  }
+  .book-group-radio {
+    background: #3a2f1c;
+    border-color: #7a6230;
+  }
+  .book-group-radio:hover:not(:disabled) {
+    background: #4d3e22;
+    border-color: #c9a24a;
   }
   .book-availability {
     align-self: flex-start;
@@ -7897,6 +7906,122 @@
     background: rgba(2, 6, 10, .74);
   }
   #electrician-translate-panel[hidden] { display: none; }
+  /* prompts/electrician_university.prompt task."天南地北话电工": the radio
+     tutorial is a standalone overlay so it can stay open beside the library. */
+  #electrician-radio-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 103;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 4vw;
+    background: rgba(2, 6, 10, .78);
+  }
+  #electrician-radio-panel[hidden] { display: none; }
+  .electrician-radio-dialog {
+    width: min(920px, 96vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #4a3d24;
+    border-radius: 10px;
+    background: #12100b;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .58);
+  }
+  .electrician-radio-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid #332a1a;
+    background: #1a160e;
+  }
+  .electrician-radio-title {
+    color: #f0c674;
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .electrician-radio-meta {
+    margin-top: 4px;
+    color: var(--dim);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .02em;
+    overflow-wrap: anywhere;
+  }
+  #electrician-radio-close {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  #electrician-radio-close:hover { color: var(--text); }
+  .electrician-radio-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    border-bottom: 1px solid #2a2315;
+  }
+  #electrician-radio-play {
+    padding: 4px 12px;
+    color: #f5dfa6;
+    background: #2c2414;
+    border: 1px solid #7a6230;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  #electrician-radio-play:hover:not(:disabled) {
+    border-color: #c9a24a;
+    color: #fff;
+  }
+  #electrician-radio-play:disabled { opacity: .55; cursor: default; }
+  .electrician-radio-status {
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .electrician-radio-status.is-error { color: var(--warn); }
+  .electrician-radio-body {
+    flex: 1 1 auto;
+    padding: 14px 18px 20px;
+    overflow: auto;
+    color: #e4dcc8;
+    font-size: 14px;
+    line-height: 1.75;
+  }
+  .electrician-radio-cantonese {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .electrician-radio-source {
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid #2a2315;
+    color: var(--dim);
+  }
+  .electrician-radio-source summary {
+    cursor: pointer;
+    color: #b8a678;
+    font-size: 12px;
+  }
+  .electrician-radio-source pre {
+    margin: 10px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #b9c4cc;
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
   .electrician-translate-dialog {
     width: min(900px, 96vw);
     max-height: 84vh;
@@ -8994,6 +9119,25 @@
   </div>
 </div>
 
+<div id="electrician-radio-panel" hidden>
+  <div class="electrician-radio-dialog" role="dialog" aria-modal="true"
+       aria-labelledby="electrician-radio-title">
+    <div class="electrician-radio-head">
+      <div>
+        <div id="electrician-radio-title" class="electrician-radio-title">天南地北话电工</div>
+        <div id="electrician-radio-meta" class="electrician-radio-meta"></div>
+      </div>
+      <button id="electrician-radio-close" type="button"
+              title="Close (Esc)">×</button>
+    </div>
+    <div class="electrician-radio-toolbar">
+      <button id="electrician-radio-play" type="button" disabled>▶ Play Cantonese audio</button>
+      <span id="electrician-radio-status" class="electrician-radio-status"></span>
+    </div>
+    <div id="electrician-radio-body" class="electrician-radio-body"></div>
+  </div>
+</div>
+
 <div id="learn-git-repo-chat" class="video-chat" hidden>
   <div class="video-chat-head">
     <span class="video-action-title" id="learn-git-repo-title">Git Repository</span>
@@ -9657,6 +9801,12 @@ const electricianTranslateNextEl = $("#electrician-translate-next");
 const electricianTranslatePageLabelEl = $("#electrician-translate-page-label");
 const electricianTranslateBodyEl = $("#electrician-translate-body");
 const electricianTranslateCloseEl = $("#electrician-translate-close");
+const electricianRadioPanelEl = $("#electrician-radio-panel");
+const electricianRadioMetaEl = $("#electrician-radio-meta");
+const electricianRadioBodyEl = $("#electrician-radio-body");
+const electricianRadioStatusEl = $("#electrician-radio-status");
+const electricianRadioPlayEl = $("#electrician-radio-play");
+const electricianRadioCloseEl = $("#electrician-radio-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
 const learnGitRepoPathEl = $("#learn-git-repo-path");
@@ -21743,6 +21893,21 @@ function appendAllBooksLearnButton(section, group) {
   });
   actions.appendChild(caseStudy);
 
+  // prompts/electrician_university.prompt task."天南地北话电工": a Cantonese
+  // radio tutorial on 2-3 concepts from Modules 01 through 05, read aloud.
+  const radioTutorial = document.createElement("button");
+  radioTutorial.type = "button";
+  radioTutorial.className = "book-group-learn book-group-radio";
+  radioTutorial.textContent = "天南地北话电工";
+  radioTutorial.title =
+    "Listen to a casual Cantonese radio tutorial on concepts from Modules 01-05";
+  radioTutorial.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    startElectricianRadioTutorial(radioTutorial);
+  });
+  actions.appendChild(radioTutorial);
+
   section.appendChild(actions);
 }
 
@@ -21764,6 +21929,422 @@ async function startCaseStudyAndOpenChat(button) {
   }
   openElectricianChat(null, { mode: "case" });
 }
+
+/* prompts/electrician_university.prompt task."天南地北话电工":
+ * The button beside Case Study streams a 600-word tutorial on two or three
+ * concepts from Modules 01-05, translated into casual Cantonese characters,
+ * then reads the Cantonese aloud with the configured Cantonese TTS model. */
+const ELECTRICIAN_RADIO_TTS_MODEL = "frozenlab/qwen3-asr:1.7b";
+const ELECTRICIAN_RADIO_TTS_SPEED = 0.98;
+const ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS = 900;
+let electricianRadioGeneration = 0;
+let electricianRadioController = null;
+let electricianRadioButton = null;
+let electricianRadioButtonLabel = "天南地北话电工";
+let electricianRadioText = "";
+let electricianRadioEnglish = "";
+let electricianRadioMeta = "";
+let electricianRadioError = "";
+let electricianRadioBusy = false;
+let electricianRadioTtsGeneration = 0;
+let electricianRadioTtsRun = null;
+
+function electricianRadioSetStatus(message, isError = false) {
+  if (!electricianRadioStatusEl) return;
+  electricianRadioStatusEl.textContent = String(message || "");
+  electricianRadioStatusEl.classList.toggle("is-error", Boolean(isError));
+}
+
+function electricianRadioSyncPlayButton() {
+  if (!electricianRadioPlayEl) return;
+  const run = electricianRadioTtsRun;
+  electricianRadioPlayEl.disabled = !run && (
+    electricianRadioBusy || !electricianRadioText
+  );
+  if (run) {
+    electricianRadioPlayEl.textContent = run.audioStarted
+      ? "■ Stop audio"
+      : "Loading audio…";
+  } else {
+    electricianRadioPlayEl.textContent = "▶ Play Cantonese audio";
+  }
+}
+
+function electricianRadioRender() {
+  const body = electricianRadioBodyEl;
+  if (!body) return;
+  body.textContent = "";
+  if (electricianRadioText) {
+    const cantonese = document.createElement("div");
+    cantonese.className = "electrician-radio-cantonese";
+    cantonese.textContent = electricianRadioText;
+    body.appendChild(cantonese);
+  }
+  if (electricianRadioEnglish) {
+    const source = document.createElement("details");
+    source.className = "electrician-radio-source";
+    const summary = document.createElement("summary");
+    summary.textContent = "English source tutorial";
+    source.appendChild(summary);
+    const pre = document.createElement("pre");
+    pre.textContent = electricianRadioEnglish;
+    source.appendChild(pre);
+    body.appendChild(source);
+  }
+  if (electricianRadioError) {
+    const error = document.createElement("div");
+    error.className = "electrician-radio-status is-error";
+    error.textContent = electricianRadioError;
+    body.appendChild(error);
+  }
+  if (!electricianRadioText && electricianRadioBusy && !electricianRadioError) {
+    const thinking = document.createElement("div");
+    thinking.className = "electrician-radio-status";
+    thinking.textContent = "Writing the tutorial…";
+    body.appendChild(thinking);
+  }
+  electricianRadioSyncPlayButton();
+}
+
+function stopElectricianRadioSpeech() {
+  electricianRadioTtsGeneration += 1;
+  const run = electricianRadioTtsRun;
+  electricianRadioTtsRun = null;
+  if (!run) {
+    electricianRadioSyncPlayButton();
+    return;
+  }
+  run.cancelled = true;
+  for (const controller of run.controllers) controller.abort();
+  run.controllers.clear();
+  if (run.audioResolve) {
+    run.audioResolve();
+    run.audioResolve = null;
+  }
+  if (run.audio) {
+    run.audio.onended = null;
+    run.audio.onerror = null;
+    run.audio.pause();
+    run.audio.removeAttribute("src");
+    run.audio.load();
+  }
+  for (const url of run.urls.values()) URL.revokeObjectURL(url);
+  run.urls.clear();
+  electricianRadioSyncPlayButton();
+}
+
+function closeElectricianRadioPanel() {
+  electricianRadioGeneration += 1;
+  if (electricianRadioController) {
+    electricianRadioController.abort();
+    electricianRadioController = null;
+  }
+  stopElectricianRadioSpeech();
+  electricianRadioBusy = false;
+  if (electricianRadioPanelEl) electricianRadioPanelEl.hidden = true;
+  if (electricianRadioButton) {
+    if (electricianRadioButton.isConnected) {
+      electricianRadioButton.disabled = false;
+      electricianRadioButton.textContent = electricianRadioButtonLabel;
+    }
+    electricianRadioButton = null;
+  }
+}
+
+function electricianRadioSpeechSegments(text) {
+  const chunks = String(text || "")
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const segments = [];
+  const maxChars = ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS;
+  for (const chunk of chunks) {
+    let rest = chunk;
+    while (rest.length > maxChars) {
+      let cut = -1;
+      for (const mark of ["。", "！", "？", "；", "，"]) {
+        const found = rest.lastIndexOf(mark, maxChars);
+        if (found > cut) cut = found;
+      }
+      if (cut < maxChars * 0.45) cut = maxChars - 1;
+      segments.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
+    }
+    if (rest) segments.push(rest);
+  }
+  return segments.filter(Boolean);
+}
+
+function fetchElectricianRadioTtsSegment(run, index) {
+  if (run.urls.has(index)) return Promise.resolve(run.urls.get(index));
+  if (run.pending.has(index)) return run.pending.get(index);
+  const controller = new AbortController();
+  run.controllers.add(controller);
+  const promise = fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: run.segments[index],
+      engine: "cantonese",
+      model: ELECTRICIAN_RADIO_TTS_MODEL,
+      speed: ELECTRICIAN_RADIO_TTS_SPEED,
+    }),
+    signal: controller.signal,
+  })
+    .then(async (response) => {
+      if (!response.ok) {
+        let detail = `HTTP ${response.status}`;
+        try {
+          const text = await response.text();
+          if (text) {
+            try {
+              detail = JSON.parse(text).error || detail;
+            } catch {
+              detail = text.slice(0, 200);
+            }
+          }
+        } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const blob = await response.blob();
+      if (run.cancelled) {
+        throw new DOMException("Cancelled", "AbortError");
+      }
+      const url = URL.createObjectURL(blob);
+      run.urls.set(index, url);
+      return url;
+    })
+    .finally(() => {
+      run.pending.delete(index);
+      run.controllers.delete(controller);
+    });
+  run.pending.set(index, promise);
+  return promise;
+}
+
+function prefetchElectricianRadioTtsSegment(run, index) {
+  if (run.cancelled || index < 0 || index >= run.segments.length) return;
+  if (run.urls.has(index) || run.pending.has(index)) return;
+  fetchElectricianRadioTtsSegment(run, index).catch(() => {});
+}
+
+function playElectricianRadioTtsSegment(run, url) {
+  return new Promise((resolve, reject) => {
+    const audio = run.audio || new Audio();
+    run.audio = audio;
+    run.audioStarted = true;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.src = url;
+    run.audioResolve = resolve;
+    audio.onended = () => {
+      run.audioResolve = null;
+      resolve();
+    };
+    audio.onerror = () => {
+      run.audioResolve = null;
+      reject(new Error("Could not play the generated Cantonese audio."));
+    };
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        run.audioResolve = null;
+        reject(error);
+      });
+    }
+    electricianRadioSyncPlayButton();
+  });
+}
+
+async function startElectricianRadioSpeech() {
+  if (electricianRadioTtsRun) {
+    stopElectricianRadioSpeech();
+    electricianRadioSetStatus("Audio stopped.");
+    return;
+  }
+  const segments = electricianRadioSpeechSegments(electricianRadioText);
+  if (!segments.length) {
+    electricianRadioSetStatus("There is no Cantonese text to read yet.");
+    return;
+  }
+  const generation = ++electricianRadioTtsGeneration;
+  const run = {
+    generation,
+    segments,
+    cancelled: false,
+    audioStarted: false,
+    audio: null,
+    audioResolve: null,
+    controllers: new Set(),
+    urls: new Map(),
+    pending: new Map(),
+  };
+  electricianRadioTtsRun = run;
+  electricianRadioSetStatus(
+    `Preparing Cantonese audio with ${ELECTRICIAN_RADIO_TTS_MODEL}…`
+  );
+  electricianRadioSyncPlayButton();
+  try {
+    for (let index = 0; index < segments.length; index += 1) {
+      if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+      const url = await fetchElectricianRadioTtsSegment(run, index);
+      if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+      prefetchElectricianRadioTtsSegment(run, index + 1);
+      electricianRadioSetStatus(
+        `Reading aloud · part ${index + 1} of ${segments.length}`
+      );
+      await playElectricianRadioTtsSegment(run, url);
+    }
+    if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+    electricianRadioSetStatus("Finished reading the Cantonese tutorial.");
+  } catch (error) {
+    if (
+      run.cancelled
+      || error?.name === "AbortError"
+      || generation !== electricianRadioTtsGeneration
+    ) return;
+    electricianRadioSetStatus(
+      `Could not read the tutorial aloud: ${error?.message || error}`,
+      true
+    );
+    toast(`Could not read the Cantonese tutorial: ${error?.message || error}`);
+  } finally {
+    if (electricianRadioTtsRun === run) {
+      electricianRadioTtsRun = null;
+      run.cancelled = true;
+      if (run.audioResolve) {
+        run.audioResolve();
+        run.audioResolve = null;
+      }
+      for (const url of run.urls.values()) URL.revokeObjectURL(url);
+      run.urls.clear();
+      electricianRadioSyncPlayButton();
+    }
+  }
+}
+
+async function startElectricianRadioTutorial(button) {
+  if (button?.disabled) return;
+  closeElectricianRadioPanel();
+  const generation = ++electricianRadioGeneration;
+  electricianRadioButton = button || null;
+  electricianRadioButtonLabel = button?.textContent || "天南地北话电工";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "準備中…";
+  }
+  electricianRadioText = "";
+  electricianRadioEnglish = "";
+  electricianRadioMeta = "";
+  electricianRadioError = "";
+  electricianRadioBusy = true;
+  if (electricianRadioMetaEl) {
+    electricianRadioMetaEl.textContent =
+      `Modules 01-05 · qwen4:35b-a3b · TTS ${ELECTRICIAN_RADIO_TTS_MODEL}`;
+  }
+  electricianRadioSetStatus("Choosing 2-3 concepts from Modules 01-05…");
+  electricianRadioRender();
+  if (electricianRadioPanelEl) electricianRadioPanelEl.hidden = false;
+
+  const controller = new AbortController();
+  electricianRadioController = controller;
+  const isCurrent = () => generation === electricianRadioGeneration;
+  let streamError = "";
+  let finalText = "";
+  try {
+    await streamSSE(
+      "/api/electrician_cantonese_tutorial",
+      {},
+      {
+        status: (data) => {
+          if (!isCurrent()) return;
+          electricianRadioSetStatus(data?.message || "Working…");
+        },
+        delta: (data) => {
+          if (!isCurrent()) return;
+          electricianRadioText += String(data?.text || "");
+          electricianRadioRender();
+        },
+        reset: () => {
+          if (!isCurrent()) return;
+          electricianRadioText = "";
+          electricianRadioRender();
+        },
+        error: (data) => {
+          if (!isCurrent()) return;
+          streamError = data?.message || "Unknown server error.";
+          electricianRadioError = streamError;
+          electricianRadioSetStatus(streamError, true);
+          electricianRadioRender();
+        },
+        done: (data) => {
+          if (!isCurrent()) return;
+          if (data && typeof data === "object") {
+            if (data.cantonese) electricianRadioText = String(data.cantonese);
+            if (data.english) electricianRadioEnglish = String(data.english);
+            if (data.model || data.module_scope || data.tts_model) {
+              electricianRadioMeta = [
+                data.module_scope,
+                data.model,
+                data.tts_model ? `TTS ${data.tts_model}` : "",
+              ].filter(Boolean).join(" · ");
+              if (electricianRadioMetaEl) {
+                electricianRadioMetaEl.textContent = electricianRadioMeta;
+              }
+            }
+          }
+          finalText = electricianRadioText;
+        },
+      },
+      controller.signal
+    );
+    if (!isCurrent()) return;
+    if (!electricianRadioText) {
+      throw new Error(streamError || "The server returned an empty tutorial.");
+    }
+    electricianRadioBusy = false;
+    electricianRadioSetStatus("Tutorial ready. Starting the Cantonese audio…");
+    electricianRadioRender();
+    // The click that opened the panel is the user gesture for playback;
+    // if the browser still blocks autoplay, the Play button remains usable.
+    void startElectricianRadioSpeech().catch(() => {});
+  } catch (error) {
+    if (!isCurrent() || error?.name === "AbortError") return;
+    electricianRadioBusy = false;
+    electricianRadioError = error?.message || String(error);
+    electricianRadioSetStatus(electricianRadioError, true);
+    electricianRadioRender();
+  } finally {
+    if (electricianRadioController === controller) {
+      electricianRadioController = null;
+    }
+    if (generation !== electricianRadioGeneration) return;
+    if (electricianRadioButton) {
+      if (electricianRadioButton.isConnected) {
+        electricianRadioButton.disabled = false;
+        electricianRadioButton.textContent = electricianRadioButtonLabel;
+      }
+    }
+    if (!finalText) electricianRadioSyncPlayButton();
+  }
+}
+
+electricianRadioPlayEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  startElectricianRadioSpeech();
+});
+electricianRadioCloseEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  closeElectricianRadioPanel();
+});
+electricianRadioPanelEl?.addEventListener("click", (event) => {
+  if (event.target !== electricianRadioPanelEl) return;
+  event.preventDefault();
+  closeElectricianRadioPanel();
+});
 
 async function learnAllBooksAndOpenChat(button) {
   if (button.disabled) return;
@@ -36549,6 +37130,12 @@ chatModalEl?.addEventListener("click", (event) => {
 });
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (electricianRadioPanelEl && !electricianRadioPanelEl.hidden) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeElectricianRadioPanel();
+    return;
+  }
   if (electricianTranslatePanelEl && !electricianTranslatePanelEl.hidden) {
     event.preventDefault();
     event.stopPropagation();

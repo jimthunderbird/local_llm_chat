@@ -2335,6 +2335,17 @@ class HandlerCoreMixin:
                 [str(entry_id) for entry_id in ids]
             )
             return
+        if parsed.path == "/api/electrician_cantonese_tutorial":
+            # prompts/electrician_university.prompt task."天南地北话电工":
+            # the radio button streams a Cantonese tutorial written from
+            # Modules 01 through 05, then the browser reads it aloud.
+            payload = self._read_json()
+            if payload is None:
+                return
+            self._handle_electrician_cantonese_tutorial(
+                str(payload.get("model") or "").strip()
+            )
+            return
         if parsed.path == "/api/electrician_case_study_start":
             # prompts/electrician_university.prompt task.case_study: the Case
             # Study button asks the model for one simulated field problem.
@@ -2433,6 +2444,7 @@ class HandlerCoreMixin:
             if engine and not re.fullmatch(r"[a-z0-9_-]{1,32}", engine):
                 self._send_error_json("Invalid text-to-speech engine", 400)
                 return
+            model = str(payload.get("model") or "").strip()
             try:
                 self._send_wav(
                     synthesize_speech(
@@ -2441,6 +2453,7 @@ class HandlerCoreMixin:
                         speed=speed,
                         gain=gain,
                         engine=engine,
+                        model=model,
                     )
                 )
             except ValueError as exc:

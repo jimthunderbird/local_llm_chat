@@ -15,6 +15,18 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
+english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
+
+cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
+
+task."天南地北话电工" (completed) {
+  on the right of the "Case Study" button, add a new button "天南地北话电工"
+    - when clicked {
+      generate a 600 words of short tutorial focusing on 2-3 concepts from module 1 to module 5, but translate the corresponding english context to cantonese characters using {english_to_cantonese_translation_model}, then we should read the translated words out using {cantonese_tts_model}, the style of the wording should be very similar to a casual radio broacasting in Cantonese!
+    }
+  }
+}
+
 task (completed) {
   for every single case study, please make sure it is generated only from the selected range of modules, DO NOT involve any knowledge from modules that are out of the range!
 }

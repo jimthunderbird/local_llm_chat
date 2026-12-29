@@ -1189,6 +1189,51 @@ class HandlerBooksMixin:
             return
         self._send_json(result)
 
+    def _handle_electrician_cantonese_tutorial(self, model: str = "") -> None:
+        """Stream one Cantonese radio tutorial from NEETS Modules 01-05.
+
+        prompts/electrician_university.prompt task."天南地北话电工": the button
+        beside Case Study asks the local model for a 600-word tutorial on two
+        or three concepts, translates it into colloquial Cantonese, and sends
+        that translation token by token. The browser reads it aloud with the
+        configured Cantonese TTS model.
+        """
+        from .electrician_university import (
+            start_electrician_cantonese_tutorial,
+        )
+
+        self._begin_sse()
+        try:
+            result = start_electrician_cantonese_tutorial(
+                emit=lambda text: self._sse("delta", {"text": text}),
+                reset=lambda: self._sse("reset", {}),
+                status=lambda message: self._sse(
+                    "status", {"message": message}
+                ),
+                model=model,
+            )
+            self._sse(
+                "done",
+                {
+                    "cantonese": result.get("cantonese"),
+                    "english": result.get("english"),
+                    "model": result.get("model"),
+                    "tts_model": result.get("tts_model"),
+                    "module_start": result.get("module_start"),
+                    "module_end": result.get("module_end"),
+                    "module_scope": result.get("module_scope"),
+                    "benchmark": result.get("benchmark"),
+                },
+            )
+        except ClientDisconnected:
+            pass
+        except Exception as exc:
+            try:
+                self._sse("error", {"message": str(exc)})
+                self._sse("done", {})
+            except ClientDisconnected:
+                pass
+
     def _handle_electrician_case_study_start(
         self,
         category: str = "",

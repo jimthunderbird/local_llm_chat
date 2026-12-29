@@ -20,6 +20,18 @@ TTS_PHONON_MODEL = os.environ.get(
 
 TTS_PHONON_VOICE = os.environ.get("TTS_PHONON_VOICE", "Miles").strip() or "Miles"
 
+# prompts/electrician_university.prompt task."天南地北话电工": the Cantonese
+# radio tutorial asks Ollama for speech with a configured model first. If that
+# model does not support the speech endpoint (for example an ASR-only model),
+# the engine named "cantonese" falls back to macOS Sinji, a zh_HK voice, and
+# then to phonon, so the tutorial is still read aloud.
+TTS_CANTONESE_MODEL = os.environ.get(
+    "TTS_CANTONESE_MODEL", "frozenlab/qwen3-asr:1.7b"
+).strip() or "frozenlab/qwen3-asr:1.7b"
+TTS_CANTONESE_VOICE = (
+    os.environ.get("TTS_CANTONESE_VOICE", "Sinji").strip() or "Sinji"
+)
+
 TTS_MAX_CHARS = 12_000
 
 TTS_CACHE_LOCK = threading.Lock()
@@ -60,6 +72,14 @@ def _tts_engine(override: str = "") -> str:
     return value or "auto"
 
 
+def _tts_model(override: str = "") -> str:
+    """Return a validated Ollama speech model name."""
+    value = str(override or "").strip()
+    if value and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,120}", value):
+        raise ValueError("Invalid text-to-speech model")
+    return value
+
+
 def _engine_voice(engine: str, voice: str = "") -> str:
     """Resolve a voice name with an engine-appropriate default."""
     value = _tts_voice(voice)
@@ -76,11 +96,13 @@ def _tts_cache_path(
     speed: float = 1.0,
     gain: float = 1.0,
     engine: str = "",
+    model: str = "",
 ) -> Path:
     engine = _tts_engine(engine)
     voice = _engine_voice(engine, voice)
+    model = _tts_model(model)
     digest = hashlib.sha256(
-        f"{engine}\0{voice}\0{_tts_speed(speed):.3f}"
+        f"{engine}\0{model}\0{voice}\0{_tts_speed(speed):.3f}"
         f"\0{_tts_gain(gain):.3f}\0{text}".encode("utf-8")
     ).hexdigest()
     return TTS_CACHE_DIR / f"{digest}.wav"
@@ -198,15 +220,21 @@ def _apply_wav_speed(path: Path, speed: float = 1.0) -> None:
         writer.writeframes(pcm.tobytes())
 
 
-def _synthesize_phonon(
-    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+def _synthesize_ollama_speech(
+    text: str,
+    out_path: Path,
+    voice: str = "",
+    speed: float = 1.0,
+    model: str = "",
 ) -> None:
-    """Render speech with Ollama's local phonon TTS model."""
-    voice = _engine_voice("phonon", voice)
+    """Render speech through Ollama's OpenAI-compatible speech endpoint."""
+    model = _tts_model(model)
+    if not model:
+        raise RuntimeError("no speech model was configured")
     payload = {
-        "model": TTS_PHONON_MODEL,
+        "model": model,
         "input": text,
-        "voice": voice,
+        "voice": _tts_voice(voice),
         "response_format": "wav",
     }
     try:
@@ -217,22 +245,36 @@ def _synthesize_phonon(
         )
     except requests.RequestException as exc:
         raise RuntimeError(
-            f"could not reach Ollama phonon at {chat.OLLAMA_HOST}: {exc}"
+            f"could not reach Ollama speech model {model} at "
+            f"{chat.OLLAMA_HOST}: {exc}"
         ) from exc
     if response.status_code >= 400:
         detail = " ".join(response.text.split())[:300]
         response.close()
         raise RuntimeError(
-            f"phonon returned HTTP {response.status_code}"
+            f"{model} returned HTTP {response.status_code}"
             + (f": {detail}" if detail else "")
         )
     content = response.content
     response.close()
     if not content:
-        raise RuntimeError("phonon produced no audio")
+        raise RuntimeError(f"{model} produced no audio")
     out_path.write_bytes(content)
     _repair_wav_sizes(out_path)
     _apply_wav_speed(out_path, speed)
+
+
+def _synthesize_phonon(
+    text: str, out_path: Path, voice: str = "", speed: float = 1.0
+) -> None:
+    """Render speech with Ollama's local phonon TTS model."""
+    _synthesize_ollama_speech(
+        text,
+        out_path,
+        _engine_voice("phonon", voice),
+        speed,
+        TTS_PHONON_MODEL,
+    )
 
 
 def _synthesize_macos(
@@ -318,9 +360,59 @@ def _synthesize_to_file(
     speed: float = 1.0,
     gain: float = 1.0,
     engine: str = "",
+    model: str = "",
 ) -> None:
     engine = _tts_engine(engine)
     errors: list[str] = []
+
+    if engine == "cantonese":
+        # Try the configured Cantonese speech model first. The default model
+        # may be ASR-only, so a real local Cantonese voice is the fallback.
+        speech_model = _tts_model(model) or TTS_CANTONESE_MODEL
+        try:
+            _synthesize_ollama_speech(
+                text, out_path, voice, speed, speech_model
+            )
+            _apply_wav_gain(out_path, gain)
+            return
+        except Exception as exc:
+            errors.append(f"{speech_model}: {exc}")
+        if sys.platform == "darwin":
+            try:
+                _synthesize_macos(
+                    text,
+                    out_path,
+                    voice or TTS_CANTONESE_VOICE,
+                    speed,
+                )
+                _apply_wav_gain(out_path, gain)
+                return
+            except Exception as exc:
+                errors.append(f"say: {exc}")
+        try:
+            _synthesize_phonon(text, out_path, voice, speed)
+            _apply_wav_gain(out_path, gain)
+            return
+        except Exception as exc:
+            errors.append(f"phonon: {exc}")
+        raise RuntimeError(
+            "No Cantonese text-to-speech engine is available ("
+            + "; ".join(errors)
+            + ")"
+        )
+
+    if engine in {"auto", "ollama"}:
+        if model:
+            try:
+                _synthesize_ollama_speech(
+                    text, out_path, voice, speed, model
+                )
+                _apply_wav_gain(out_path, gain)
+                return
+            except Exception as exc:
+                errors.append(f"ollama:{model}: {exc}")
+                if engine == "ollama":
+                    raise RuntimeError("; ".join(errors)) from exc
 
     if engine == "phonon":
         try:
@@ -409,6 +501,7 @@ def synthesize_speech(
     speed: float = 1.0,
     gain: float = 1.0,
     engine: str = "",
+    model: str = "",
 ) -> bytes:
     """Return a cached WAV for one article paragraph, synthesizing if needed."""
     text = " ".join(str(text or "").split())
@@ -422,9 +515,10 @@ def synthesize_speech(
     speed = _tts_speed(speed)
     gain = _tts_gain(gain)
     engine = _tts_engine(engine)
+    model = _tts_model(model)
 
     TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = _tts_cache_path(text, voice, speed, gain, engine)
+    cache_path = _tts_cache_path(text, voice, speed, gain, engine, model)
     with _tts_key_lock(cache_path.name):
         try:
             cached = cache_path.read_bytes()
@@ -438,7 +532,7 @@ def synthesize_speech(
         )
         try:
             _synthesize_to_file(
-                text, temp_path, voice, speed, gain, engine
+                text, temp_path, voice, speed, gain, engine, model
             )
             if not temp_path.exists() or temp_path.stat().st_size <= 44:
                 raise RuntimeError("The text-to-speech engine produced no audio")
