@@ -19,6 +19,19 @@ english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement5 (completed) {
+  - reference {task."天南地北话电工"} {
+    - please keep track of short tutorial history
+    - allow individual and bulk deletion of short tutorial history entry
+  }
+}
+
+task."天南地北话电工".improvement4 (completed) {
+  - reference {task."天南地北话电工"} {
+    - in the short tutorial, we still see english words that are not translated to cantonese, please make sure "ALL" words in the tutorial is translated to cantonese
+  }
+}
+
 task."天南地北话电工".improvement3 (completed) {
   - reference {task."天南地北话电工"} {
     in the cantonese tutorial modal:

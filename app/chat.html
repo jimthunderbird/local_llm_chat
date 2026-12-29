@@ -7969,7 +7969,8 @@
     border-bottom: 1px solid #2a2315;
   }
   #electrician-radio-play,
-  #electrician-radio-new {
+  #electrician-radio-new,
+  #electrician-radio-history-toggle {
     padding: 4px 12px;
     color: #f5dfa6;
     background: #2c2414;
@@ -7980,12 +7981,61 @@
     cursor: pointer;
   }
   #electrician-radio-play:hover:not(:disabled),
-  #electrician-radio-new:hover:not(:disabled) {
+  #electrician-radio-new:hover:not(:disabled),
+  #electrician-radio-history-toggle:hover:not(:disabled) {
     border-color: #c9a24a;
     color: #fff;
   }
   #electrician-radio-play:disabled,
-  #electrician-radio-new:disabled { opacity: .55; cursor: default; }
+  #electrician-radio-new:disabled,
+  #electrician-radio-history-toggle:disabled { opacity: .55; cursor: default; }
+  #electrician-radio-history-toggle[aria-expanded="true"] {
+    color: #12100b;
+    background: #d7b45e;
+    border-color: #d7b45e;
+  }
+  .electrician-radio-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  .electrician-radio-history {
+    flex: 0 0 270px;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid #2a2315;
+    background: #0e0c08;
+  }
+  .electrician-radio-history[hidden] { display: none; }
+  .electrician-radio-history-head {
+    padding: 10px 12px 5px;
+    color: #f0c674;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: .04em;
+  }
+  .electrician-radio-history-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .electrician-radio-history-list .chat-history-question {
+    -webkit-line-clamp: 2;
+  }
+  @media (max-width: 760px) {
+    .electrician-radio-main { flex-direction: column; }
+    .electrician-radio-history {
+      flex: 0 0 42%;
+      border-right: 0;
+      border-bottom: 1px solid #2a2315;
+    }
+  }
   .electrician-radio-status {
     color: var(--dim);
     font-size: 11.5px;
@@ -7995,6 +8045,7 @@
   .electrician-radio-status.is-error { color: var(--warn); }
   .electrician-radio-body {
     flex: 1 1 auto;
+    min-width: 0;
     padding: 14px 18px 20px;
     overflow: auto;
     color: #e4dcc8;
@@ -9162,9 +9213,20 @@
       <button id="electrician-radio-play" type="button" disabled>▶ Play Cantonese audio</button>
       <button id="electrician-radio-new" type="button"
               title="Write a fresh Cantonese radio tutorial from Modules 01-05">↻ New tutorial</button>
+      <button id="electrician-radio-history-toggle" type="button"
+              aria-expanded="false"
+              title="Show or hide saved short tutorials">History</button>
       <span id="electrician-radio-status" class="electrician-radio-status"></span>
     </div>
-    <div id="electrician-radio-body" class="electrician-radio-body"></div>
+    <div class="electrician-radio-main">
+      <aside id="electrician-radio-history" class="electrician-radio-history"
+             aria-label="Short tutorial history" hidden>
+        <div class="electrician-radio-history-head">Short tutorial history</div>
+        <div id="electrician-radio-history-list"
+             class="electrician-radio-history-list"></div>
+      </aside>
+      <div id="electrician-radio-body" class="electrician-radio-body"></div>
+    </div>
   </div>
 </div>
 
@@ -9837,6 +9899,9 @@ const electricianRadioBodyEl = $("#electrician-radio-body");
 const electricianRadioStatusEl = $("#electrician-radio-status");
 const electricianRadioPlayEl = $("#electrician-radio-play");
 const electricianRadioNewEl = $("#electrician-radio-new");
+const electricianRadioHistoryToggleEl = $("#electrician-radio-history-toggle");
+const electricianRadioHistoryEl = $("#electrician-radio-history");
+const electricianRadioHistoryListEl = $("#electrician-radio-history-list");
 const electricianRadioCloseEl = $("#electrician-radio-close");
 const learnGitRepoEl = $("#learn-git-repo-chat");
 const learnGitRepoTitleEl = $("#learn-git-repo-title");
@@ -21982,11 +22047,280 @@ let electricianRadioError = "";
 let electricianRadioBusy = false;
 let electricianRadioTtsGeneration = 0;
 let electricianRadioTtsRun = null;
+let electricianRadioHistoryItems = [];
+let electricianRadioHistorySelectedIds = new Set();
+let electricianRadioHistoryActiveId = "";
+let electricianRadioHistoryLoadToken = 0;
+let electricianRadioHistoryOpen = false;
 
 function electricianRadioSetStatus(message, isError = false) {
   if (!electricianRadioStatusEl) return;
   electricianRadioStatusEl.textContent = String(message || "");
   electricianRadioStatusEl.classList.toggle("is-error", Boolean(isError));
+}
+
+function electricianRadioHistorySetOpen(open) {
+  // prompts/electrician_university.prompt task."天南地北话电工".improvement5:
+  // the radio modal can show its saved short tutorials beside the script.
+  electricianRadioHistoryOpen = Boolean(open);
+  if (electricianRadioHistoryEl) {
+    electricianRadioHistoryEl.hidden = !electricianRadioHistoryOpen;
+  }
+  if (electricianRadioHistoryToggleEl) {
+    electricianRadioHistoryToggleEl.setAttribute(
+      "aria-expanded",
+      electricianRadioHistoryOpen ? "true" : "false"
+    );
+    electricianRadioHistoryToggleEl.textContent =
+      electricianRadioHistoryOpen ? "Hide history" : "History";
+  }
+  if (electricianRadioHistoryOpen) void loadElectricianRadioHistory();
+}
+
+function electricianRadioHistoryLabel(entry) {
+  const text = String(entry?.cantonese || "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.slice(0, 110) || "Cantonese tutorial";
+}
+
+function renderElectricianRadioHistory(errorMessage = "") {
+  const list = electricianRadioHistoryListEl;
+  if (!list) return;
+  list.textContent = "";
+  const selectableIds = new Set(
+    electricianRadioHistoryItems
+      .map((entry) => String(entry?.id || ""))
+      .filter(Boolean)
+  );
+  for (const id of Array.from(electricianRadioHistorySelectedIds)) {
+    if (!selectableIds.has(id)) electricianRadioHistorySelectedIds.delete(id);
+  }
+  if (errorMessage) {
+    const error = document.createElement("div");
+    error.className = "chat-history-empty";
+    error.textContent = `Could not load saved tutorials: ${errorMessage}`;
+    list.appendChild(error);
+    return;
+  }
+  if (!electricianRadioHistoryItems.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-history-empty";
+    empty.textContent =
+      "No saved tutorials yet. Generate one and it will appear here.";
+    list.appendChild(empty);
+    return;
+  }
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "rust-history-toolbar";
+  const selectAllLabel = document.createElement("label");
+  const selectAll = document.createElement("input");
+  selectAll.type = "checkbox";
+  const allSelected = selectableIds.size > 0
+    && Array.from(selectableIds).every((id) =>
+      electricianRadioHistorySelectedIds.has(id)
+    );
+  const someSelected = Array.from(selectableIds).some((id) =>
+    electricianRadioHistorySelectedIds.has(id)
+  );
+  selectAll.checked = allSelected;
+  selectAll.indeterminate = someSelected && !allSelected;
+  selectAll.disabled = selectableIds.size === 0 || electricianRadioBusy;
+  selectAll.addEventListener("change", () => {
+    for (const id of selectableIds) {
+      if (selectAll.checked) electricianRadioHistorySelectedIds.add(id);
+      else electricianRadioHistorySelectedIds.delete(id);
+    }
+    renderElectricianRadioHistory();
+  });
+  selectAllLabel.appendChild(selectAll);
+  const selectAllText = document.createElement("span");
+  selectAllText.textContent = "Select all";
+  selectAllLabel.appendChild(selectAllText);
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "rust-history-remove";
+  removeBtn.textContent = "Remove selected";
+  removeBtn.disabled = electricianRadioBusy
+    || electricianRadioHistorySelectedIds.size === 0;
+  removeBtn.addEventListener("click", () => {
+    removeElectricianRadioHistoryItems(
+      Array.from(electricianRadioHistorySelectedIds),
+      removeBtn
+    );
+  });
+  toolbar.appendChild(selectAllLabel);
+  toolbar.appendChild(removeBtn);
+  list.appendChild(toolbar);
+
+  electricianRadioHistoryItems.forEach((entry) => {
+    const id = String(entry?.id || "");
+    const row = document.createElement("div");
+    row.className = "chat-history-item rust-university-history-item";
+    row.dataset.entryId = id;
+    if (id) {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = electricianRadioHistorySelectedIds.has(id);
+      checkbox.disabled = electricianRadioBusy;
+      checkbox.setAttribute(
+        "aria-label",
+        `Select ${electricianRadioHistoryLabel(entry).slice(0, 60)}`
+      );
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) electricianRadioHistorySelectedIds.add(id);
+        else electricianRadioHistorySelectedIds.delete(id);
+        renderElectricianRadioHistory();
+      });
+      row.appendChild(checkbox);
+    }
+    const main = document.createElement("div");
+    main.className = "rust-history-main";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "rust-history-open";
+    const title = document.createElement("span");
+    title.className = "chat-history-question";
+    title.textContent = electricianRadioHistoryLabel(entry);
+    open.appendChild(title);
+    const meta = document.createElement("span");
+    meta.className = "chat-history-time";
+    const stamp = formatPdfHistoryTime(entry.timestamp);
+    meta.textContent = [
+      stamp,
+      entry.module_scope || "",
+      entry.model || "",
+    ].filter(Boolean).join(" · ");
+    open.appendChild(meta);
+    open.disabled = electricianRadioBusy;
+    open.addEventListener("click", () => {
+      showElectricianRadioHistoryEntry(entry);
+    });
+    main.appendChild(open);
+    if (id) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "rust-history-remove learn-git-repo-history-delete";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.title = "Delete this saved tutorial";
+      deleteBtn.disabled = electricianRadioBusy;
+      deleteBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        removeElectricianRadioHistoryItems([id], deleteBtn);
+      });
+      main.appendChild(deleteBtn);
+    }
+    row.appendChild(main);
+    if (id && id === electricianRadioHistoryActiveId) {
+      row.classList.add("is-active");
+    }
+    list.appendChild(row);
+  });
+}
+
+async function loadElectricianRadioHistory() {
+  const token = ++electricianRadioHistoryLoadToken;
+  if (electricianRadioHistoryListEl) {
+    electricianRadioHistoryListEl.textContent = "Loading saved tutorials…";
+  }
+  try {
+    const response = await fetch("/api/electrician_radio_history", {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (token !== electricianRadioHistoryLoadToken) return;
+    electricianRadioHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : [];
+    renderElectricianRadioHistory();
+  } catch (error) {
+    if (token !== electricianRadioHistoryLoadToken) return;
+    electricianRadioHistoryItems = [];
+    renderElectricianRadioHistory(error?.message || String(error));
+  }
+}
+
+async function removeElectricianRadioHistoryItems(ids, button) {
+  const selected = Array.from(new Set(ids || []))
+    .map((id) => String(id || "").trim())
+    .filter(Boolean);
+  if (!selected.length || electricianRadioBusy) return;
+  if (!window.confirm(
+    `Remove ${selected.length} saved tutorial${
+      selected.length === 1 ? "" : "s"
+    }?`
+  )) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Removing…";
+  }
+  try {
+    const response = await fetch("/api/electrician_radio_history_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: selected }),
+    });
+    let data = {};
+    try { data = await response.json(); } catch { /* use status */ }
+    if (!response.ok) {
+      throw new Error(data?.error || `HTTP ${response.status}`);
+    }
+    if (selected.includes(electricianRadioHistoryActiveId)) {
+      electricianRadioHistoryActiveId = "";
+    }
+    for (const id of selected) electricianRadioHistorySelectedIds.delete(id);
+    electricianRadioHistoryItems = Array.isArray(data?.items)
+      ? data.items
+      : electricianRadioHistoryItems.filter(
+          (entry) => !selected.includes(String(entry?.id || ""))
+        );
+    renderElectricianRadioHistory();
+    const removed = Number(data?.removed) || selected.length;
+    toast(`Removed ${removed} saved tutorial${removed === 1 ? "" : "s"}.`);
+  } catch (error) {
+    toast(`Could not remove tutorials: ${error?.message || String(error)}`);
+    renderElectricianRadioHistory();
+  }
+}
+
+function showElectricianRadioHistoryEntry(entry) {
+  if (!entry || electricianRadioBusy) {
+    if (electricianRadioBusy) toast("Wait for the current tutorial to finish.");
+    return;
+  }
+  stopElectricianRadioSpeech();
+  electricianRadioText = String(entry.cantonese || "");
+  electricianRadioEnglish = String(entry.english || "");
+  electricianRadioGlossary = Array.isArray(entry.glossary)
+    ? entry.glossary
+        .map((term) => ({
+          english: String(term?.english || "").trim(),
+          cantonese: String(term?.cantonese || "").trim(),
+        }))
+        .filter((term) => term.english && term.cantonese)
+    : [];
+  electricianRadioMeta = [
+    entry.module_scope,
+    entry.model,
+    entry.tts_model ? `TTS ${entry.tts_model}` : "",
+  ].filter(Boolean).join(" · ");
+  if (electricianRadioMetaEl) {
+    electricianRadioMetaEl.textContent = electricianRadioMeta;
+  }
+  electricianRadioError = "";
+  electricianRadioHistoryActiveId = String(entry.id || "");
+  electricianRadioRender();
+  renderElectricianRadioHistory();
+  const stamp = formatPdfHistoryTime(entry.timestamp);
+  electricianRadioSetStatus(
+    stamp
+      ? `Viewing a saved tutorial from ${stamp}. Click Play to hear it.`
+      : "Viewing a saved tutorial. Click Play to hear it."
+  );
 }
 
 function electricianRadioSyncPlayButton() {
@@ -22143,6 +22477,8 @@ function closeElectricianRadioPanel() {
   }
   stopElectricianRadioSpeech();
   electricianRadioBusy = false;
+  electricianRadioHistoryActiveId = "";
+  if (electricianRadioHistoryOpen) electricianRadioHistorySetOpen(false);
   if (electricianRadioPanelEl) electricianRadioPanelEl.hidden = true;
   if (electricianRadioButton) {
     if (electricianRadioButton.isConnected) {
@@ -22360,6 +22696,8 @@ async function startElectricianRadioTutorial(button, options = {}) {
   electricianRadioMeta = "";
   electricianRadioError = "";
   electricianRadioBusy = true;
+  electricianRadioHistoryActiveId = "";
+  if (electricianRadioHistoryOpen) renderElectricianRadioHistory();
   if (electricianRadioMetaEl) {
     electricianRadioMetaEl.textContent =
       `Modules 01-05 · qwen4:35b-a3b · TTS ${ELECTRICIAN_RADIO_TTS_MODEL}`;
@@ -22412,6 +22750,10 @@ async function startElectricianRadioTutorial(button, options = {}) {
                 .filter((term) => term.english && term.cantonese);
             }
             if (data.english) electricianRadioEnglish = String(data.english);
+            if (data.history_entry_id) {
+              electricianRadioHistoryActiveId =
+                String(data.history_entry_id);
+            }
             if (data.model || data.module_scope || data.tts_model) {
               electricianRadioMeta = [
                 data.module_scope,
@@ -22435,6 +22777,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
     electricianRadioBusy = false;
     electricianRadioSetStatus("Tutorial ready. Starting the Cantonese audio…");
     electricianRadioRender();
+    void loadElectricianRadioHistory();
     // The click that opened the panel is the user gesture for playback;
     // if the browser still blocks autoplay, the Play button remains usable.
     void startElectricianRadioSpeech().catch(() => {});
@@ -22456,9 +22799,15 @@ async function startElectricianRadioTutorial(button, options = {}) {
       }
     }
     if (!finalText) electricianRadioSyncPlayButton();
+    if (electricianRadioHistoryOpen) renderElectricianRadioHistory();
   }
 }
 
+electricianRadioHistoryToggleEl?.addEventListener("click", (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  electricianRadioHistorySetOpen(!electricianRadioHistoryOpen);
+});
 electricianRadioPlayEl?.addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();

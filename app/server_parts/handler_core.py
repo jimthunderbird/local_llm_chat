@@ -1203,6 +1203,9 @@ class HandlerCoreMixin:
         if path == "/api/electrician_case_study_history":
             self._send_electrician_case_study_history()
             return
+        if path == "/api/electrician_radio_history":
+            self._send_electrician_radio_history()
+            return
         if path == "/api/electrician_translation_status":
             params = parse_qs(parsed.query)
             name = (params.get("name") or [""])[0]
@@ -2332,6 +2335,20 @@ class HandlerCoreMixin:
                 )
                 return
             self._handle_electrician_case_study_history_delete(
+                [str(entry_id) for entry_id in ids]
+            )
+            return
+        if parsed.path == "/api/electrician_radio_history_delete":
+            payload = self._read_json()
+            if payload is None:
+                return
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids:
+                self._send_error_json(
+                    "Missing saved tutorial ids", 400
+                )
+                return
+            self._handle_electrician_radio_history_delete(
                 [str(entry_id) for entry_id in ids]
             )
             return

@@ -255,7 +255,7 @@ ELECTRICIAN_CANTONESE_TRANSLATION_PROMPT = """You are a veteran Hong Kong radio 
 Rules:
 - Use Cantonese as it is actually spoken in Hong Kong, not written Mandarin. Use Cantonese particles and wording such as 嘅, 咗, 喺, 唔, 啲, 咁, 嚟, 睇, 搞, 嗰, 呢 when they fit.
 - Keep the style of a relaxed radio broadcast: speak directly to the listener, use short sentences, and sound like a friendly master electrician chatting on air.
-- Translate every spoken word into Cantonese Chinese. The tutorial body must contain NO English words and NO Latin letters, including common electrical terms. Write each technical term in Cantonese characters instead of English or Chinese phonetic transliteration.
+- Translate every spoken word into Cantonese Chinese. The tutorial body must contain NO English words and NO Latin letters, including common electrical terms and units. Write each technical term in Cantonese characters instead of English or Chinese phonetic transliteration. For example, write 伏特 instead of V, 安培 instead of A, 瓦特 instead of W, 歐姆 instead of ohm, and 交流電 instead of AC.
 - Keep every technical meaning, number, unit, and safety point accurate.
 - In the tutorial, make every key technical term bold by wrapping the Cantonese term in double asterisks, like **電壓** or **斷路器**. Only Cantonese terms may be bolded.
 - Do not summarize, add new technical facts, or add commentary about the translation.
@@ -275,6 +275,110 @@ Include the English term in the first column and its Cantonese translation in th
 
 Cantonese radio tutorial:
 """.replace("{marker}", ELECTRICIAN_CANTONESE_GLOSSARY_MARKER)
+
+# prompts/electrician_university.prompt task."天南地北话电工".improvement4:
+# the local model occasionally leaves Latin-letter tokens in the tutorial
+# body even when the translation prompt forbids them. A repair pass asks the
+# model to rewrite only the offending tutorial, and a final deterministic
+# scrub guarantees that no English survives if the model still slips.
+ELECTRICIAN_CANTONESE_REPAIR_PROMPT = """You are a Cantonese radio script editor. The tutorial below still contains English words or Latin-letter tokens. Rewrite the entire tutorial so that EVERY one of these tokens is gone:
+{terms}
+
+Rules:
+- Replace each English word, abbreviation, and Latin-letter unit with natural colloquial Cantonese characters or its established Cantonese technical term.
+- Keep all numbers, the technical meaning, the order, and roughly the same length.
+- Preserve the **bold** markers around key Cantonese technical terms.
+- Do not add a glossary, headings, commentary, or English text.
+- Output only the corrected Cantonese tutorial.
+
+<tutorial>
+{tutorial}
+</tutorial>
+
+Corrected Cantonese tutorial:
+"""
+
+_CANTONESE_LATIN_TOKEN_RE = re.compile(r"[A-Za-z]+")
+_CANTONESE_LATIN_FALLBACK = {
+    "v": "伏特",
+    "volt": "伏特",
+    "volts": "伏特",
+    "a": "安培",
+    "amp": "安培",
+    "amps": "安培",
+    "ampere": "安培",
+    "amperes": "安培",
+    "w": "瓦特",
+    "watt": "瓦特",
+    "watts": "瓦特",
+    "kw": "千瓦",
+    "kwh": "千瓦時",
+    "va": "伏安",
+    "kva": "千伏安",
+    "ah": "安時",
+    "mah": "毫安時",
+    "ac": "交流電",
+    "dc": "直流電",
+    "hz": "赫茲",
+    "khz": "千赫",
+    "mhz": "兆赫",
+    "ohm": "歐姆",
+    "ohms": "歐姆",
+    "mm": "毫米",
+    "cm": "厘米",
+    "m": "米",
+    "km": "公里",
+    "kg": "公斤",
+    "g": "克",
+    "ms": "毫秒",
+    "s": "秒",
+    "min": "分鐘",
+    "h": "小時",
+    "rpm": "轉每分鐘",
+    "led": "發光二極管",
+    "gfci": "接地故障斷路器",
+    "afci": "電弧故障斷路器",
+    "nec": "國家電氣規範",
+    "neets": "海軍電工課程",
+    "breaker": "斷路器",
+    "circuit": "電路",
+    "voltage": "電壓",
+    "current": "電流",
+    "resistance": "電阻",
+    "power": "功率",
+    "energy": "能量",
+    "ground": "接地",
+    "grounding": "接地",
+    "wire": "電線",
+    "wires": "電線",
+    "conductor": "導體",
+    "switch": "開關",
+    "motor": "電動機",
+    "transformer": "變壓器",
+    "battery": "電池",
+    "capacitor": "電容器",
+    "inductor": "電感器",
+    "resistor": "電阻器",
+    "fuse": "熔斷器",
+    "panel": "配電盤",
+    "outlet": "插座",
+    "receptacle": "插座",
+    "load": "負載",
+    "phase": "相位",
+    "neutral": "中性線",
+    "series": "串聯",
+    "parallel": "並聯",
+    "safety": "安全",
+    "meter": "儀錶",
+    "multimeter": "萬用錶",
+    "insulation": "絕緣",
+    "continuity": "導通",
+    "troubleshooting": "故障檢修",
+    "maintenance": "保養",
+    "apprentice": "學徒",
+    "module": "單元",
+    "modules": "單元",
+}
 
 ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
@@ -324,6 +428,13 @@ ELECTRICIAN_CASE_STUDY_HISTORY_PATH = (
     SCRIPT_DIR / ".chat" / "electrician_university" / "case_study_history.json"
 )
 ELECTRICIAN_CASE_STUDY_HISTORY_LIMIT = 200
+# prompts/electrician_university.prompt task."天南地北话电工".improvement5:
+# every generated short tutorial is saved so the radio modal can show its
+# history and delete individual or bulk entries.
+ELECTRICIAN_RADIO_HISTORY_PATH = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "radio_history.json"
+)
+ELECTRICIAN_RADIO_HISTORY_LIMIT = 200
 ELECTRICIAN_DOWNLOAD_TIMEOUT = 120
 ELECTRICIAN_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -1435,6 +1546,232 @@ def get_electrician_case_study_history_entry(entry_id: str) -> dict | None:
     return None
 
 
+def _electrician_cantonese_latin_terms(text: str) -> list[str]:
+    """Return the distinct Latin-letter tokens still present in a tutorial."""
+    return sorted(
+        {
+            match.group(0)
+            for match in _CANTONESE_LATIN_TOKEN_RE.finditer(str(text or ""))
+        }
+    )
+
+
+def _electrician_cantonese_scrub_english(
+    text: str, glossary=None
+) -> str:
+    """Replace any remaining English token with its Cantonese reference.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement4:
+    the model is asked to repair its own output first. This deterministic
+    pass is the last line of defence, using the tutorial's own glossary and a
+    small unit/terminology map so a stray ``AC`` or ``V`` can never survive.
+    """
+    mapping: dict[str, str] = {}
+    for term in glossary or []:
+        if not isinstance(term, dict):
+            continue
+        english = " ".join(str(term.get("english") or "").split()).lower()
+        cantonese = " ".join(str(term.get("cantonese") or "").split())
+        if english and cantonese:
+            mapping[english] = cantonese
+
+    def replace(match: re.Match) -> str:
+        token = match.group(0)
+        key = token.lower()
+        for candidate in (key, key.rstrip("s"), key.rstrip("es")):
+            if candidate in mapping:
+                return mapping[candidate]
+            if candidate in _CANTONESE_LATIN_FALLBACK:
+                return _CANTONESE_LATIN_FALLBACK[candidate]
+        return ""
+
+    cleaned = _CANTONESE_LATIN_TOKEN_RE.sub(replace, str(text or ""))
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([，。！？；：、）」』])", r"\1", cleaned)
+    cleaned = re.sub(r"([（「『])\s+", r"\1", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _electrician_cantonese_remove_english(
+    cantonese: str,
+    model: str,
+    emit=None,
+    reset=None,
+    status=None,
+) -> str:
+    """Ask the model to rewrite away English tokens, then scrub the result."""
+    current = str(cantonese or "").strip()
+    for _attempt in range(3):
+        terms = _electrician_cantonese_latin_terms(current)
+        if not terms:
+            break
+        if status is not None:
+            status("Removing the last English words from the Cantonese tutorial…")
+        if reset is not None:
+            reset()
+        prompt = ELECTRICIAN_CANTONESE_REPAIR_PROMPT.format(
+            terms=", ".join(terms[:80]),
+            tutorial=current,
+        )
+        kwargs = {}
+        if emit is not None:
+            kwargs["emit"] = emit
+        repaired = chat.stream_answer(
+            prompt,
+            model=model,
+            temperature=0.2,
+            num_predict=2600,
+            **kwargs,
+        ).strip()
+        repaired = ELECTRICIAN_CANTONESE_GLOSSARY_RE.split(
+            repaired, maxsplit=1
+        )[0].strip()
+        if not repaired or repaired == current:
+            break
+        current = repaired
+    return current
+
+
+def _electrician_radio_glossary(value) -> list[dict]:
+    """Return a normalized English/Cantonese glossary list."""
+    if not isinstance(value, list):
+        return []
+    items: list[dict] = []
+    for term in value:
+        if not isinstance(term, dict):
+            continue
+        english = " ".join(str(term.get("english") or "").split())
+        cantonese = " ".join(str(term.get("cantonese") or "").split())
+        if english and cantonese:
+            items.append({"english": english, "cantonese": cantonese})
+    return items
+
+
+def load_electrician_radio_history() -> list[dict]:
+    """Return saved short radio tutorials, newest first."""
+    path = ELECTRICIAN_RADIO_HISTORY_PATH
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    entries = raw.get("entries") if isinstance(raw, dict) else raw
+    if not isinstance(entries, list):
+        return []
+    items: list[dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        cantonese = str(entry.get("cantonese") or "").strip()
+        if not cantonese:
+            continue
+        timestamp = str(entry.get("timestamp") or "")
+        entry_id = str(entry.get("id") or "").strip()
+        if not entry_id:
+            raw_id = f"{timestamp}\n{cantonese[:200]}"
+            entry_id = "electrician-radio-" + hashlib.sha1(
+                raw_id.encode("utf-8")
+            ).hexdigest()[:16]
+        module_start, module_end = resolve_electrician_module_range(
+            entry.get("module_start"), entry.get("module_end")
+        )
+        items.append(
+            {
+                "id": entry_id,
+                "cantonese": cantonese,
+                "english": str(entry.get("english") or "").strip(),
+                "glossary": _electrician_radio_glossary(
+                    entry.get("glossary")
+                ),
+                "model": str(entry.get("model") or "").strip(),
+                "tts_model": str(entry.get("tts_model") or "").strip(),
+                "module_start": module_start,
+                "module_end": module_end,
+                "module_scope": str(
+                    entry.get("module_scope")
+                    or electrician_module_scope_label(module_start, module_end)
+                ).strip(),
+                "timestamp": timestamp,
+            }
+        )
+    items.sort(key=lambda item: item["timestamp"], reverse=True)
+    return items
+
+
+def _write_electrician_radio_history(items: list[dict]) -> None:
+    """Atomically write the normalized short-tutorial history."""
+    path = ELECTRICIAN_RADIO_HISTORY_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"entries": items}
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(path)
+    except OSError:
+        pass
+
+
+def append_electrician_radio_history(
+    cantonese: str,
+    english: str = "",
+    glossary=None,
+    model: str = "",
+    tts_model: str = "",
+    module_start=None,
+    module_end=None,
+    module_scope: str = "",
+) -> dict:
+    """Save one generated short tutorial and return its stored entry."""
+    cantonese = str(cantonese or "").strip()
+    if not cantonese:
+        return {}
+    first_module, last_module = resolve_electrician_module_range(
+        module_start, module_end
+    )
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    entry = {
+        "id": f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:10]}",
+        "cantonese": cantonese,
+        "english": str(english or "").strip(),
+        "glossary": _electrician_radio_glossary(glossary),
+        "model": str(model or "").strip(),
+        "tts_model": str(tts_model or "").strip(),
+        "module_start": first_module,
+        "module_end": last_module,
+        "module_scope": str(module_scope or "").strip()
+        or electrician_module_scope_label(first_module, last_module),
+        "timestamp": timestamp,
+    }
+    items = load_electrician_radio_history()
+    items.insert(0, entry)
+    items = items[:ELECTRICIAN_RADIO_HISTORY_LIMIT]
+    _write_electrician_radio_history(items)
+    return entry
+
+
+def delete_electrician_radio_history(entry_ids) -> int:
+    """Delete saved short tutorials by id and return how many were removed."""
+    wanted = {
+        str(entry_id or "").strip()
+        for entry_id in (entry_ids or [])
+        if str(entry_id or "").strip()
+    }
+    if not wanted:
+        return 0
+    items = load_electrician_radio_history()
+    kept = [
+        entry for entry in items
+        if str(entry.get("id") or "") not in wanted
+    ]
+    removed = len(items) - len(kept)
+    if removed:
+        _write_electrician_radio_history(kept)
+    return removed
+
+
 def _electrician_sample_passages(
     limit: int = 3, module_start=None, module_end=None
 ) -> list[str]:
@@ -1675,6 +2012,33 @@ def start_electrician_cantonese_tutorial(
             "The local model did not return a Cantonese tutorial. Try again."
         )
 
+    # prompts/electrician_university.prompt task."天南地北话电工".improvement4:
+    # the model sometimes leaves English technical terms or units in the
+    # tutorial body. Repair the output first, then apply a deterministic
+    # scrub so the spoken tutorial is entirely Cantonese.
+    if _electrician_cantonese_latin_terms(cantonese):
+        cantonese = _electrician_cantonese_remove_english(
+            cantonese,
+            tutor_model,
+            emit=emit,
+            reset=reset,
+            status=status,
+        )
+        cleaned = _electrician_cantonese_scrub_english(cantonese, glossary)
+        if cleaned != cantonese:
+            cantonese = cleaned
+            if reset is not None:
+                reset()
+            if emit is not None:
+                emit(cantonese)
+        if not cantonese:
+            if reset is not None:
+                reset()
+            raise RuntimeError(
+                "The local model did not return a Cantonese tutorial. "
+                "Try again."
+            )
+
     benchmark = {
         "end_to_end_ttft": translation_stats.get("request_ttft", 0.0),
         "prefill": translation_stats.get("prompt_eval_duration", 0.0),
@@ -1687,7 +2051,11 @@ def start_electrician_cantonese_tutorial(
         "total": translation_stats.get("request_ttft", 0.0)
         + translation_stats.get("eval_duration", 0.0),
     }
-    return {
+    module_scope = electrician_module_scope_label(
+        ELECTRICIAN_CANTONESE_MODULE_START,
+        ELECTRICIAN_CANTONESE_MODULE_END,
+    )
+    result = {
         "cantonese": cantonese,
         "glossary": glossary,
         "english": english,
@@ -1695,12 +2063,24 @@ def start_electrician_cantonese_tutorial(
         "tts_model": ELECTRICIAN_CANTONESE_TTS_MODEL,
         "module_start": ELECTRICIAN_CANTONESE_MODULE_START,
         "module_end": ELECTRICIAN_CANTONESE_MODULE_END,
-        "module_scope": electrician_module_scope_label(
-            ELECTRICIAN_CANTONESE_MODULE_START,
-            ELECTRICIAN_CANTONESE_MODULE_END,
-        ),
+        "module_scope": module_scope,
         "benchmark": chat.format_benchmark_line(benchmark),
     }
+    try:
+        history_entry = append_electrician_radio_history(
+            cantonese,
+            english=english,
+            glossary=glossary,
+            model=tutor_model,
+            tts_model=ELECTRICIAN_CANTONESE_TTS_MODEL,
+            module_start=ELECTRICIAN_CANTONESE_MODULE_START,
+            module_end=ELECTRICIAN_CANTONESE_MODULE_END,
+            module_scope=module_scope,
+        )
+        result["history_entry_id"] = str(history_entry.get("id") or "")
+    except (OSError, RuntimeError):
+        result["history_entry_id"] = ""
+    return result
 
 
 def _split_electrician_cantonese_glossary(text: str) -> tuple[str, list[dict]]:
@@ -2457,6 +2837,7 @@ __all__ = [
     "electrician_module_scope_details",
     "electrician_module_scope_label",
     "ELECTRICIAN_CHAT_HISTORY_PATH",
+    "ELECTRICIAN_RADIO_HISTORY_PATH",
     "ELECTRICIAN_LOCAL_ANSWER_CACHE_DIR",
     "ELECTRICIAN_LOCAL_ANSWER_CONTEXT_WORDS",
     "ELECTRICIAN_LOCAL_ANSWER_MODEL",
@@ -2465,9 +2846,11 @@ __all__ = [
     "save_electrician_local_answer_cache",
     "append_electrician_case_study_history",
     "append_electrician_chat_history",
+    "append_electrician_radio_history",
     "answer_electrician_locally",
     "delete_electrician_case_study_history",
     "delete_electrician_chat_history",
+    "delete_electrician_radio_history",
     "electrician_book_entries",
     "electrician_simplified_pdf_name",
     "electrician_translation_dir",
@@ -2489,6 +2872,7 @@ __all__ = [
     "learn_electrician_books",
     "load_electrician_case_study_history",
     "load_electrician_chat_history",
+    "load_electrician_radio_history",
     "random_electrician_qa",
     "start_electrician_case_study",
     "start_electrician_cantonese_tutorial",

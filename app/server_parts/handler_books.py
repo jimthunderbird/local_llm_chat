@@ -1137,6 +1137,38 @@ class HandlerBooksMixin:
             return
         self._send_json({"removed": removed, "items": items})
 
+    def _send_electrician_radio_history(self) -> None:
+        """Return the saved short Cantonese radio tutorials."""
+        from .electrician_university import load_electrician_radio_history
+
+        try:
+            items = load_electrician_radio_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not read the tutorial history: {exc}", 502
+            )
+            return
+        self._send_json({"items": items})
+
+    def _handle_electrician_radio_history_delete(
+        self, ids: list[str]
+    ) -> None:
+        """Delete saved short Cantonese radio tutorials."""
+        from .electrician_university import (
+            delete_electrician_radio_history,
+            load_electrician_radio_history,
+        )
+
+        try:
+            removed = delete_electrician_radio_history(ids)
+            items = load_electrician_radio_history()
+        except (OSError, RuntimeError) as exc:
+            self._send_error_json(
+                f"Could not delete the tutorial history: {exc}", 502
+            )
+            return
+        self._send_json({"removed": removed, "items": items})
+
     def _handle_electrician_local_answer(
         self, question: str, context: str, paragraph: str = ""
     ) -> None:
@@ -1224,6 +1256,7 @@ class HandlerBooksMixin:
                     "module_end": result.get("module_end"),
                     "module_scope": result.get("module_scope"),
                     "benchmark": result.get("benchmark"),
+                    "history_entry_id": result.get("history_entry_id"),
                 },
             )
         except ClientDisconnected:
