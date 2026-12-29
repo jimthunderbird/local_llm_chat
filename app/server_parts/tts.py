@@ -35,20 +35,43 @@ TTS_CANTONESE_VOICE = (
 # (zh_HK), a female Cantonese voice, so Cantonese spans are pitch-shifted down
 # into a male register. English technical terms are read by a male English
 # voice so they stay clear instead of being pronounced with Cantonese phonemes.
-_CANTONESE_PITCH_ENV = os.environ.get("TTS_CANTONESE_PITCH", "-6").strip()
+_CANTONESE_PITCH_ENV = os.environ.get("TTS_CANTONESE_PITCH", "-7").strip()
 TTS_CANTONESE_PITCH = (
     _CANTONESE_PITCH_ENV
     if re.fullmatch(r"-?\d{1,2}", _CANTONESE_PITCH_ENV or "")
-    else "-6"
+    else "-7"
 )
 TTS_CANTONESE_ENGLISH_VOICE = (
     os.environ.get("TTS_CANTONESE_ENGLISH_VOICE", "Daniel").strip()
     or "Daniel"
 )
 TTS_CANTONESE_JOIN_SILENCE_MS = 70
+# prompts/electrician_university.prompt task."天南地北话电工".improvement7:
+# the host should be a male broadcaster with a lively, rising-and-falling
+# rhythm. Each Cantonese clause gets a small pitch/rate variation and a pause
+# proportional to its punctuation, so the delivery sounds like speech rather
+# than a flat read-out.
+_CANTONESE_PITCH_STEPS = (-1, 1, -2, 0)
+_CANTONESE_RATE_STEPS = (0.97, 1.0, 1.04, 0.99)
+_CANTONESE_PAUSE_MS = {
+    "，": 110,
+    ",": 110,
+    "、": 90,
+    "；": 170,
+    ";": 170,
+    "：": 140,
+    ":": 140,
+    "。": 230,
+    ".": 230,
+    "！": 250,
+    "!": 250,
+    "？": 240,
+    "?": 240,
+}
+_CANTONESE_PARAGRAPH_PAUSE_MS = 320
 # A different voice treatment produces different audio for the same text;
 # version the cache so old Sinji recordings are not replayed.
-TTS_CANTONESE_CACHE_VERSION = "male-broadcast-v1"
+TTS_CANTONESE_CACHE_VERSION = "male-broadcast-v2"
 
 TTS_MAX_CHARS = 12_000
 
@@ -347,6 +370,53 @@ def _cantonese_voice_runs(text: str) -> list[tuple[str, str]]:
     return [(kind, part) for kind, part in runs if part.strip()]
 
 
+_CANTONESE_CLAUSE_RE = re.compile(
+    r"[^，。！？；：、,.;:!?\n]+[，。！？；：、,.;:!?]*|\n+"
+)
+
+
+def _cantonese_cadence_text(text: str, speed: float = 1.0) -> str:
+    """Insert clause-level pitch and rate changes for broadcast rhythm.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement7:
+    a native male Cantonese voice is not installed, so the host is built from
+    the zh_HK voice by lowering its pitch. To keep the delivery from sounding
+    flat, consecutive clauses alternate between a few nearby pitches and
+    rates, and punctuation produces short silences. macOS ``say`` applies the
+    embedded speech commands inline, so this costs only one synthesis call.
+    """
+    speed = _tts_speed(speed)
+    base_pitch = int(TTS_CANTONESE_PITCH)
+    pieces: list[str] = []
+    clause_index = 0
+    for match in _CANTONESE_CLAUSE_RE.finditer(text):
+        raw = match.group(0)
+        if not raw.strip():
+            if "\n" in raw:
+                pieces.append(f"[[slnc {_CANTONESE_PARAGRAPH_PAUSE_MS}]]")
+            continue
+        clause = raw.strip()
+        pitch = base_pitch + _CANTONESE_PITCH_STEPS[
+            clause_index % len(_CANTONESE_PITCH_STEPS)
+        ]
+        rate = max(
+            80,
+            round(
+                175
+                * speed
+                * _CANTONESE_RATE_STEPS[
+                    clause_index % len(_CANTONESE_RATE_STEPS)
+                ]
+            ),
+        )
+        pieces.append(f"[[pbas {pitch}]][[rate {rate}]]{clause}")
+        clause_index += 1
+        pause = _CANTONESE_PAUSE_MS.get(clause[-1], 0)
+        if pause:
+            pieces.append(f"[[slnc {pause}]]")
+    return "".join(pieces) or text
+
+
 def _synthesize_cantonese_macos(
     text: str, out_path: Path, voice: str = "", speed: float = 1.0
 ) -> None:
@@ -384,8 +454,9 @@ def _synthesize_cantonese_macos(
                         speed,
                     )
             else:
+                cadence_text = _cantonese_cadence_text(part, speed)
                 _synthesize_macos(
-                    cantonese_prefix + part, part_path, base_voice, speed
+                    cadence_text, part_path, base_voice, speed
                 )
             parts.append(part_path)
         _concat_wavs(parts, out_path, TTS_CANTONESE_JOIN_SILENCE_MS)

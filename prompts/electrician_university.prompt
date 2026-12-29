@@ -19,6 +19,13 @@ english_to_cantonese_translation_model: ollama model mimo-v2.6-flash:cloud
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
 
+task."天南地北话电工".improvement7 (completed) {
+  - reference {task."天南地北话电工"} {
+    - increase the cantonese reading speed by another 10%, 广东话播放声音要清楚圆润油快速
+    - 广东话播放主持人应该是男性播音，节奏要抑扬顿挫
+  }
+}
+
 task."天南地北话电工".improvement6 (completed) {
   - update {english_to_cantonese_translation_model}
   - increase the cantonese reading speed by 15%, 广东话播放声音要清楚圆润油快速
