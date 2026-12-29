@@ -22031,9 +22031,11 @@ async function startCaseStudyAndOpenChat(button) {
  * concepts from Modules 01-05, translated into casual Cantonese characters,
  * then reads the Cantonese aloud with the configured Cantonese TTS model. */
 const ELECTRICIAN_RADIO_TTS_MODEL = "frozenlab/qwen3-asr:1.7b";
-// prompts/electrician_university.prompt task."天南地北话电工".improvement:
-// the broadcast should be 20% faster than the previous 0.98 playback rate.
-const ELECTRICIAN_RADIO_TTS_SPEED = 1.18;
+// prompts/electrician_university.prompt task."天南地北话电工".improvement6:
+// translate with the cloud model and play 15% faster than the previous 1.18
+// broadcast rate, keeping the Cantonese clear, round, and brisk.
+const ELECTRICIAN_RADIO_TRANSLATION_MODEL = "mimo-v2.6-flash:cloud";
+const ELECTRICIAN_RADIO_TTS_SPEED = 1.36;
 const ELECTRICIAN_RADIO_TTS_MAX_SEGMENT_CHARS = 900;
 let electricianRadioGeneration = 0;
 let electricianRadioController = null;
@@ -22700,7 +22702,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
   if (electricianRadioHistoryOpen) renderElectricianRadioHistory();
   if (electricianRadioMetaEl) {
     electricianRadioMetaEl.textContent =
-      `Modules 01-05 · qwen4:35b-a3b · TTS ${ELECTRICIAN_RADIO_TTS_MODEL}`;
+      `Modules 01-05 · ${ELECTRICIAN_RADIO_TRANSLATION_MODEL} · TTS ${ELECTRICIAN_RADIO_TTS_MODEL}`;
   }
   electricianRadioSetStatus("Choosing 2-3 concepts from Modules 01-05…");
   electricianRadioRender();
@@ -22714,7 +22716,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
   try {
     await streamSSE(
       "/api/electrician_cantonese_tutorial",
-      {},
+      { model: ELECTRICIAN_RADIO_TRANSLATION_MODEL },
       {
         status: (data) => {
           if (!isCurrent()) return;

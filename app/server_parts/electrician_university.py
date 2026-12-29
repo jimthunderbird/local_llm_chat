@@ -218,10 +218,11 @@ _ELECTRICIAN_TRANSLATION_LOCKS_LOCK = threading.Lock()
 # prompts/electrician_university.prompt task."天南地北话电工": the radio
 # button writes a 600-word tutorial from Modules 01-05 in English, turns it
 # into colloquial Cantonese, then reads the Cantonese aloud. The configured
-# TTS model is tried first; tts.py falls back to a local Cantonese voice when
-# that model does not support speech synthesis.
+# translation model is the cloud model named in the prompt so the Cantonese
+# wording stays natural and clear; tts.py falls back to a local Cantonese voice
+# when the configured TTS model does not support speech synthesis.
 ELECTRICIAN_CANTONESE_MODEL = os.environ.get(
-    "OLLAMA_ELECTRICIAN_CANTONESE_MODEL", "qwen4:35b-a3b"
+    "OLLAMA_ELECTRICIAN_CANTONESE_MODEL", "mimo-v2.6-flash:cloud"
 )
 ELECTRICIAN_CANTONESE_TTS_MODEL = os.environ.get(
     "ELECTRICIAN_CANTONESE_TTS_MODEL", "frozenlab/qwen3-asr:1.7b"
@@ -1950,7 +1951,8 @@ def start_electrician_cantonese_tutorial(
     prompts/electrician_university.prompt task."天南地北话电工": the button
     produces a 600-word tutorial on two or three concepts from the first five
     modules. The English tutorial is written first from learned passages, then
-    translated into colloquial Cantonese characters with qwen4:35b-a3b. The
+    translated into colloquial Cantonese characters with the configured cloud
+    translation model. The
     Cantonese translation is streamed back through ``emit`` so the browser can
     show it while it is being written; the browser then reads it aloud with
     the configured Cantonese TTS model.

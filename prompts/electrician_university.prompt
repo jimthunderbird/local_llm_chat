@@ -15,9 +15,14 @@ knowledge_model {
 
 english_to_chinese_translation_model: ollama local model qwen4:35b-a3b
 
-english_to_cantonese_translation_model: ollama local model qwen4:35b-a3b
+english_to_cantonese_translation_model: ollama model mimo-v2.6-flash:cloud
 
 cantonese_tts_model: ollama local model frozenlab/qwen3-asr:1.7b
+
+task."天南地北话电工".improvement6 (completed) {
+  - update {english_to_cantonese_translation_model}
+  - increase the cantonese reading speed by 15%, 广东话播放声音要清楚圆润油快速
+}
 
 task."天南地北话电工".improvement5 (completed) {
   - reference {task."天南地北话电工"} {
