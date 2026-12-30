@@ -19,7 +19,18 @@ english_to_cantonese_translation_model: ollama model mimo-v2.6-flash:cloud
 
 cantonese_tts_model: ollama local model hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H
 
-task."天南地北话电工".improvement11 {
+tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university/tts/config.elevenlab.json
+
+task."天南地北话电工".improvement12 (completed) {
+  - reference {task."天南地北话电工"} {
+    - update the cantonese tts to use {tts_config_elevenlab}
+      - api key of "tts_cantonese"
+      - voice: use voice id pyCpQJNpFBywhVAwOzn6
+      - model: use "Eleven v4" 
+  }
+}
+
+task."天南地北话电工".improvement11 (completed) {
   - reference {task."天南地北话电工"} {
     - update the cantonese tts model to {cantonese_tts_model}
   }

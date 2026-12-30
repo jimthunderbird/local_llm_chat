@@ -22169,7 +22169,12 @@ async function startCaseStudyAndOpenChat(button) {
  * The button beside Case Study streams a 600-word tutorial on two or three
  * concepts from Modules 01-05, translated into casual Cantonese characters,
  * then reads the Cantonese aloud with the configured Cantonese TTS model. */
-const ELECTRICIAN_RADIO_TTS_MODEL = "frozenlab/qwen3-asr:1.7b";
+/* prompts/electrician_university.prompt task."天南地北话电工".improvement12:
+ * Cantonese audio now uses the ElevenLabs voice from the server config; this
+ * model is only the local fallback if ElevenLabs is unavailable. */
+const ELECTRICIAN_RADIO_TTS_MODEL =
+  "hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H";
+const ELECTRICIAN_RADIO_TTS_LABEL = "ElevenLabs Eleven v4";
 // prompts/electrician_university.prompt task."天南地北话电工".improvement7:
 // translate with the cloud model and play another 10% faster than improvement6,
 // at a 1.50 broadcast rate, for a male host with clear, brisk, lively cadence.
@@ -23027,7 +23032,7 @@ async function startElectricianRadioSpeech() {
   };
   electricianRadioTtsRun = run;
   electricianRadioSetStatus(
-    `Preparing Cantonese audio with ${ELECTRICIAN_RADIO_TTS_MODEL}…`
+    `Preparing Cantonese audio with ${ELECTRICIAN_RADIO_TTS_LABEL}…`
   );
   electricianRadioSyncPlayButton();
   for (let ahead = 0; ahead < ELECTRICIAN_RADIO_TTS_PREFETCH; ahead += 1) {
@@ -23115,7 +23120,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
   if (electricianRadioHistoryOpen) renderElectricianRadioHistory();
   if (electricianRadioMetaEl) {
     electricianRadioMetaEl.textContent =
-      `Modules 01-05 · ${ELECTRICIAN_RADIO_TRANSLATION_MODEL} · TTS ${ELECTRICIAN_RADIO_TTS_MODEL}`;
+      `Modules 01-05 · ${ELECTRICIAN_RADIO_TRANSLATION_MODEL} · TTS ${ELECTRICIAN_RADIO_TTS_LABEL}`;
   }
   electricianRadioSetStatus("Choosing 2-3 concepts from Modules 01-05…");
   electricianRadioRender();

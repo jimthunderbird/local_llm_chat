@@ -38,6 +38,7 @@ from .pdfbook import (
     pdf_book_chunks,
     pdf_book_status,
 )
+from .tts import cantonese_tts_label
 from .state import ChatState
 
 # The aggregate Q&A modal asks questions across the whole electrician library,
@@ -225,7 +226,8 @@ ELECTRICIAN_CANTONESE_MODEL = os.environ.get(
     "OLLAMA_ELECTRICIAN_CANTONESE_MODEL", "mimo-v2.6-flash:cloud"
 )
 ELECTRICIAN_CANTONESE_TTS_MODEL = os.environ.get(
-    "ELECTRICIAN_CANTONESE_TTS_MODEL", "frozenlab/qwen3-asr:1.7b"
+    "ELECTRICIAN_CANTONESE_TTS_MODEL",
+    "hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H",
 )
 ELECTRICIAN_CANTONESE_MODULE_START = 1
 ELECTRICIAN_CANTONESE_MODULE_END = 5
@@ -2350,7 +2352,7 @@ def start_electrician_cantonese_tutorial(
         "glossary": glossary,
         "english": english_body,
         "model": tutor_model,
-        "tts_model": ELECTRICIAN_CANTONESE_TTS_MODEL,
+        "tts_model": cantonese_tts_label(),
         "module_start": ELECTRICIAN_CANTONESE_MODULE_START,
         "module_end": ELECTRICIAN_CANTONESE_MODULE_END,
         "module_scope": module_scope,
@@ -2362,7 +2364,7 @@ def start_electrician_cantonese_tutorial(
             english=english_body,
             glossary=glossary,
             model=tutor_model,
-            tts_model=ELECTRICIAN_CANTONESE_TTS_MODEL,
+            tts_model=cantonese_tts_label(),
             module_start=ELECTRICIAN_CANTONESE_MODULE_START,
             module_end=ELECTRICIAN_CANTONESE_MODULE_END,
             module_scope=module_scope,
