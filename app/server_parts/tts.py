@@ -21,18 +21,17 @@ TTS_PHONON_MODEL = os.environ.get(
 TTS_PHONON_VOICE = os.environ.get("TTS_PHONON_VOICE", "Miles").strip() or "Miles"
 
 # prompts/electrician_university.prompt task."天南地北话电工".improvement11:
-# the configured Cantonese speech model is a Cantonese ASR GGUF. It is tried
-# only when ElevenLabs is unavailable; if it cannot synthesize speech, the
-# engine named "cantonese" falls back to macOS Sinji, a zh_HK voice, and then
-# to phonon, so the tutorial is still read aloud.
+# legacy local Cantonese speech model. Since improvement12 the Cantonese
+# engine uses ElevenLabs exclusively; this value is kept only for older
+# tutorial history entries that recorded it as their TTS label.
 TTS_CANTONESE_MODEL = os.environ.get(
     "TTS_CANTONESE_MODEL",
     "hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H",
 ).strip() or "hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H"
 # prompts/electrician_university.prompt task."天南地北话电工".improvement12:
-# the Cantonese host uses the ElevenLabs library voice named in the prompt.
-# The API key, voice and model live in this JSON config instead of the source
-# code; the same config is intentionally git-ignored because it holds a key.
+# the Cantonese host uses only the ElevenLabs library voice named in the
+# prompt. The API key, voice and model live in this JSON config instead of the
+# source code; the config is intentionally git-ignored because it holds a key.
 TTS_ELEVENLAB_CONFIG = Path(
     os.environ.get(
         "TTS_ELEVENLAB_CONFIG",
@@ -50,13 +49,8 @@ TTS_ELEVENLAB_API_BASE = (
     os.environ.get("TTS_ELEVENLAB_API_BASE", "https://api.elevenlabs.io").strip()
     or "https://api.elevenlabs.io"
 ).rstrip("/")
-TTS_ELEVENLAB_VOICE = (
-    os.environ.get("TTS_ELEVENLAB_VOICE", "pyCpQJNpFBywhVAwOzn6").strip()
-    or "pyCpQJNpFBywhVAwOzn6"
-)
-TTS_ELEVENLAB_MODEL = (
-    os.environ.get("TTS_ELEVENLAB_MODEL", "eleven_v4").strip() or "eleven_v4"
-)
+TTS_ELEVENLAB_VOICE = "pyCpQJNpFBywhVAwOzn6"
+TTS_ELEVENLAB_MODEL = "eleven_v4"
 TTS_CANTONESE_VOICE = (
     os.environ.get("TTS_CANTONESE_VOICE", "Sinji").strip() or "Sinji"
 )
@@ -101,7 +95,7 @@ _CANTONESE_PARAGRAPH_PAUSE_MS = 320
 # A different voice treatment produces different audio for the same text;
 # version the cache so old Sinji recordings or old speech models are not
 # replayed after the ElevenLabs switch.
-TTS_CANTONESE_CACHE_VERSION = "male-broadcast-v3-elevenlabs"
+TTS_CANTONESE_CACHE_VERSION = "male-broadcast-v4-elevenlabs-only"
 
 TTS_MAX_CHARS = 12_000
 
@@ -383,12 +377,14 @@ def _elevenlabs_config_signature() -> str:
 
 
 def _elevenlabs_credentials() -> tuple[str, str, str]:
-    """Return the ElevenLabs (api_key, voice_id, model_id) for Cantonese."""
+    """Return the ElevenLabs (api_key, voice_id, model_id) for Cantonese.
+
+    Only the prompt's config file is consulted. Environment variables are not
+    used as credential fallbacks, so a stale or wrong ``ELEVENLABS_API_KEY``
+    cannot silently replace the configured key.
+    """
     config = _elevenlabs_config()
-    api_key = str(
-        config.get(TTS_ELEVENLAB_KEY_NAME)
-        or os.environ.get("ELEVENLABS_API_KEY", "")
-    ).strip()
+    api_key = str(config.get(TTS_ELEVENLAB_KEY_NAME) or "").strip()
     voice = str(config.get("voice_id") or TTS_ELEVENLAB_VOICE).strip()
     model = str(config.get("model_id") or TTS_ELEVENLAB_MODEL).strip()
     return api_key, voice or TTS_ELEVENLAB_VOICE, model or TTS_ELEVENLAB_MODEL
@@ -442,8 +438,9 @@ def _synthesize_elevenlabs(
     """Render Cantonese speech with the ElevenLabs voice from the config.
 
     Eleven v4 has no speed setting, so the API returns 24 kHz mono PCM which
-    is wrapped in a WAV and time-stretched locally. HTTP errors are raised so
-    the caller can fall back to the local Cantonese voice.
+    is wrapped in a WAV and time-stretched locally. This is the only Cantonese
+    engine: HTTP/API errors are raised to the caller instead of switching to a
+    local voice.
     """
     api_key, config_voice, model_id = _elevenlabs_credentials()
     if not api_key:
@@ -484,9 +481,9 @@ def _synthesize_elevenlabs(
 
 
 def cantonese_tts_label() -> str:
-    """Name the Cantonese engine tried first, for the chat status line."""
-    api_key, _voice, model_id = _elevenlabs_credentials()
-    return f"ElevenLabs {model_id}" if api_key else TTS_CANTONESE_MODEL
+    """Name the Cantonese engine for the chat status line."""
+    _api_key, _voice, model_id = _elevenlabs_credentials()
+    return f"ElevenLabs {model_id}"
 
 
 def _synthesize_phonon(
@@ -733,44 +730,18 @@ def _synthesize_to_file(
 
     if engine == "cantonese":
         # prompts/electrician_university.prompt task."天南地北话电工".improvement12:
-        # the configured ElevenLabs voice is primary. Keep the local speech
-        # model and macOS voices as fallbacks for offline use or when the API
-        # key cannot access the library voice.
+        # ElevenLabs from the prompt's config is the *only* Cantonese engine.
+        # Do not fall back to the local speech model, macOS Sinji or phonon:
+        # a missing key or API failure must surface as an error rather than
+        # play audio with a different voice.
         try:
             _synthesize_elevenlabs(text, out_path, voice, speed)
             _apply_wav_gain(out_path, gain)
             return
         except Exception as exc:
             errors.append(f"elevenlabs: {exc}")
-        # Try the configured Cantonese speech model next. The default model
-        # may be ASR-only, so a real local Cantonese voice is the fallback.
-        speech_model = _tts_model(model) or TTS_CANTONESE_MODEL
-        try:
-            _synthesize_ollama_speech(
-                text, out_path, voice, speed, speech_model
-            )
-            _apply_wav_gain(out_path, gain)
-            return
-        except Exception as exc:
-            errors.append(f"{speech_model}: {exc}")
-        if sys.platform == "darwin":
-            try:
-                if voice:
-                    _synthesize_macos(text, out_path, voice, speed)
-                else:
-                    _synthesize_cantonese_macos(text, out_path, "", speed)
-                _apply_wav_gain(out_path, gain)
-                return
-            except Exception as exc:
-                errors.append(f"say: {exc}")
-        try:
-            _synthesize_phonon(text, out_path, voice, speed)
-            _apply_wav_gain(out_path, gain)
-            return
-        except Exception as exc:
-            errors.append(f"phonon: {exc}")
         raise RuntimeError(
-            "No Cantonese text-to-speech engine is available ("
+            "Cantonese text-to-speech requires ElevenLabs ("
             + "; ".join(errors)
             + ")"
         )

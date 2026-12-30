@@ -23,9 +23,9 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 task."天南地北话电工".improvement12 (completed) {
   - reference {task."天南地北话电工"} {
-    - update the cantonese tts to use {tts_config_elevenlab}
-      - api key of "tts_cantonese"
-      - voice: use voice id pyCpQJNpFBywhVAwOzn6
+    - update the cantonese tts to *only* use {tts_config_elevenlab}
+      - api_key: value of key "tts_cantonese" in {tts_config_elevenlab}
+      - voice: voice id pyCpQJNpFBywhVAwOzn6
       - model: use "Eleven v4" 
   }
 }

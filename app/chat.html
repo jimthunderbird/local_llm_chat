@@ -22170,10 +22170,8 @@ async function startCaseStudyAndOpenChat(button) {
  * concepts from Modules 01-05, translated into casual Cantonese characters,
  * then reads the Cantonese aloud with the configured Cantonese TTS model. */
 /* prompts/electrician_university.prompt task."天南地北话电工".improvement12:
- * Cantonese audio now uses the ElevenLabs voice from the server config; this
- * model is only the local fallback if ElevenLabs is unavailable. */
-const ELECTRICIAN_RADIO_TTS_MODEL =
-  "hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK-GGUF:Q6_K_H";
+ * Cantonese audio uses only the ElevenLabs voice from the server config;
+ * there is no local fallback voice. */
 const ELECTRICIAN_RADIO_TTS_LABEL = "ElevenLabs Eleven v4";
 // prompts/electrician_university.prompt task."天南地北话电工".improvement7:
 // translate with the cloud model and play another 10% faster than improvement6,
@@ -22934,7 +22932,6 @@ function fetchElectricianRadioTtsSegment(run, index) {
     body: JSON.stringify({
       text: run.segments[index],
       engine: "cantonese",
-      model: ELECTRICIAN_RADIO_TTS_MODEL,
       speed: ELECTRICIAN_RADIO_TTS_SPEED,
     }),
     signal: controller.signal,
