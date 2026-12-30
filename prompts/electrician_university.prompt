@@ -21,6 +21,11 @@ cantonese_tts_model: ollama local model hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-H
 
 tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university/tts/config.elevenlab.json
 
+task."天南地北话电工".improvement13 (completed) {
+  reference {task."天南地北话电工".improvement12}:
+  - slow down the tts speed by 10%
+}
+
 task."天南地北话电工".improvement12 (completed) {
   - reference {task."天南地北话电工"} {
     - update the cantonese tts to *only* use {tts_config_elevenlab}
