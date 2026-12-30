@@ -49,6 +49,13 @@ const userAgent =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+// The /kindle command needs a visible window for Amazon sign-in.  The
+// kindle_to_pdf CLI sets KINDLE_HEADLESS=1 to run the same driver without a
+// window once the shared profile is already signed in.
+const headless = /^(?:1|true|yes|on)$/i.test(
+  String(process.env.KINDLE_HEADLESS || "").trim()
+);
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function finish(payload) {
@@ -187,30 +194,33 @@ async function startChrome() {
   killProfileChrome();
   const port = await findFreePort();
   if (!port) throw new Error("Could not allocate a Chrome debugging port");
-  const child = spawn(
-    chromePath,
-    [
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-blink-features=AutomationControlled",
-      "--exclude-switches=enable-automation",
-      "--disable-infobars",
-      "--disable-notifications",
-      "--disable-popup-blocking",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
-      "--lang=en-US",
-      "--accept-lang=en-US,en",
-      `--user-agent=${userAgent}`,
-      "--window-size=1400,2000",
-      "--new-window",
-      "about:blank",
-    ],
-    { detached: true, stdio: "ignore" }
-  );
+  const chromeArgs = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profileDir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-blink-features=AutomationControlled",
+    "--exclude-switches=enable-automation",
+    "--disable-infobars",
+    "--disable-notifications",
+    "--disable-popup-blocking",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    "--lang=en-US",
+    "--accept-lang=en-US,en",
+    `--user-agent=${userAgent}`,
+    "--window-size=1400,2000",
+    "--new-window",
+  ];
+  if (headless) {
+    chromeArgs.push("--headless=new", "--hide-scrollbars");
+  }
+  chromeArgs.push("about:blank");
+  const child = spawn(chromePath, chromeArgs, {
+    detached: true,
+    stdio: "ignore",
+  });
   child.unref();
   for (let i = 0; i < 150; i += 1) {
     if (await cdpAlive(port)) break;

@@ -1,0 +1,8 @@
+task (completed) {
+  create cli script {directory_of_this_prompt}/../kindle_to_pdf.prompt <kindle_book_id> {
+    - use a headless chrome to open https://read.amazon.com/?asin=<kindle_book_id>
+    - for every single page, take a snapshot and save it to {directory_of_this_prompt}/kindle_to_pdf/book/<kindle_book_id>/snapshots/page_N.jpg
+    - merge all the jpg above into {directory_of_this_prompt}/kindle_to_pdf/book/<kindle_book_id>/pdf/<kindle_book_id>.pdf
+    - when running the cli script, display the percentage of progress, from 0% to 100%
+  }
+}
