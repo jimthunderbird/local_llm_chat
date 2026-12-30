@@ -1895,6 +1895,16 @@ def _electrician_radio_clean_title(value) -> str:
     return text.strip(" ，。！？、,.!?;:：")
 
 
+def electrician_radio_audio_cache_key(cantonese: str) -> str:
+    """Return the MD5 of the tutorial text used as its audio cache name.
+
+    prompts/electrician_university.prompt task."天南地北话电工".improvement14:
+    the recorded tutorial audio is stored under the MD5 of the tutorial
+    content, so loading the same tutorial again replays the cached clips.
+    """
+    return hashlib.md5(str(cantonese or "").encode("utf-8")).hexdigest()
+
+
 def _electrician_radio_fallback_title(cantonese: str, english: str = "") -> str:
     """Derive a heading title for tutorials saved before titles existed."""
     for source in (cantonese, english):
@@ -1960,6 +1970,7 @@ def load_electrician_radio_history() -> list[dict]:
                     or electrician_module_scope_label(module_start, module_end)
                 ).strip(),
                 "timestamp": timestamp,
+                "audio_cache_key": electrician_radio_audio_cache_key(cantonese),
             }
         )
     items.sort(key=lambda item: item["timestamp"], reverse=True)
@@ -2017,6 +2028,9 @@ def append_electrician_radio_history(
         "module_scope": str(module_scope or "").strip()
         or electrician_module_scope_label(first_module, last_module),
         "timestamp": timestamp,
+        "audio_cache_key": electrician_radio_audio_cache_key(
+            cantonese
+        ),
     }
     items = load_electrician_radio_history()
     items.insert(0, entry)
@@ -2357,6 +2371,7 @@ def start_electrician_cantonese_tutorial(
         "module_end": ELECTRICIAN_CANTONESE_MODULE_END,
         "module_scope": module_scope,
         "benchmark": chat.format_benchmark_line(benchmark),
+        "audio_cache_key": electrician_radio_audio_cache_key(cantonese),
     }
     try:
         history_entry = append_electrician_radio_history(

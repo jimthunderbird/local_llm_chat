@@ -22197,6 +22197,9 @@ let electricianRadioError = "";
 let electricianRadioBusy = false;
 let electricianRadioTtsGeneration = 0;
 let electricianRadioTtsRun = null;
+// improvement14: MD5 of the full tutorial text; the server stores each
+// sentence clip under this key so a reloaded tutorial plays cached audio.
+let electricianRadioAudioCacheKey = "";
 let electricianRadioHistoryItems = [];
 let electricianRadioHistorySelectedIds = new Set();
 let electricianRadioHistoryActiveId = "";
@@ -22453,6 +22456,7 @@ function showElectricianRadioHistoryEntry(entry) {
   electricianRadioTitle = String(entry.title || "").trim();
   electricianRadioText = String(entry.cantonese || "");
   electricianRadioEnglish = String(entry.english || "");
+  electricianRadioAudioCacheKey = String(entry.audio_cache_key || "");
   electricianRadioGlossary = Array.isArray(entry.glossary)
     ? entry.glossary
         .map((term) => ({
@@ -22904,6 +22908,7 @@ function closeElectricianRadioPanel() {
   electricianRadioBusy = false;
   electricianRadioHistoryActiveId = "";
   electricianRadioTitle = "";
+  electricianRadioAudioCacheKey = "";
   if (electricianRadioHistoryOpen) electricianRadioHistorySetOpen(false);
   if (electricianRadioPanelEl) electricianRadioPanelEl.hidden = true;
   if (electricianRadioButton) {
@@ -22935,6 +22940,9 @@ function fetchElectricianRadioTtsSegment(run, index) {
       text: run.segments[index],
       engine: "cantonese",
       speed: ELECTRICIAN_RADIO_TTS_SPEED,
+      ...(run.cacheKey
+        ? { cache_key: run.cacheKey, cache_index: index }
+        : {}),
     }),
     signal: controller.signal,
   })
@@ -23028,6 +23036,7 @@ async function startElectricianRadioSpeech() {
     controllers: new Set(),
     urls: new Map(),
     pending: new Map(),
+    cacheKey: electricianRadioAudioCacheKey,
   };
   electricianRadioTtsRun = run;
   electricianRadioSetStatus(
@@ -23111,6 +23120,7 @@ async function startElectricianRadioTutorial(button, options = {}) {
   electricianRadioTitle = "";
   electricianRadioText = "";
   electricianRadioEnglish = "";
+  electricianRadioAudioCacheKey = "";
   electricianRadioGlossary = [];
   electricianRadioMeta = "";
   electricianRadioError = "";
@@ -23171,6 +23181,9 @@ async function startElectricianRadioTutorial(button, options = {}) {
                 .filter((term) => term.english && term.cantonese);
             }
             if (data.english) electricianRadioEnglish = String(data.english);
+            if (data.audio_cache_key) {
+              electricianRadioAudioCacheKey = String(data.audio_cache_key);
+            }
             if (data.history_entry_id) {
               electricianRadioHistoryActiveId =
                 String(data.history_entry_id);

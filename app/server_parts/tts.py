@@ -12,6 +12,15 @@ from .core import SCRIPT_DIR
 # operating system's voice as a fast fallback (macOS `say`, Linux espeak).
 TTS_CACHE_DIR = SCRIPT_DIR / ".chat" / "tts_cache"
 
+# prompts/electrician_university.prompt task."天南地北话电工".improvement14:
+# each Cantonese tutorial keeps its synthesized sentence clips in this
+# dedicated cache. The browser sends the MD5 of the full tutorial text, so a
+# tutorial loaded again replays the recorded audio instead of calling the TTS
+# API. One file per sentence keeps the existing sentence highlighting intact.
+TUTORIAL_TTS_CACHE_DIR = (
+    SCRIPT_DIR / ".chat" / "electrician_university" / "tts" / "cache"
+)
+
 TTS_ENGINE = os.environ.get("TTS_ENGINE", "auto").strip().lower()
 
 TTS_PHONON_MODEL = os.environ.get(
@@ -178,6 +187,72 @@ def _tts_cache_path(
         f"\0{_tts_gain(gain):.3f}\0{text}".encode("utf-8")
     ).hexdigest()
     return TTS_CACHE_DIR / f"{digest}.wav"
+
+def _tutorial_tts_cache_path(
+    cache_key: str, cache_index: int, engine: str = ""
+) -> Path | None:
+    """Return the tutorial audio cache path for one sentence clip.
+
+    ``cache_key`` is the MD5 hex digest of the full tutorial text and
+    ``cache_index`` is the sentence position. Only the Cantonese tutorial
+    uses this cache; every other caller keeps the generic TTS cache.
+    """
+    if _tts_engine(engine) != "cantonese":
+        return None
+    key = str(cache_key or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return None
+    try:
+        index = int(cache_index)
+    except (TypeError, ValueError):
+        return None
+    if index < 0:
+        return None
+    return TUTORIAL_TTS_CACHE_DIR / f"{key}.{index}.wav"
+
+
+def _tutorial_cache_signature(
+    voice: str = "",
+    speed: float = 1.0,
+    gain: float = 1.0,
+    engine: str = "",
+    model: str = "",
+) -> str:
+    """Describe the synthesis settings that produced a cached clip."""
+    return "\0".join(
+        [
+            TTS_CANTONESE_CACHE_VERSION,
+            _tts_engine(engine),
+            _tts_model(model),
+            _engine_voice(_tts_engine(engine), voice),
+            f"{_tts_speed(speed):.3f}",
+            f"{_tts_gain(gain):.3f}",
+        ]
+    )
+
+
+def _tutorial_cache_matches(cache_path: Path, signature: str) -> bool:
+    """Return True when the clip and its settings sidecar still match."""
+    meta_path = cache_path.with_suffix(".json")
+    try:
+        if cache_path.stat().st_size <= 44:
+            return False
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+    return str(meta.get("signature") or "") == signature
+
+
+def _write_tutorial_cache_meta(cache_path: Path, signature: str) -> None:
+    """Record the synthesis settings next to a tutorial clip."""
+    meta_path = cache_path.with_suffix(".json")
+    try:
+        meta_path.write_text(
+            json.dumps({"signature": signature}) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+
 
 def _tts_key_lock(key: str) -> threading.Lock:
     with TTS_CACHE_LOCK:
@@ -847,6 +922,8 @@ def synthesize_speech(
     gain: float = 1.0,
     engine: str = "",
     model: str = "",
+    cache_key: str = "",
+    cache_index: int = -1,
 ) -> bytes:
     """Return a cached WAV for one article paragraph, synthesizing if needed."""
     text = " ".join(str(text or "").split())
@@ -864,10 +941,37 @@ def synthesize_speech(
 
     TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_path = _tts_cache_path(text, voice, speed, gain, engine, model)
-    with _tts_key_lock(cache_path.name):
+    tutorial_path = _tutorial_tts_cache_path(cache_key, cache_index, engine)
+    signature = _tutorial_cache_signature(voice, speed, gain, engine, model)
+    if tutorial_path is not None:
+        # improvement14: the tutorial audio is keyed by the MD5 of the whole
+        # tutorial text. A settings sidecar invalidates it after a voice or
+        # speed change instead of replaying stale audio.
+        TUTORIAL_TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if _tutorial_cache_matches(tutorial_path, signature):
+            try:
+                cached = tutorial_path.read_bytes()
+                if len(cached) > 44:
+                    return cached
+            except OSError:
+                pass
+    with _tts_key_lock(str(tutorial_path or cache_path)):
+        if tutorial_path is not None and _tutorial_cache_matches(
+            tutorial_path, signature
+        ):
+            try:
+                return tutorial_path.read_bytes()
+            except OSError:
+                pass
         try:
             cached = cache_path.read_bytes()
             if len(cached) > 44:
+                if tutorial_path is not None:
+                    try:
+                        tutorial_path.write_bytes(cached)
+                        _write_tutorial_cache_meta(tutorial_path, signature)
+                    except OSError:
+                        pass
                 return cached
         except OSError:
             pass
@@ -882,6 +986,12 @@ def synthesize_speech(
             if not temp_path.exists() or temp_path.stat().st_size <= 44:
                 raise RuntimeError("The text-to-speech engine produced no audio")
             os.replace(temp_path, cache_path)
+            if tutorial_path is not None:
+                try:
+                    tutorial_path.write_bytes(cache_path.read_bytes())
+                    _write_tutorial_cache_meta(tutorial_path, signature)
+                except OSError:
+                    pass
             return cache_path.read_bytes()
         finally:
             try:

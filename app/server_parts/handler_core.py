@@ -2474,6 +2474,15 @@ class HandlerCoreMixin:
                 self._send_error_json("Invalid text-to-speech engine", 400)
                 return
             model = str(payload.get("model") or "").strip()
+            # prompts/electrician_university.prompt improvement14: the
+            # Cantonese tutorial sends the MD5 of its full text plus the
+            # sentence index so its clips replay from the tutorial cache.
+            cache_key = str(payload.get("cache_key") or "").strip()
+            cache_index = payload.get("cache_index")
+            try:
+                cache_index = int(cache_index)
+            except (TypeError, ValueError):
+                cache_index = -1
             try:
                 self._send_wav(
                     synthesize_speech(
@@ -2483,6 +2492,8 @@ class HandlerCoreMixin:
                         gain=gain,
                         engine=engine,
                         model=model,
+                        cache_key=cache_key,
+                        cache_index=cache_index,
                     )
                 )
             except ValueError as exc:
