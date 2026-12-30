@@ -1134,50 +1134,36 @@ def synthesize_speech(
     engine = _tts_engine(engine)
     model = _tts_model(model)
 
-    TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = _tts_cache_path(text, voice, speed, gain, engine, model)
     tutorial_path = _tutorial_tts_cache_path(cache_key, cache_index, engine)
     signature = _tutorial_cache_signature(voice, speed, gain, engine, model)
     if tutorial_path is not None:
-        # improvement14: the tutorial audio is keyed by the MD5 of the whole
-        # tutorial text. A settings sidecar invalidates it after a voice or
-        # speed change instead of replaying stale audio.
+        # improvement14 and task."天南地北话电工".bug.cache: Cantonese tutorial
+        # sentence clips belong to tts_voice_recording_cache and must never
+        # touch the generic .chat/tts_cache. The clip is keyed by the MD5 of
+        # the whole tutorial text; a settings sidecar invalidates it after a
+        # voice or speed change instead of replaying stale audio.
         TUTORIAL_TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        if _tutorial_cache_matches(tutorial_path, signature):
+        cache_path = tutorial_path
+    else:
+        TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache_path = _tts_cache_path(text, voice, speed, gain, engine, model)
+    with _tts_key_lock(str(cache_path)):
+        if tutorial_path is not None and _tutorial_cache_matches(
+            tutorial_path, signature
+        ):
             try:
                 cached = tutorial_path.read_bytes()
                 if len(cached) > 44:
                     return cached
             except OSError:
                 pass
-    with _tts_key_lock(str(tutorial_path or cache_path)):
-        if tutorial_path is not None and _tutorial_cache_matches(
-            tutorial_path, signature
-        ):
+        elif tutorial_path is None:
             try:
-                return tutorial_path.read_bytes()
+                cached = cache_path.read_bytes()
+                if len(cached) > 44:
+                    return cached
             except OSError:
                 pass
-        try:
-            cached = cache_path.read_bytes()
-            if len(cached) > 44:
-                if tutorial_path is not None:
-                    try:
-                        tutorial_path.write_bytes(cached)
-                        _write_tutorial_cache_meta(tutorial_path, signature)
-                        if cache_total > 0:
-                            _write_tutorial_parts_manifest(
-                                cache_key, cache_total, signature
-                            )
-                            if cache_index == cache_total - 1:
-                                _assemble_tutorial_recording(
-                                    cache_key, cache_total, signature
-                                )
-                    except OSError:
-                        pass
-                return cached
-        except OSError:
-            pass
 
         temp_path = cache_path.with_name(
             f".{cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp.wav"
@@ -1190,19 +1176,15 @@ def synthesize_speech(
                 raise RuntimeError("The text-to-speech engine produced no audio")
             os.replace(temp_path, cache_path)
             if tutorial_path is not None:
-                try:
-                    tutorial_path.write_bytes(cache_path.read_bytes())
-                    _write_tutorial_cache_meta(tutorial_path, signature)
-                    if cache_total > 0:
-                        _write_tutorial_parts_manifest(
+                _write_tutorial_cache_meta(tutorial_path, signature)
+                if cache_total > 0:
+                    _write_tutorial_parts_manifest(
+                        cache_key, cache_total, signature
+                    )
+                    if cache_index == cache_total - 1:
+                        _assemble_tutorial_recording(
                             cache_key, cache_total, signature
                         )
-                        if cache_index == cache_total - 1:
-                            _assemble_tutorial_recording(
-                                cache_key, cache_total, signature
-                            )
-                except OSError:
-                    pass
             return cache_path.read_bytes()
         finally:
             try:

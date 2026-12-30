@@ -23,8 +23,12 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task."天南地北话电工".bug.cache (completed) {
+  PLEASE, the tts voice recording cache is {tts_voice_recording_cache}, not {.chat/tts_cache}!
+}
+
 task."天南地北话电工".improvement14 (completed) {
-  reference {task."天南地北话电工":
+  reference {task."天南地北话电工"}:
   - after finish reading each tutorial, record the audio and save it to {tts_voice_recording_cache}, the audo's name should be md5 of the tutorial content
   - next time when we load the tutorial again, it should play the cached audio instead of calling the tts api again
 }
