@@ -1,3 +1,26 @@
+task.refactor (completed) {
+  for the script {directory_of_this_prompt}/../kindle_to_pdf.py:
+
+  - reset the book to page one by doing the following:
+
+  - keep doing the following until it breaks out {
+    - hover on the page
+    if there is a left arrow on the page {
+      click on it
+    } else {
+      break out and mark the page as {starting_page}
+    }
+  }
+
+  - loop: starting from {starting_page}
+    - take a snapshot and save it as {directory_of_this_prompt}/../kindle_to_pdf/book/<kindle_book_id>/snapshot/page_{page_number}.jpg
+    - hover on the page:
+      - if there is right arrow, click on it, continue the loop
+      - if there is no right arrow, break out of the loop
+
+  - merge all snapshots into {directory_of_this_prompt}/../kindle_to_pdf/book/<kindle_book_id>/pdf/<kindle_book_id>.pdf
+}
+
 task (completed) {
   for the script {directory_of_this_prompt}/../kindle_to_pdf.py:
   - it must make sure the headless chrome starts the book at page 1 of the book
@@ -7,9 +30,9 @@ task (completed) {
 
 task (completed) {
   - the target book directory should not be:
-    prompts/kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
-    instead, it should be:
-    kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+  prompts/kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+  instead, it should be:
+  kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
 
   - we should find a way to detect the last page of the kindle
 }
@@ -18,7 +41,7 @@ task (completed) {
   create cli script {directory_of_this_prompt}/../kindle_to_pdf.py <kindle_book_id> {
     - use a headless chrome to open https://read.amazon.com/?asin=<kindle_book_id>
     - for every single page, take a snapshot and save it to {directory_of_this_prompt}/kindle_to_pdf/book/<kindle_book_id>/snapshots/page_N.jpg
-    - merge all the jpg above into {directory_of_this_prompt}/kindle_to_pdf/book/<kindle_book_id>/pdf/<kindle_book_id>.pdf
+    - merge all the jpg above into {directory_of_this_prompt}/../kindle_to_pdf/book/<kindle_book_id>/pdf/<kindle_book_id>.pdf
     - when running the cli script, display the percentage of progress, from 0% to 100%
   }
 }

@@ -395,6 +395,25 @@ const PAGE_STATE_EXPRESSION = `(() => {
       text.slice(0, 5000)
     )
   );
+  // Amazon hides the page-turn chevrons at the first and last page.  They
+  // only appear while the pointer is over the page, so callers hover first
+  // and then use these flags as the authoritative page boundary signal.
+  const pageTurnArea = (selector) => {
+    const element = document.querySelector(selector);
+    if (!element) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) return false;
+    if (typeof element.checkVisibility === "function") {
+      return element.checkVisibility({
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+      });
+    }
+    const style = getComputedStyle(element);
+    return style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number(style.opacity || 1) > 0;
+  };
   return {
     url: location.href,
     title: document.title,
@@ -406,6 +425,37 @@ const PAGE_STATE_EXPRESSION = `(() => {
     total: footerMatch ? numberOf(footerMatch[2]) : null,
     displayed_percent: footerMatch ? numberOf(footerMatch[3]) : null,
     end_of_book: endOfBook,
+    has_previous: pageTurnArea(".kr-chevron-container-left"),
+    has_next: pageTurnArea(".kr-chevron-container-right"),
+  };
+})()`;
+
+const PAGE_ARROW_EXPRESSION = `(() => {
+  const locate = (selector) => {
+    const element = document.querySelector(selector);
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 4 || rect.height < 4) return null;
+    if (typeof element.checkVisibility === "function") {
+      if (!element.checkVisibility({
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+      })) return null;
+    } else {
+      const style = getComputedStyle(element);
+      if (style.display === "none" || style.visibility === "hidden") return null;
+      if (Number(style.opacity || 1) <= 0) return null;
+    }
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      width: rect.width,
+      height: rect.height,
+    };
+  };
+  return {
+    previous: locate(".kr-chevron-container-left"),
+    next: locate(".kr-chevron-container-right"),
   };
 })()`;
 
@@ -438,6 +488,9 @@ const CLIP_EXPRESSION = `(() => {
 })()`;
 
 async function capturePage(send) {
+  // Move the pointer away from the page-turn chevrons so hover-only arrows
+  // never end up inside the saved snapshot.
+  await unhoverPage(send);
   const clip = await evaluate(send, CLIP_EXPRESSION);
   const payload = {
     format: "png",
@@ -536,21 +589,97 @@ async function dispatchArrow(send, key) {
   });
 }
 
+async function dispatchMouse(send, type, x, y, pressed = false) {
+  await send("Input.dispatchMouseEvent", {
+    type,
+    x: Math.round(x),
+    y: Math.round(y),
+    button: type === "mouseMoved" ? "none" : "left",
+    buttons: pressed ? 1 : 0,
+    clickCount: type === "mouseMoved" ? 0 : 1,
+  });
+}
+
+async function hoverPage(send) {
+  const clip = await evaluate(send, CLIP_EXPRESSION);
+  await dispatchMouse(
+    send,
+    "mouseMoved",
+    clip.x + clip.width / 2,
+    clip.y + clip.height / 2
+  );
+  await sleep(250);
+}
+
+async function unhoverPage(send) {
+  await dispatchMouse(send, "mouseMoved", 1, 1);
+  await sleep(200);
+}
+
+async function readPageArrows(send) {
+  // Kindle only reveals the chevrons while the pointer is over the page, so
+  // hover first and read the live rectangles used for a trusted mouse click.
+  await hoverPage(send);
+  return (
+    (await evaluate(send, PAGE_ARROW_EXPRESSION)) || {
+      previous: null,
+      next: null,
+    }
+  );
+}
+
+async function clickPageArrow(send, arrow) {
+  await dispatchMouse(send, "mouseMoved", arrow.x, arrow.y);
+  await sleep(150);
+  await dispatchMouse(send, "mousePressed", arrow.x, arrow.y, true);
+  await sleep(60);
+  await dispatchMouse(send, "mouseReleased", arrow.x, arrow.y);
+}
+
 async function pressArrow(
   send,
   key,
   settleMs = 2600,
   expectedLocation = null
 ) {
-  await dispatchArrow(send, key);
+  const side = key === "ArrowRight" ? "next" : "previous";
+  const before = await evaluate(send, PAGE_STATE_EXPRESSION);
+  const beforeKey = pageStateKey(before);
+  const arrows = await readPageArrows(send);
+  let usedArrow = false;
+
+  if (arrows[side]) {
+    await clickPageArrow(send, arrows[side]);
+    usedArrow = true;
+  } else if (!arrows.previous && !arrows.next) {
+    // The chevron areas are missing altogether (an older reader build or a
+    // scrolling-mode book). Keep the trusted key fallback for that case.
+    await dispatchArrow(send, key);
+  } else {
+    // The opposite chevron is present but this direction's chevron is not:
+    // the reader is on the first or last page of the book.
+    return {
+      state: await settlePage(send),
+      turned: false,
+      used_arrow: false,
+      at_boundary: true,
+    };
+  }
+
   if (expectedLocation === null || expectedLocation === undefined) {
     await sleep(settleMs);
-    return null;
+    const state = await settlePage(send);
+    return {
+      state,
+      turned: pageStateKey(state) !== beforeKey,
+      used_arrow: usedArrow,
+      at_boundary: false,
+    };
   }
 
   // A fixed sleep can capture the old page or skip past a page if Chrome is
   // slow. Instead wait until the footer reports that the page actually
-  // advanced, then wait for rendering to settle. If a key event was dropped,
+  // advanced, then wait for rendering to settle. If a click was dropped,
   // retry the same turn once before giving up.
   let state = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -559,7 +688,12 @@ async function pressArrow(
       state = await evaluate(send, PAGE_STATE_EXPRESSION);
       if (readerAtEnd(state)) {
         await sleep(350);
-        return await settlePage(send);
+        return {
+          state: await settlePage(send),
+          turned: true,
+          used_arrow: usedArrow,
+          at_boundary: false,
+        };
       }
       if (state.location !== null && state.location !== undefined) {
         const advanced =
@@ -572,16 +706,33 @@ async function pressArrow(
             : Number(state.location) > Number(expectedLocation);
         if (advanced || wrapped) {
           await sleep(500);
-          return await settlePage(send);
+          return {
+            state: await settlePage(send),
+            turned: true,
+            used_arrow: usedArrow,
+            at_boundary: false,
+          };
         }
       }
       await sleep(250);
     }
     if (state && readerAtEnd(state)) break;
-    await dispatchArrow(send, key);
+    if (usedArrow) {
+      const retryArrows = await readPageArrows(send);
+      if (!retryArrows[side]) break;
+      await clickPageArrow(send, retryArrows[side]);
+    } else {
+      await dispatchArrow(send, key);
+    }
   }
   await sleep(500);
-  return await settlePage(send);
+  state = await settlePage(send);
+  return {
+    state,
+    turned: pageStateKey(state) !== beforeKey,
+    used_arrow: usedArrow,
+    at_boundary: false,
+  };
 }
 
 async function turnPages(send, count) {
@@ -653,32 +804,25 @@ async function goToBeginning(send) {
   await sleep(800);
 
   // The first TOC entry is usually page 1, but Kindle sometimes lands a few
-  // pages later. Walk backwards until a page turn no longer moves the reader,
-  // which proves we are at the true first page. This also handles books whose
-  // cover is not listed in the table of contents.
+  // pages later. Hover the page and keep clicking its left chevron; when the
+  // chevron disappears the reader is at the true first page. This also
+  // handles books whose cover is not listed in the table of contents.
   let state = await settlePage(send);
   let atStart = false;
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
     if (state.location !== null && Number(state.location) <= 1) {
       atStart = true;
       break;
     }
-    const beforeKey = pageStateKey(state);
-    const beforeLocation = state.location;
-    await pressArrow(send, "ArrowLeft", 1600);
-    const next = await settlePage(send);
-    const movedBack =
-      beforeLocation !== null && next.location !== null
-        ? Number(next.location) < Number(beforeLocation)
-        : pageStateKey(next) !== beforeKey;
-    if (!movedBack) {
+    const outcome = await pressArrow(send, "ArrowLeft", 1600);
+    state = outcome.state;
+    if (!outcome.turned) {
       atStart = true;
-      state = next;
       break;
     }
-    state = next;
   }
   await sleep(500);
+  await hoverPage(send);
   return { state: await settlePage(send), at_start: atStart };
 }
 
@@ -766,6 +910,8 @@ async function main() {
         displayed_percent: pageState.displayed_percent,
         footer: pageState.footer,
         end_of_book: pageState.end_of_book,
+        has_previous: pageState.has_previous,
+        has_next: pageState.has_next,
         start_location: pageState.location,
         start_total: pageState.total,
         at_start: begun.at_start,
@@ -796,6 +942,8 @@ async function main() {
     return;
   }
 
+  let turned = true;
+  let usedArrow = false;
   if (steps) {
     await turnPages(send, steps);
     pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
@@ -805,13 +953,15 @@ async function main() {
     }
   } else if (direction === "next" || direction === "previous") {
     const before = await evaluate(send, PAGE_STATE_EXPRESSION);
-    pageState =
-      (await pressArrow(
-        send,
-        direction === "next" ? "ArrowRight" : "ArrowLeft",
-        2600,
-        before.location
-      )) || (await evaluate(send, PAGE_STATE_EXPRESSION));
+    const outcome = await pressArrow(
+      send,
+      direction === "next" ? "ArrowRight" : "ArrowLeft",
+      2600,
+      before.location
+    );
+    pageState = outcome.state;
+    turned = outcome.turned;
+    usedArrow = outcome.used_arrow;
     if (pageState.login && !pageState.reader) {
       finish({ ok: true, status: "login_required", url: pageState.url });
       return;
@@ -834,6 +984,10 @@ async function main() {
       total: pageState.total,
       displayed_percent: pageState.displayed_percent,
       end_of_book: pageState.end_of_book,
+      has_previous: pageState.has_previous,
+      has_next: pageState.has_next,
+      turned,
+      used_arrow: usedArrow,
     });
     return;
   }
@@ -858,6 +1012,10 @@ async function main() {
     total: pageState.total,
     displayed_percent: pageState.displayed_percent,
     end_of_book: pageState.end_of_book,
+    has_previous: pageState.has_previous,
+    has_next: pageState.has_next,
+    turned,
+    used_arrow: usedArrow,
   });
 }
 

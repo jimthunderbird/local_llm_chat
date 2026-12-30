@@ -9,23 +9,23 @@ Usage:
 The CLI drives the same headless Chrome reader used by the /kindle command.
 Every visible page is captured to::
 
-    kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+    kindle_to_pdf/book/<ASIN>/snapshot/page_N.jpg
 
 and all snapshots are merged into::
 
     kindle_to_pdf/book/<ASIN>/pdf/<ASIN>.pdf
 
 The walk always starts at the book's first page.  The driver opens the
-first table-of-contents entry and then turns left until the reader no longer
-moves, so the first snapshot is page 1 even when the book has an unlisted
-cover.  Each following snapshot waits for the footer to report a real page
-advance and for rendering to settle, so captures never duplicate or skip a
-page.  The end of the book is detected from the reader's live
-"Location N of M · P%" footer (returned as DOM text by the Chrome driver),
-with OCR of the screenshot as a fallback.  Only a true 100% / final-location
-footer or the reader's end-of-book screen stops the walk, so the last
-snapshot is the book's actual ending page rather than an early 99% stop or a
-trailing end-of-book/duplicate screen.
+first table-of-contents entry, hovers the page, and then keeps clicking the
+reader's left chevron until that chevron disappears, so the first snapshot is
+page 1 even when the book has an unlisted cover.  It then hovers and clicks
+the right chevron for each following page; when the right chevron is gone the
+book is finished.  A missing chevron is the primary first/last-page signal,
+with the reader's live "Location N of M · P%" footer (returned as DOM text by
+the Chrome driver) and OCR of the screenshot as fallbacks.  Each snapshot
+waits for a real page advance and for rendering to settle, so captures never
+duplicate or skip a page, and the pointer is moved away from the page before
+the screenshot so hover-only arrows never appear in the PDF.
 
 Progress is printed as a percentage while the book is being captured.  The
 Amazon sign-in cookies live in the shared Kindle Chrome profile
@@ -70,6 +70,8 @@ END_OF_BOOK_RE = re.compile(
 NODE_TIMEOUT = 300
 OCR_TIMEOUT = 180
 MAX_PAGES_DEFAULT = 5000
+SNAPSHOT_DIRNAME = "snapshot"
+LEGACY_SNAPSHOT_DIRNAME = "snapshots"
 PAGE_WIDTH = 612.0
 PAGE_HEIGHT = 792.0
 
@@ -426,11 +428,33 @@ def report(percent: float, page: int) -> None:
     print("\r" + line, end="", flush=True)
 
 
+def snapshot_dir(asin: str) -> Path:
+    return BOOK_ROOT / asin / SNAPSHOT_DIRNAME
+
+
+def existing_snapshot_dir(asin: str) -> Path:
+    """Prefer the current snapshot directory, but keep old captures readable."""
+    preferred = snapshot_dir(asin)
+    if any(preferred.glob("page_*.jpg")):
+        return preferred
+    legacy = BOOK_ROOT / asin / LEGACY_SNAPSHOT_DIRNAME
+    if any(legacy.glob("page_*.jpg")):
+        return legacy
+    return preferred
+
+
+def snapshot_images(snapshots: Path) -> list[Path]:
+    return sorted(
+        snapshots.glob("page_*.jpg"),
+        key=lambda path: int(re.search(r"(\d+)", path.stem).group(1)),
+    )
+
+
 def capture_book(
     asin: str, max_pages: int, headed: bool
 ) -> tuple[Path, Path]:
     book_dir = BOOK_ROOT / asin
-    snapshots = book_dir / "snapshots"
+    snapshots = snapshot_dir(asin)
     pdf_path = book_dir / "pdf" / f"{asin}.pdf"
     snapshots.mkdir(parents=True, exist_ok=True)
     for old in snapshots.glob("page_*.jpg"):
@@ -453,11 +477,14 @@ def capture_book(
             )
         start = reader_location(navigation)
         start_location = start["location"] if start else None
-        # The driver walks backwards until a page turn no longer moves the
-        # reader. Accept location 1 (or an unknown footer) as the first page;
-        # retry once if Kindle reported that it was still further in the book.
-        if navigation.get("at_start") is not False and (
-            start_location is None or start_location <= 1
+        # The driver hovers and clicks the left chevron until it disappears.
+        # Trust that boundary signal even if the footer's location is unusual;
+        # accept location 1 (or an unknown footer) as a fallback. Retry once if
+        # Kindle reported that it was still further in the book.
+        if (
+            navigation.get("at_start") is True
+            or start_location is None
+            or start_location <= 1
         ):
             break
         if attempt == 0:
@@ -504,6 +531,17 @@ def capture_book(
         try:
             digest = hashlib.sha256(png.read_bytes()).hexdigest()
             location, text = page_location(result, png)
+
+            if page > 0 and result.get("turned") is False:
+                # The driver could not find or click a right chevron: this is
+                # the book's final page, and the previous snapshot was the
+                # last real page.
+                print(
+                    "\rStopped: the right page arrow is gone; last page "
+                    f"after page {page}." + " " * 20,
+                    flush=True,
+                )
+                break
 
             if page > 0:
                 # A page turn that does not advance means the reader is on
@@ -579,16 +617,24 @@ def capture_book(
                     flush=True,
                 )
                 break
+            if (
+                result.get("used_arrow")
+                and result.get("has_next") is False
+            ):
+                # The right chevron disappeared after this page was saved, so
+                # this snapshot is the book's true final page.
+                print(
+                    "\rStopped: the last page was captured." + " " * 20,
+                    flush=True,
+                )
+                break
         finally:
             png.unlink(missing_ok=True)
 
     if page == 0:
         raise KindleToPdfError("No Kindle pages were captured")
 
-    images = sorted(
-        snapshots.glob("page_*.jpg"),
-        key=lambda path: int(re.search(r"(\d+)", path.stem).group(1)),
-    )
+    images = snapshot_images(snapshots)
     print("\rMerging %d snapshots into %s..." % (len(images), pdf_path), flush=True)
     write_pdf(images, pdf_path)
     report(100.0, page)
@@ -622,11 +668,8 @@ def main() -> int:
     try:
         asin = normalize_asin(args.book_id)
         if args.merge_only:
-            snapshots = BOOK_ROOT / asin / "snapshots"
-            images = sorted(
-                snapshots.glob("page_*.jpg"),
-                key=lambda path: int(re.search(r"(\d+)", path.stem).group(1)),
-            )
+            snapshots = existing_snapshot_dir(asin)
+            images = snapshot_images(snapshots)
             if not images:
                 raise KindleToPdfError(f"No snapshots found in {snapshots}")
             pdf_path = BOOK_ROOT / asin / "pdf" / f"{asin}.pdf"
