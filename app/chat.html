@@ -22197,8 +22197,9 @@ let electricianRadioError = "";
 let electricianRadioBusy = false;
 let electricianRadioTtsGeneration = 0;
 let electricianRadioTtsRun = null;
-// improvement14: MD5 of the full tutorial text; the server stores each
-// sentence clip under this key so a reloaded tutorial plays cached audio.
+// improvement14: MD5 of the full tutorial text. The server saves the
+// finished audio as <md5>.wav, so a reloaded tutorial plays that recording
+// without any TTS requests; sentence clips drive the first-read highlighting.
 let electricianRadioAudioCacheKey = "";
 let electricianRadioHistoryItems = [];
 let electricianRadioHistorySelectedIds = new Set();
@@ -22881,6 +22882,10 @@ function stopElectricianRadioSpeech() {
   run.cancelled = true;
   for (const controller of run.controllers) controller.abort();
   run.controllers.clear();
+  if (run.audio && run.onTimeUpdate) {
+    run.audio.removeEventListener("timeupdate", run.onTimeUpdate);
+    run.onTimeUpdate = null;
+  }
   if (run.audioResolve) {
     run.audioResolve();
     run.audioResolve = null;
@@ -22891,6 +22896,10 @@ function stopElectricianRadioSpeech() {
     run.audio.pause();
     run.audio.removeAttribute("src");
     run.audio.load();
+  }
+  if (run.recordingUrl) {
+    URL.revokeObjectURL(run.recordingUrl);
+    run.recordingUrl = null;
   }
   for (const url of run.urls.values()) URL.revokeObjectURL(url);
   run.urls.clear();
@@ -22941,7 +22950,11 @@ function fetchElectricianRadioTtsSegment(run, index) {
       engine: "cantonese",
       speed: ELECTRICIAN_RADIO_TTS_SPEED,
       ...(run.cacheKey
-        ? { cache_key: run.cacheKey, cache_index: index }
+        ? {
+            cache_key: run.cacheKey,
+            cache_index: index,
+            cache_total: run.segments.length,
+          }
         : {}),
     }),
     signal: controller.signal,
@@ -22981,6 +22994,85 @@ function prefetchElectricianRadioTtsSegment(run, index) {
   if (run.cancelled || index < 0 || index >= run.segments.length) return;
   if (run.urls.has(index) || run.pending.has(index)) return;
   fetchElectricianRadioTtsSegment(run, index).catch(() => {});
+}
+
+async function fetchElectricianRadioRecording(run) {
+  // improvement14: the server saves the finished tutorial as one WAV named
+  // after the MD5 of its text. When that recording exists, play it directly
+  // and skip every per-sentence TTS request on this visit.
+  if (!run.cacheKey) return null;
+  const controller = new AbortController();
+  run.controllers.add(controller);
+  try {
+    const response = await fetch("/api/tts_recording", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cache_key: run.cacheKey,
+        engine: "cantonese",
+        speed: ELECTRICIAN_RADIO_TTS_SPEED,
+      }),
+      signal: controller.signal,
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const header = response.headers.get("X-Tutorial-Offsets") || "";
+    const offsets = header
+      .split(",")
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value) && value >= 0);
+    const blob = await response.blob();
+    if (run.cancelled) throw new DOMException("Cancelled", "AbortError");
+    return { url: URL.createObjectURL(blob), offsets };
+  } finally {
+    run.controllers.delete(controller);
+  }
+}
+
+function playElectricianRadioRecording(run, recording) {
+  return new Promise((resolve, reject) => {
+    const audio = run.audio || new Audio();
+    run.audio = audio;
+    run.audioStarted = true;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.src = recording.url;
+    run.audioResolve = resolve;
+    run.recordingUrl = recording.url;
+    const offsets = recording.offsets || [];
+    const onTimeUpdate = () => {
+      if (run.cancelled || !offsets.length) return;
+      const position = audio.currentTime * 1000;
+      let index = offsets.findIndex((end) => position < end);
+      if (index < 0) index = offsets.length - 1;
+      if (index !== electricianRadioReadingSentence) {
+        electricianRadioSetReadingSentence(index, true);
+      }
+    };
+    run.onTimeUpdate = onTimeUpdate;
+    audio.addEventListener("timeupdate", onTimeUpdate);
+    audio.onended = () => {
+      run.audioResolve = null;
+      electricianRadioSyncPauseButton();
+      resolve();
+    };
+    audio.onerror = () => {
+      run.audioResolve = null;
+      electricianRadioSyncPauseButton();
+      reject(new Error("Could not play the cached Cantonese audio."));
+    };
+    const playback = audio.play();
+    if (playback?.catch) {
+      playback.catch((error) => {
+        run.audioResolve = null;
+        reject(error);
+      });
+    }
+    electricianRadioSyncPlayButton();
+  });
 }
 
 function playElectricianRadioTtsSegment(run, url) {
@@ -23033,6 +23125,8 @@ async function startElectricianRadioSpeech() {
     audioStarted: false,
     audio: null,
     audioResolve: null,
+    onTimeUpdate: null,
+    recordingUrl: null,
     controllers: new Set(),
     urls: new Map(),
     pending: new Map(),
@@ -23043,6 +23137,59 @@ async function startElectricianRadioSpeech() {
     `Preparing Cantonese audio with ${ELECTRICIAN_RADIO_TTS_LABEL}…`
   );
   electricianRadioSyncPlayButton();
+  let recording = null;
+  if (run.cacheKey) {
+    try {
+      recording = await fetchElectricianRadioRecording(run);
+    } catch (error) {
+      if (error?.name === "AbortError" || run.cancelled) return;
+    }
+  }
+  if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+  if (recording) {
+    try {
+      electricianRadioSetStatus("Playing the cached tutorial recording…");
+      await playElectricianRadioRecording(run, recording);
+      if (run.cancelled || generation !== electricianRadioTtsGeneration) return;
+      electricianRadioSetReadingSentence(-1);
+      electricianRadioSetStatus(
+        "Finished reading the cached Cantonese tutorial."
+      );
+    } catch (error) {
+      if (
+        run.cancelled
+        || error?.name === "AbortError"
+        || generation !== electricianRadioTtsGeneration
+      ) return;
+      electricianRadioSetStatus(
+        `Could not play the cached tutorial audio: ${error?.message || error}`,
+        true
+      );
+    } finally {
+      if (electricianRadioTtsRun === run) {
+        if (run.audio && run.onTimeUpdate) {
+          run.audio.removeEventListener("timeupdate", run.onTimeUpdate);
+          run.onTimeUpdate = null;
+        }
+        electricianRadioTtsRun = null;
+        run.cancelled = true;
+        electricianRadioSetReadingSentence(-1);
+        if (run.audioResolve) {
+          run.audioResolve();
+          run.audioResolve = null;
+        }
+        for (const url of run.urls.values()) URL.revokeObjectURL(url);
+        run.urls.clear();
+        if (run.recordingUrl) {
+          URL.revokeObjectURL(run.recordingUrl);
+          run.recordingUrl = null;
+        }
+        URL.revokeObjectURL(recording.url);
+        electricianRadioSyncPlayButton();
+      }
+    }
+    return;
+  }
   for (let ahead = 0; ahead < ELECTRICIAN_RADIO_TTS_PREFETCH; ahead += 1) {
     prefetchElectricianRadioTtsSegment(run, ahead);
   }
@@ -23078,6 +23225,10 @@ async function startElectricianRadioSpeech() {
     if (electricianRadioTtsRun === run) {
       electricianRadioTtsRun = null;
       run.cancelled = true;
+      if (run.audio && run.onTimeUpdate) {
+        run.audio.removeEventListener("timeupdate", run.onTimeUpdate);
+        run.onTimeUpdate = null;
+      }
       electricianRadioSetReadingSentence(-1);
       if (run.audioResolve) {
         run.audioResolve();

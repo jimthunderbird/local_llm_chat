@@ -13,12 +13,17 @@ from .core import SCRIPT_DIR
 TTS_CACHE_DIR = SCRIPT_DIR / ".chat" / "tts_cache"
 
 # prompts/electrician_university.prompt task."天南地北话电工".improvement14:
-# each Cantonese tutorial keeps its synthesized sentence clips in this
-# dedicated cache. The browser sends the MD5 of the full tutorial text, so a
-# tutorial loaded again replays the recorded audio instead of calling the TTS
-# API. One file per sentence keeps the existing sentence highlighting intact.
-TUTORIAL_TTS_CACHE_DIR = (
-    SCRIPT_DIR / ".chat" / "electrician_university" / "tts" / "cache"
+# each Cantonese tutorial records its audio in the prompt's
+# tts_voice_recording_cache. The complete recording is stored under the MD5
+# of the tutorial text (<md5>.wav), so loading the same tutorial again replays
+# that recording without calling the TTS API. Sentence-sized clips in the same
+# directory provide the first, streaming playback and the sentence
+# highlighting; a finished recording is assembled from them.
+TUTORIAL_TTS_CACHE_DIR = Path(
+    os.environ.get(
+        "TTS_TUTORIAL_CACHE_DIR",
+        str(SCRIPT_DIR / ".chat" / "electrician_university" / "tts" / "cache"),
+    )
 )
 
 TTS_ENGINE = os.environ.get("TTS_ENGINE", "auto").strip().lower()
@@ -219,14 +224,28 @@ def _tutorial_cache_signature(
     model: str = "",
 ) -> str:
     """Describe the synthesis settings that produced a cached clip."""
+    engine = _tts_engine(engine)
+    voice_signature = (
+        "\0".join(
+            [
+                TTS_CANTONESE_VOICE,
+                TTS_CANTONESE_ENGLISH_VOICE,
+                TTS_CANTONESE_PITCH,
+                _elevenlabs_config_signature(),
+            ]
+        )
+        if engine == "cantonese"
+        else ""
+    )
     return "\0".join(
         [
             TTS_CANTONESE_CACHE_VERSION,
-            _tts_engine(engine),
+            engine,
             _tts_model(model),
-            _engine_voice(_tts_engine(engine), voice),
+            _engine_voice(engine, voice),
             f"{_tts_speed(speed):.3f}",
             f"{_tts_gain(gain):.3f}",
+            voice_signature,
         ]
     )
 
@@ -252,6 +271,181 @@ def _write_tutorial_cache_meta(cache_path: Path, signature: str) -> None:
         )
     except OSError:
         pass
+
+
+def _tutorial_recording_paths(cache_key: str) -> tuple[Path, Path] | None:
+    """Return the complete tutorial recording and its metadata paths."""
+    key = str(cache_key or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", key):
+        return None
+    return (
+        TUTORIAL_TTS_CACHE_DIR / f"{key}.wav",
+        TUTORIAL_TTS_CACHE_DIR / f"{key}.json",
+    )
+
+
+def _tutorial_parts_manifest_path(cache_key: str) -> Path | None:
+    """Return the manifest that records how many sentence clips exist."""
+    paths = _tutorial_recording_paths(cache_key)
+    if paths is None:
+        return None
+    return paths[1].with_name(paths[1].stem + ".parts.json")
+
+
+def _read_tutorial_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_tutorial_json(path: Path, payload: dict) -> None:
+    temporary = path.with_name(
+        f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    )
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        os.replace(temporary, path)
+    except OSError:
+        pass
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def _write_tutorial_parts_manifest(
+    cache_key: str, total: int, signature: str
+) -> None:
+    path = _tutorial_parts_manifest_path(cache_key)
+    if path is None:
+        return
+    _write_tutorial_json(path, {"signature": signature, "total": total})
+
+
+def _assemble_tutorial_recording(
+    cache_key: str, total: int, signature: str
+) -> bool:
+    """Join every sentence clip into <md5>.wav and record its offsets."""
+    cache_key = str(cache_key or "").strip().lower()
+    paths = _tutorial_recording_paths(cache_key)
+    if paths is None or total <= 0:
+        return False
+    recording_path, meta_path = paths
+    parts = [
+        TUTORIAL_TTS_CACHE_DIR / f"{cache_key}.{index}.wav"
+        for index in range(total)
+    ]
+    if not all(path.exists() and path.stat().st_size > 44 for path in parts):
+        return False
+    temporary = recording_path.with_name(
+        f".{recording_path.name}.{os.getpid()}.{threading.get_ident()}.tmp.wav"
+    )
+    try:
+        offsets: list[int] = []
+        elapsed_ms = 0
+        frames: list[bytes] = []
+        params = None
+        for part in parts:
+            with wave.open(str(part), "rb") as wav:
+                current = (
+                    wav.getnchannels(),
+                    wav.getsampwidth(),
+                    wav.getframerate(),
+                    wav.getcomptype(),
+                )
+                if params is None:
+                    params = current
+                elif current != params:
+                    return False
+                elapsed_ms += int(
+                    round(
+                        wav.getnframes() * 1000 / (wav.getframerate() or 1)
+                    )
+                )
+                offsets.append(elapsed_ms)
+                frames.append(wav.readframes(wav.getnframes()))
+        if params is None:
+            return False
+        with wave.open(str(temporary), "wb") as out:
+            out.setnchannels(params[0])
+            out.setsampwidth(params[1])
+            out.setframerate(params[2])
+            for data in frames:
+                out.writeframes(data)
+        os.replace(temporary, recording_path)
+        _write_tutorial_json(
+            meta_path,
+            {
+                "signature": signature,
+                "segments": total,
+                "offsets": offsets,
+            },
+        )
+        return True
+    except (OSError, wave.Error):
+        return False
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def load_tutorial_recording(
+    cache_key: str,
+    voice: str = "",
+    speed: float = 1.0,
+    gain: float = 1.0,
+    engine: str = "",
+    model: str = "",
+) -> tuple[bytes, list[int]] | None:
+    """Return the complete cached tutorial WAV and its sentence offsets.
+
+    The recording is named after the MD5 of the tutorial content. Sentence
+    clips are joined on demand when a first playback has just finished, so a
+    tutorial loaded again plays the single cached recording with zero TTS
+    requests. A settings change invalidates the recording through its
+    signature instead of replaying stale audio.
+    """
+    paths = _tutorial_recording_paths(cache_key)
+    if paths is None or _tts_engine(engine) != "cantonese":
+        return None
+    recording_path, meta_path = paths
+    signature = _tutorial_cache_signature(voice, speed, gain, engine, model)
+    meta = _read_tutorial_json(meta_path)
+    if str(meta.get("signature") or "") != signature:
+        manifest = _read_tutorial_json(
+            _tutorial_parts_manifest_path(cache_key) or meta_path
+        )
+        try:
+            total = int(manifest.get("total") or 0)
+        except (TypeError, ValueError):
+            total = 0
+        if (
+            str(manifest.get("signature") or "") != signature
+            or not _assemble_tutorial_recording(cache_key, total, signature)
+        ):
+            return None
+        meta = _read_tutorial_json(meta_path)
+    if str(meta.get("signature") or "") != signature:
+        return None
+    try:
+        data = recording_path.read_bytes()
+    except OSError:
+        return None
+    if len(data) <= 44:
+        return None
+    offsets = [
+        int(value)
+        for value in (meta.get("offsets") or [])
+        if isinstance(value, (int, float))
+    ]
+    return data, offsets
 
 
 def _tts_key_lock(key: str) -> threading.Lock:
@@ -924,6 +1118,7 @@ def synthesize_speech(
     model: str = "",
     cache_key: str = "",
     cache_index: int = -1,
+    cache_total: int = 0,
 ) -> bytes:
     """Return a cached WAV for one article paragraph, synthesizing if needed."""
     text = " ".join(str(text or "").split())
@@ -970,6 +1165,14 @@ def synthesize_speech(
                     try:
                         tutorial_path.write_bytes(cached)
                         _write_tutorial_cache_meta(tutorial_path, signature)
+                        if cache_total > 0:
+                            _write_tutorial_parts_manifest(
+                                cache_key, cache_total, signature
+                            )
+                            if cache_index == cache_total - 1:
+                                _assemble_tutorial_recording(
+                                    cache_key, cache_total, signature
+                                )
                     except OSError:
                         pass
                 return cached
@@ -990,6 +1193,14 @@ def synthesize_speech(
                 try:
                     tutorial_path.write_bytes(cache_path.read_bytes())
                     _write_tutorial_cache_meta(tutorial_path, signature)
+                    if cache_total > 0:
+                        _write_tutorial_parts_manifest(
+                            cache_key, cache_total, signature
+                        )
+                        if cache_index == cache_total - 1:
+                            _assemble_tutorial_recording(
+                                cache_key, cache_total, signature
+                            )
                 except OSError:
                     pass
             return cache_path.read_bytes()

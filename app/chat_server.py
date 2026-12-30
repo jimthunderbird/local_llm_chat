@@ -88,6 +88,9 @@ Endpoints:
     POST /api/tts                one article paragraph -> local text-to-speech
                                   WAV (used by the news modal's read-aloud icon);
                                   an optional voice selects a TTS voice
+    POST /api/tts_recording      the complete cached Cantonese tutorial WAV
+                                  named after the MD5 of its text, with the
+                                  sentence offsets in X-Tutorial-Offsets
     POST /api/ai_news_podcast    SSE: draft a 2000-word HOST/GUEST script from
                                   the /ai_news_podcast stories and return the
                                   two male voices used by /api/tts

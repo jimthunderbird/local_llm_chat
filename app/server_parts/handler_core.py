@@ -49,12 +49,14 @@ class HandlerCoreMixin:
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _send_wav(self, data: bytes) -> None:
+    def _send_wav(self, data: bytes, headers: dict | None = None) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "private, max-age=86400")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(data)
@@ -2458,6 +2460,34 @@ class HandlerCoreMixin:
                 return
             self._handle_simplify(text)
             return
+        if parsed.path == "/api/tts_recording":
+            payload = self._read_json()
+            if payload is None:
+                return
+            cache_key = str(payload.get("cache_key") or "").strip()
+            recording = load_tutorial_recording(
+                cache_key,
+                voice=str(payload.get("voice") or ""),
+                speed=payload.get("speed"),
+                gain=payload.get("gain"),
+                engine=str(payload.get("engine") or "").strip().lower(),
+                model=str(payload.get("model") or "").strip(),
+            )
+            if recording is None:
+                self._send_error_json(
+                    "No cached tutorial recording is ready yet", 404
+                )
+                return
+            data, offsets = recording
+            self._send_wav(
+                data,
+                {
+                    "X-Tutorial-Offsets": ",".join(
+                        str(int(value)) for value in offsets
+                    )
+                },
+            )
+            return
         if parsed.path == "/api/tts":
             payload = self._read_json()
             if payload is None:
@@ -2483,6 +2513,11 @@ class HandlerCoreMixin:
                 cache_index = int(cache_index)
             except (TypeError, ValueError):
                 cache_index = -1
+            cache_total = payload.get("cache_total")
+            try:
+                cache_total = int(cache_total)
+            except (TypeError, ValueError):
+                cache_total = 0
             try:
                 self._send_wav(
                     synthesize_speech(
@@ -2494,6 +2529,7 @@ class HandlerCoreMixin:
                         model=model,
                         cache_key=cache_key,
                         cache_index=cache_index,
+                        cache_total=cache_total,
                     )
                 )
             except ValueError as exc:
@@ -3132,7 +3168,7 @@ from .retrieval import ClientDisconnected, NEWS_ID_PATTERN, _read_news_meta, lea
 from .robinhood import ZILLOW_MCP_LIMIT, ZILLOW_MCP_RADIUS_MILES, ZillowMCPError
 from .stackoverflow import fetch_stackoverflow_answers
 from .stock import fetch_stock_company_summary
-from .tts import synthesize_speech
+from .tts import load_tutorial_recording, synthesize_speech
 from .video import _video_learn_jobs_snapshot, forget_news_chat_state, refresh_news_corpus, start_video_learn_job, video_is_chat_ready, video_transcript_timeline
 from .wikivoyage import fetch_wikivoyage_article
 from .youtube import add_youtube_bookmark
