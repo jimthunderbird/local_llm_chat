@@ -15,11 +15,17 @@ and all snapshots are merged into::
 
     kindle_to_pdf/book/<ASIN>/pdf/<ASIN>.pdf
 
-The end of the book is detected from the reader's live
+The walk always starts at the book's first page.  The driver opens the
+first table-of-contents entry and then turns left until the reader no longer
+moves, so the first snapshot is page 1 even when the book has an unlisted
+cover.  Each following snapshot waits for the footer to report a real page
+advance and for rendering to settle, so captures never duplicate or skip a
+page.  The end of the book is detected from the reader's live
 "Location N of M · P%" footer (returned as DOM text by the Chrome driver),
-with OCR of the screenshot as a fallback.  A page that does not advance and
-the reader's end-of-book screen both stop the walk, so no trailing
-end-of-book or duplicate pages end up in the PDF.
+with OCR of the screenshot as a fallback.  Only a true 100% / final-location
+footer or the reader's end-of-book screen stops the walk, so the last
+snapshot is the book's actual ending page rather than an early 99% stop or a
+trailing end-of-book/duplicate screen.
 
 Progress is printed as a percentage while the book is being captured.  The
 Amazon sign-in cookies live in the shared Kindle Chrome profile
@@ -211,9 +217,9 @@ def parse_location(text: str) -> dict:
     if displayed is not None:
         percent = float(displayed)
     at_end = bool(
-        (displayed is not None and displayed >= 99)
-        or (percent is not None and percent >= 98.5)
-        or (total > 0 and location >= max(1, total - 20))
+        (displayed is not None and displayed >= 100)
+        or (percent is not None and percent >= 99.5)
+        or (total > 0 and location >= total)
         or END_OF_BOOK_RE.search(str(text or "")[-600:])
     )
     return {
@@ -251,13 +257,13 @@ def reader_location(result: dict) -> dict | None:
         percent = float(displayed)
     at_end = bool(
         end_screen
-        or (displayed is not None and displayed >= 99)
-        or (percent is not None and percent >= 98.5)
+        or (displayed is not None and displayed >= 100)
+        or (percent is not None and percent >= 99.5)
         or (
             location is not None
             and total is not None
             and total > 0
-            and location >= max(1, total - 20)
+            and location >= total
         )
     )
     return {
@@ -432,20 +438,53 @@ def capture_book(
 
     close_reader()
     print(f"Opening Kindle book {asin} in {'headful' if headed else 'headless'} Chrome...")
-    navigation = run_kindle_reader("restart", asin, headed=headed)
-    status = str(navigation.get("status") or "")
-    if status == "login_required":
+    navigation: dict = {}
+    for attempt in range(2):
+        navigation = run_kindle_reader("restart", asin, headed=headed)
+        status = str(navigation.get("status") or "")
+        if status == "login_required":
+            raise KindleToPdfError(
+                "Amazon requires a sign-in. Run this command once with --headed "
+                "and complete the sign-in in the Chrome window, then rerun it."
+            )
+        if status not in {"ready", "loading"}:
+            raise KindleToPdfError(
+                f"Unexpected Kindle reader status: {status or 'unknown'}"
+            )
+        start = reader_location(navigation)
+        start_location = start["location"] if start else None
+        # The driver walks backwards until a page turn no longer moves the
+        # reader. Accept location 1 (or an unknown footer) as the first page;
+        # retry once if Kindle reported that it was still further in the book.
+        if navigation.get("at_start") is not False and (
+            start_location is None or start_location <= 1
+        ):
+            break
+        if attempt == 0:
+            print(
+                "Kindle did not settle on page 1; restarting the reader...",
+                flush=True,
+            )
+    else:
         raise KindleToPdfError(
-            "Amazon requires a sign-in. Run this command once with --headed "
-            "and complete the sign-in in the Chrome window, then rerun it."
+            "Could not return the Kindle reader to page 1 of the book. "
+            "Open the book in Chrome, then rerun."
         )
-    if status not in {"ready", "loading"}:
-        raise KindleToPdfError(f"Unexpected Kindle reader status: {status or 'unknown'}")
+
+    start = reader_location(navigation)
+    if start and start["location"] is not None:
+        print(
+            f"Starting at page 1 (location {start['location']}"
+            + (f" of {start['total']}" if start["total"] else "")
+            + ")",
+            flush=True,
+        )
 
     page = 0
     previous_hash = ""
     previous_location = None
     percent = 0.0
+    stalled_turns = 0
     last_known_percent = state_percent(asin) or 0.0
     report(0.0, 0)
 
@@ -472,15 +511,44 @@ def capture_book(
                 # save that repeated/terminal screen as another page.
                 if location["location"] is not None and previous_location is not None:
                     advanced = location["location"] > previous_location
+                    wrapped = location["location"] < previous_location
                 else:
                     advanced = digest != previous_hash
+                    wrapped = False
+                if wrapped:
+                    # Some readers wrap to the beginning when the final page is
+                    # turned. The last real page was already captured.
+                    print(
+                        "\rStopped: the reader wrapped past page "
+                        f"{page}; final page already captured." + " " * 20,
+                        flush=True,
+                    )
+                    break
                 if not advanced:
+                    if location["at_end"] or location.get("end_screen"):
+                        print(
+                            "\rStopped: the reader reached the last page "
+                            f"after page {page}." + " " * 20,
+                            flush=True,
+                        )
+                        break
+                    # A dropped key event can look like the end of the book.
+                    # Retry the turn a couple of times before concluding that
+                    # the final page has been captured.
+                    stalled_turns += 1
+                    if stalled_turns <= 2:
+                        print(
+                            "\rPage turn did not advance; retrying..." + " " * 20,
+                            flush=True,
+                        )
+                        continue
                     print(
                         "\rStopped: the reader did not advance past page "
                         f"{page}; last page detected." + " " * 20,
                         flush=True,
                     )
                     break
+                stalled_turns = 0
                 if location.get("end_screen") and location["location"] is None:
                     print(
                         "\rStopped: the reader reached its end-of-book "

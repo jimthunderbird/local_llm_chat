@@ -457,7 +457,52 @@ async function capturePage(send) {
   return { clip };
 }
 
-async function pressArrow(send, key, settleMs = 2600) {
+function readerAtEnd(state) {
+  return Boolean(
+    state?.end_of_book ||
+      (state?.displayed_percent !== null &&
+        state?.displayed_percent !== undefined &&
+        Number(state.displayed_percent) >= 100) ||
+      (state?.location !== null &&
+        state?.location !== undefined &&
+        Number(state.total) > 0 &&
+        Number(state.location) >= Number(state.total))
+  );
+}
+
+function pageStateKey(state) {
+  return JSON.stringify([
+    state?.location ?? null,
+    state?.total ?? null,
+    state?.displayed_percent ?? null,
+    Boolean(state?.end_of_book),
+    String(state?.text || "").slice(0, 1000),
+  ]);
+}
+
+async function settlePage(send, timeoutMs = 4000) {
+  // A screenshot must show a rendered page, not a half-finished page-turn
+  // animation. Wait until the footer and visible text stop changing.
+  let lastKey = null;
+  let stable = 0;
+  let state = null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    state = await evaluate(send, PAGE_STATE_EXPRESSION);
+    const key = pageStateKey(state);
+    if (key === lastKey) {
+      stable += 1;
+      if (stable >= 2) return state;
+    } else {
+      lastKey = key;
+      stable = 0;
+    }
+    await sleep(250);
+  }
+  return state || (await evaluate(send, PAGE_STATE_EXPRESSION));
+}
+
+async function dispatchArrow(send, key) {
   const isNext = key === "ArrowRight";
   const code = isNext ? 39 : 37;
   const clip = await evaluate(send, CLIP_EXPRESSION);
@@ -489,7 +534,54 @@ async function pressArrow(send, key, settleMs = 2600) {
     type: "keyUp",
     ...base,
   });
-  await sleep(settleMs);
+}
+
+async function pressArrow(
+  send,
+  key,
+  settleMs = 2600,
+  expectedLocation = null
+) {
+  await dispatchArrow(send, key);
+  if (expectedLocation === null || expectedLocation === undefined) {
+    await sleep(settleMs);
+    return null;
+  }
+
+  // A fixed sleep can capture the old page or skip past a page if Chrome is
+  // slow. Instead wait until the footer reports that the page actually
+  // advanced, then wait for rendering to settle. If a key event was dropped,
+  // retry the same turn once before giving up.
+  let state = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const deadline = Date.now() + (attempt === 0 ? 9000 : 5000);
+    while (Date.now() < deadline) {
+      state = await evaluate(send, PAGE_STATE_EXPRESSION);
+      if (readerAtEnd(state)) {
+        await sleep(350);
+        return await settlePage(send);
+      }
+      if (state.location !== null && state.location !== undefined) {
+        const advanced =
+          key === "ArrowRight"
+            ? Number(state.location) > Number(expectedLocation)
+            : Number(state.location) < Number(expectedLocation);
+        const wrapped =
+          key === "ArrowRight"
+            ? Number(state.location) < Number(expectedLocation)
+            : Number(state.location) > Number(expectedLocation);
+        if (advanced || wrapped) {
+          await sleep(500);
+          return await settlePage(send);
+        }
+      }
+      await sleep(250);
+    }
+    if (state && readerAtEnd(state)) break;
+    await dispatchArrow(send, key);
+  }
+  await sleep(500);
+  return await settlePage(send);
 }
 
 async function turnPages(send, count) {
@@ -539,16 +631,17 @@ async function goToBeginning(send) {
     send,
     `(() => {
       const buttons = Array.from(document.querySelectorAll("button.toc-item-button"));
-      const target = buttons.find(
-        (button) => (button.getAttribute("aria-label") || "").trim() === "Title Page"
-      ) || buttons[0];
+      // Always start from the first entry. The old code preferred a
+      // "Title Page" entry, which skips a cover and makes snapshot page 1
+      // differ from the book's real page 1.
+      const target = buttons[0];
       if (!target) return false;
       target.click();
       return true;
     })()`
   );
   if (!clicked) throw new Error("The Kindle table of contents has no entries");
-  await sleep(2800);
+  await sleep(2200);
   const escape = {
     key: "Escape",
     code: "Escape",
@@ -557,7 +650,36 @@ async function goToBeginning(send) {
   };
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...escape });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...escape });
-  await sleep(1200);
+  await sleep(800);
+
+  // The first TOC entry is usually page 1, but Kindle sometimes lands a few
+  // pages later. Walk backwards until a page turn no longer moves the reader,
+  // which proves we are at the true first page. This also handles books whose
+  // cover is not listed in the table of contents.
+  let state = await settlePage(send);
+  let atStart = false;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (state.location !== null && Number(state.location) <= 1) {
+      atStart = true;
+      break;
+    }
+    const beforeKey = pageStateKey(state);
+    const beforeLocation = state.location;
+    await pressArrow(send, "ArrowLeft", 1600);
+    const next = await settlePage(send);
+    const movedBack =
+      beforeLocation !== null && next.location !== null
+        ? Number(next.location) < Number(beforeLocation)
+        : pageStateKey(next) !== beforeKey;
+    if (!movedBack) {
+      atStart = true;
+      state = next;
+      break;
+    }
+    state = next;
+  }
+  await sleep(500);
+  return { state: await settlePage(send), at_start: atStart };
 }
 
 async function main() {
@@ -619,8 +741,36 @@ async function main() {
         });
         return;
       }
-      await goToBeginning(send);
-      pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+      const begun = await goToBeginning(send);
+      pageState = begun.state;
+      writeState({
+        ...(readState() || state),
+        asin,
+        url: pageState.url,
+        last_location: pageState.location,
+        start_location: pageState.location,
+        start_total: pageState.total,
+        at_start: begun.at_start,
+      });
+      finish({
+        ok: true,
+        status: pageState.login && !pageState.reader
+          ? "login_required"
+          : pageState.reader
+            ? "ready"
+            : "loading",
+        url: pageState.url,
+        title: pageState.title,
+        location: pageState.location,
+        total: pageState.total,
+        displayed_percent: pageState.displayed_percent,
+        footer: pageState.footer,
+        end_of_book: pageState.end_of_book,
+        start_location: pageState.location,
+        start_total: pageState.total,
+        at_start: begun.at_start,
+      });
+      return;
     }
     finish({
       ok: true,
@@ -654,11 +804,14 @@ async function main() {
       return;
     }
   } else if (direction === "next" || direction === "previous") {
-    await pressArrow(
-      send,
-      direction === "next" ? "ArrowRight" : "ArrowLeft"
-    );
-    pageState = await evaluate(send, PAGE_STATE_EXPRESSION);
+    const before = await evaluate(send, PAGE_STATE_EXPRESSION);
+    pageState =
+      (await pressArrow(
+        send,
+        direction === "next" ? "ArrowRight" : "ArrowLeft",
+        2600,
+        before.location
+      )) || (await evaluate(send, PAGE_STATE_EXPRESSION));
     if (pageState.login && !pageState.reader) {
       finish({ ok: true, status: "login_required", url: pageState.url });
       return;
@@ -670,9 +823,18 @@ async function main() {
       ...(readState() || state),
       asin,
       url: pageState.url,
+      last_location: pageState.location,
       last_turn_at: Date.now(),
     });
-    finish({ ok: true, status: "turned", url: pageState.url });
+    finish({
+      ok: true,
+      status: "turned",
+      url: pageState.url,
+      location: pageState.location,
+      total: pageState.total,
+      displayed_percent: pageState.displayed_percent,
+      end_of_book: pageState.end_of_book,
+    });
     return;
   }
 
@@ -681,6 +843,7 @@ async function main() {
     ...(readState() || state),
     asin,
     url: pageState.url,
+    last_location: pageState.location,
     last_capture_at: Date.now(),
   });
   finish({

@@ -1,4 +1,11 @@
 task (completed) {
+  for the script {directory_of_this_prompt}/../kindle_to_pdf.py:
+  - it must make sure the headless chrome starts the book at page 1 of the book
+  - each snapshot page should correspond to the same page in the kindle book
+  - the ending snapshot page should be the ending page of the kindle book
+}
+
+task (completed) {
   - the target book directory should not be:
     prompts/kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
     instead, it should be:
