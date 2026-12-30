@@ -9,11 +9,17 @@ Usage:
 The CLI drives the same headless Chrome reader used by the /kindle command.
 Every visible page is captured to::
 
-    prompts/kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+    kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
 
 and all snapshots are merged into::
 
-    prompts/kindle_to_pdf/book/<ASIN>/pdf/<ASIN>.pdf
+    kindle_to_pdf/book/<ASIN>/pdf/<ASIN>.pdf
+
+The end of the book is detected from the reader's live
+"Location N of M · P%" footer (returned as DOM text by the Chrome driver),
+with OCR of the screenshot as a fallback.  A page that does not advance and
+the reader's end-of-book screen both stop the walk, so no trailing
+end-of-book or duplicate pages end up in the PDF.
 
 Progress is printed as a percentage while the book is being captured.  The
 Amazon sign-in cookies live in the shared Kindle Chrome profile
@@ -37,7 +43,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROMPT_DIR = ROOT / "prompts"
-BOOK_ROOT = PROMPT_DIR / "kindle_to_pdf" / "book"
+BOOK_ROOT = ROOT / "kindle_to_pdf" / "book"
 KINDLE_READER = ROOT / "app" / "server_parts" / "kindle_reader.js"
 OCR_SCRIPT = ROOT / "app" / "server_parts" / "ocr_image.swift"
 SHARED_SCREENSHOT_DIR = ROOT / ".chat" / "kindle" / "screens"
@@ -45,6 +51,14 @@ KINDLE_STATE_DIR = ROOT / ".chat" / "kindle"
 ASIN_RE = re.compile(r"^[A-Za-z0-9]{10}$")
 LOCATION_RE = re.compile(
     r"Location\s+([\d,]+)\s+of\s+([\d,]+)(?:\D{0,8}(\d{1,3})\s*%)?",
+    re.IGNORECASE,
+)
+END_OF_BOOK_RE = re.compile(
+    r"end\s+of\s+(?:the\s+)?book"
+    r"|you(?:'|’)?ve\s+(?:reached|finished)\s+(?:the\s+)?(?:end|book)"
+    r"|you\s+have\s+(?:reached|finished)\s+(?:the\s+)?(?:end|book)"
+    r"|no\s+more\s+pages"
+    r"|back\s+to\s+(?:the\s+)?(?:beginning|start)",
     re.IGNORECASE,
 )
 NODE_TIMEOUT = 300
@@ -200,13 +214,69 @@ def parse_location(text: str) -> dict:
         (displayed is not None and displayed >= 99)
         or (percent is not None and percent >= 98.5)
         or (total > 0 and location >= max(1, total - 20))
+        or END_OF_BOOK_RE.search(str(text or "")[-600:])
     )
     return {
         "location": location,
         "total": total,
         "percent": percent,
         "at_end": at_end,
+        "source": "ocr",
     }
+
+
+def _as_int(value) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def reader_location(result: dict) -> dict | None:
+    """Read the Kindle footer the Chrome driver scraped from the live DOM.
+
+    This is the primary last-page signal: the reader's footer always carries
+    "Location N of M · P%", so no OCR is needed to know how far along we are.
+    """
+    location = _as_int(result.get("location"))
+    total = _as_int(result.get("total"))
+    displayed = _as_int(result.get("displayed_percent"))
+    end_screen = bool(result.get("end_of_book"))
+    if location is None and total is None and displayed is None and not end_screen:
+        return None
+    percent = None
+    if location is not None and total is not None and total > 0:
+        percent = round(min(100.0, max(0.0, location * 100.0 / total)), 2)
+    if displayed is not None:
+        percent = float(displayed)
+    at_end = bool(
+        end_screen
+        or (displayed is not None and displayed >= 99)
+        or (percent is not None and percent >= 98.5)
+        or (
+            location is not None
+            and total is not None
+            and total > 0
+            and location >= max(1, total - 20)
+        )
+    )
+    return {
+        "location": location,
+        "total": total,
+        "percent": percent,
+        "at_end": at_end,
+        "end_screen": end_screen,
+        "source": "reader",
+    }
+
+
+def page_location(result: dict, png: Path) -> tuple[dict, str]:
+    """Prefer the DOM footer; fall back to OCR only when it is unavailable."""
+    location = reader_location(result)
+    if location is not None:
+        return location, ""
+    text = ocr_text(png)
+    return parse_location(text), text
 
 
 def state_percent(asin: str) -> float | None:
@@ -394,11 +464,30 @@ def capture_book(
 
         try:
             digest = hashlib.sha256(png.read_bytes()).hexdigest()
-            if page > 0 and digest == previous_hash:
-                break
+            location, text = page_location(result, png)
 
-            text = ocr_text(png)
-            location = parse_location(text)
+            if page > 0:
+                # A page turn that does not advance means the reader is on
+                # its last page (or showing its end-of-book screen). Do not
+                # save that repeated/terminal screen as another page.
+                if location["location"] is not None and previous_location is not None:
+                    advanced = location["location"] > previous_location
+                else:
+                    advanced = digest != previous_hash
+                if not advanced:
+                    print(
+                        "\rStopped: the reader did not advance past page "
+                        f"{page}; last page detected." + " " * 20,
+                        flush=True,
+                    )
+                    break
+                if location.get("end_screen") and location["location"] is None:
+                    print(
+                        "\rStopped: the reader reached its end-of-book "
+                        "screen." + " " * 20,
+                        flush=True,
+                    )
+                    break
 
             page += 1
             jpg = snapshots / f"page_{page}.jpg"
@@ -413,18 +502,15 @@ def capture_book(
                 percent = max(percent, min(99.0, percent + 1.0))
             report(percent, page)
 
-            at_end = bool(location["at_end"])
             if location["location"] is not None:
-                if (
-                    at_end
-                    and previous_location is not None
-                    and location["location"] <= previous_location
-                ):
-                    break
                 previous_location = location["location"]
-            if at_end:
-                break
             previous_hash = digest
+            if location["at_end"]:
+                print(
+                    "\rStopped: Kindle reported the last page." + " " * 20,
+                    flush=True,
+                )
+                break
         finally:
             png.unlink(missing_ok=True)
 

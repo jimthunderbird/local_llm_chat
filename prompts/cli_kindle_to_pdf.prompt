@@ -1,4 +1,13 @@
 task (completed) {
+  - the target book directory should not be:
+    prompts/kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+    instead, it should be:
+    kindle_to_pdf/book/<ASIN>/snapshots/page_N.jpg
+
+  - we should find a way to detect the last page of the kindle
+}
+
+task (completed) {
   create cli script {directory_of_this_prompt}/../kindle_to_pdf.py <kindle_book_id> {
     - use a headless chrome to open https://read.amazon.com/?asin=<kindle_book_id>
     - for every single page, take a snapshot and save it to {directory_of_this_prompt}/kindle_to_pdf/book/<kindle_book_id>/snapshots/page_N.jpg

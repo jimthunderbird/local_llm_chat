@@ -5,4 +5,5 @@ __pycache__/
 .article_cache/
 .logs/
 /*.pdf
+kindle_to_pdf/
 app/public/images/search/

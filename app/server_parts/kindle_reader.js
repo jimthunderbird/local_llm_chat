@@ -367,6 +367,18 @@ async function navigate(send, url) {
 const PAGE_STATE_EXPRESSION = `(() => {
   const body = document.body;
   const text = body ? (body.innerText || "") : "";
+  // Kindle renders the "Location N of M · P%" footer as DOM text. Read it
+  // directly so callers can track progress and detect the last page without
+  // depending on OCR of the screenshot.
+  const footerMatch = text.match(
+    /Location\\s+([\\d,]+)\\s+of\\s+([\\d,]+)(?:\\D{0,8}(\\d{1,3})\\s*%)?/i
+  );
+  const tail = text.slice(-4000);
+  const endOfBook = /end of (?:the )?book|you(?:'|’)?ve (?:reached|finished) (?:the )?(?:end|book)|you have (?:reached|finished) (?:the )?(?:end|book)|no more pages|back to (?:the )?(?:beginning|start)/i.test(tail);
+  const numberOf = (value) => {
+    const parsed = Number(String(value || "").replace(/,/g, ""));
+    return Number.isFinite(parsed) ? parsed : null;
+  };
   const canvases = Array.from(document.querySelectorAll("canvas"));
   const bigCanvas = canvases.some((canvas) => {
     const rect = canvas.getBoundingClientRect();
@@ -389,6 +401,11 @@ const PAGE_STATE_EXPRESSION = `(() => {
     text: text.slice(0, 3000),
     reader,
     login,
+    footer: footerMatch ? footerMatch[0] : "",
+    location: footerMatch ? numberOf(footerMatch[1]) : null,
+    total: footerMatch ? numberOf(footerMatch[2]) : null,
+    displayed_percent: footerMatch ? numberOf(footerMatch[3]) : null,
+    end_of_book: endOfBook,
   };
 })()`;
 
@@ -673,6 +690,11 @@ async function main() {
     url: pageState.url,
     title: pageState.title,
     clip: captured.clip,
+    footer: pageState.footer,
+    location: pageState.location,
+    total: pageState.total,
+    displayed_percent: pageState.displayed_percent,
+    end_of_book: pageState.end_of_book,
   });
 }
 
