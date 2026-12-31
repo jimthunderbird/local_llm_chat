@@ -625,7 +625,7 @@ def _wrap(font: pymupdf.Font, text: str, size: float, width: float) -> list[str]
         out.append(line.rstrip())
     # avoid a line that starts with closing punctuation (orphan 。，）…)
     for i in range(1, len(out)):
-        if out[i][:1] in "，。、；：？！）】》’”%":
+        if out[i] and out[i][0] in "，。、；：？！）】》’”%" and out[i - 1]:
             out[i - 1] = out[i - 1] + out[i][0]
             out[i] = out[i][1:]
     return [ln for ln in out if ln or True]
