@@ -25,6 +25,10 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task.bug."Ugly_Electrical_References_2023.pdf".not_in_list (completed) {
+  bug: Ugly_Electrical_References_2023.pdf is not in the /electrician_university book list!
+}
+
 task.update_pdf_books (completed) {
   update {pdf_books}
 }

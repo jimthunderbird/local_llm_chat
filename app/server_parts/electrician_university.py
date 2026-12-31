@@ -571,6 +571,16 @@ ELECTRICIAN_CEC_BOOK = (
     "",
 )
 
+# prompts/electrician_university.prompt task.bug: the prompt's pdf_books list
+# also includes Ugly's Electrical References, which the user supplies locally
+# in the electrician books directory. It has no download URL, so it is listed
+# and learned like the 2025 CEC rather than fetched from the web.
+ELECTRICIAN_UGLY_BOOK = (
+    "Ugly_Electrical_References_2023.pdf",
+    "Ugly's Electrical References 2023",
+    "",
+)
+
 
 # prompts/electrician_university.prompt task.update_pdf_books adds the current
 # NAVEDTRA editions of the same twenty-four modules from compatt.com. Their
@@ -668,6 +678,14 @@ ELECTRICIAN_BOOKS = ELECTRICIAN_NEETS_CURRENT_BOOKS + [
         "short_title": "2025 California Electrical Code",
         "url": ELECTRICIAN_CEC_BOOK[2],
         "kind": "cec",
+        "number": 0,
+    },
+    {
+        "name": ELECTRICIAN_UGLY_BOOK[0],
+        "title": ELECTRICIAN_UGLY_BOOK[1],
+        "short_title": "Ugly's Electrical References",
+        "url": ELECTRICIAN_UGLY_BOOK[2],
+        "kind": "reference",
         "number": 0,
     },
 ]
