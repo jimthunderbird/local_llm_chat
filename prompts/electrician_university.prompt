@@ -3,6 +3,8 @@ pdf_books {
   - https://www.compatt.com/tutorials/neets/New_PDF/141{index}A.pdf
 
   https://getlicenseready.com/nec-quick-reference-guide.pdf
+
+  Ugly_Electrical_References_2023.pdf 
 }
 
 books_directory: {directory_of_this_prompt}/../.chat/electrician_university/books/
@@ -22,6 +24,10 @@ cantonese_tts_model: ollama local model hf.co/koelony/Qwen3-ASR-1.7B-Cantonese-H
 tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university/tts/config.elevenlab.json
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
+
+task.update_pdf_books (completed) {
+  update {pdf_books}
+}
 
 task."天南地北话电工".ugly_electrical_reference_translation (completed) {
   source_book: Ugly_Electrical_References_2023.pdf
