@@ -1,5 +1,10 @@
 reasoning_model: ollama local model qwen4:35b-a3b
 
+task.research.detect_figures_in_pdf.page_40 (completed) {
+  reference task.research.detect_figures_in_pdf:
+  do the same for page 40
+}
+
 task.research.detect_figures_in_pdf (completed) {
   - take a look at {directory_of_this_prompt}/../kindle_to_pdf/book/B0BSMVF1DY/pdf/B0BSMVF1DY.pdf
     use {reasoning_model} to analyze page 39
