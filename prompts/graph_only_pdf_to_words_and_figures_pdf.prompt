@@ -1,5 +1,13 @@
 reasoning_model: ollama local model qwen4:35b-a3b
 
+task.format_pdf_with_text_and_images (completed) {
+  learn from {task.research.detect_figures_in_pdf} and {task.research.detect_figures_in_pdf.page_40}:
+  create a cli script {directory_of_this_prompt}/../graph_only_pdf_to_words_and_figures.py <pdf_book_file> {
+    - use this script to convert {directory_of_this_prompt}/../kindle_to_pdf/book/B0BSMVF1DY/pdf/B0BSMVF1DY.pdf to {directory_of_this_prompt}/../kindle_to_pdf/book/B0BSMVF1DY/pdf/B0BSMVF1DY.texts_and_images.pdf
+    - this script should also be used to convert any pdfs
+  }
+}
+
 task.research.detect_figures_in_pdf.page_40 (completed) {
   reference task.research.detect_figures_in_pdf:
   do the same for page 40
