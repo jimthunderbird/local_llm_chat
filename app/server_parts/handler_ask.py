@@ -1222,11 +1222,7 @@ class HandlerAskMixin:
                     stats=attempt_stats,
                     progressive=state.progressive,
                     prompt_prefix=prompt_prefix,
-                    model=(
-                        language_coding_model(code_language)
-                        if coding_mode
-                        else language_chat_model(code_language)
-                    ),
+                    model=coding_model if coding_mode else chat_model,
                     think=False,
                     use_all_chunks=use_all_chunks,
                     prepare_selected=prepare_selected,
