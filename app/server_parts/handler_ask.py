@@ -565,7 +565,9 @@ class HandlerAskMixin:
             ) from exc
         return "".join(answer_parts).strip()
 
-    def _run_question(self, question: str) -> None:
+    def _run_question(
+        self, question: str, answer_model: str | None = None
+    ) -> None:
         state = self.state
         if state.sat_mode:
             # /sat keeps its own SAT question-bank thread.
@@ -961,6 +963,13 @@ class HandlerAskMixin:
         # both chat and code generation.
         coding_model = language_coding_model(code_language)
         chat_model = language_chat_model(code_language)
+        if answer_model:
+            # prompts/electrician_university.prompt
+            # task.bug.pdf_book.chat.model.no_thinking: an isolated PDF book
+            # chat can pin the local answer model without changing the main
+            # chat. The answer stream always calls it with think=False.
+            coding_model = answer_model
+            chat_model = answer_model
         if golang_package_docs:
             self._sse_text(
                 "log",

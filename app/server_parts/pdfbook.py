@@ -19,6 +19,11 @@ from .state import ChatState
 
 PDF_BOOKS_TRUNKS_DIR = SCRIPT_DIR / ".chat" / "pdf_books" / "trunks"
 PDF_CHAT_HISTORY_DIR = SCRIPT_DIR / ".chat" / "pdf_books" / "chat_history"
+
+# prompts/electrician_university.prompt
+# task.bug.pdf_book.chat.model.no_thinking: the in-reader "Chat" must answer
+# with the local qwen4:35b-a3b model and must not enable its reasoning mode.
+PDF_BOOK_CHAT_MODEL = "qwen4:35b-a3b"
 PDF_CHAT_HISTORY_LIMIT = 500
 
 # prompts/pdf_books.prompt task.q_and_for_book: the Q&A rail asks one

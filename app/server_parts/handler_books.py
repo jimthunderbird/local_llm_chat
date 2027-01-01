@@ -897,7 +897,12 @@ class HandlerBooksMixin:
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
-                    self._run_question(question)
+                    # prompts/electrician_university.prompt
+                    # task.bug.pdf_book.chat.model.no_thinking: the PDF book
+                    # Chat uses qwen4:35b-a3b with reasoning disabled.
+                    self._run_question(
+                        question, answer_model=PDF_BOOK_CHAT_MODEL
+                    )
                     answer = session.latest_answer
                     new_entry_id = ""
                     if answer:
@@ -1692,7 +1697,12 @@ class HandlerBooksMixin:
                 self._begin_sse()
                 try:
                     self._sse("meta", session.snapshot())
-                    self._run_question(question)
+                    # prompts/electrician_university.prompt
+                    # task.bug.pdf_book.chat.model.no_thinking: the PDF book
+                    # Chat uses qwen4:35b-a3b with reasoning disabled.
+                    self._run_question(
+                        question, answer_model=PDF_BOOK_CHAT_MODEL
+                    )
                     answer = session.latest_answer
                     new_entry_id = ""
                     if answer:
@@ -1746,5 +1756,5 @@ class HandlerBooksMixin:
 # Cross-component imports are placed after the definitions so a
 # feature module can depend on another feature module safely.
 from .books import PDF_BOOKS_DIR, WRITE_A_BOOK_ARTICLE_TIMEOUT_SECONDS, WRITE_A_BOOK_CHAPTER_PROMPT, WRITE_A_BOOK_DIGEST_CHARS, WRITE_A_BOOK_DIR, WRITE_A_BOOK_EVIDENCE_CHARS, WRITE_A_BOOK_KEYWORD_PROMPT, WRITE_A_BOOK_OUTLINE_PROMPT, WRITE_A_BOOK_REFERENCE_MAP_CHARS, WRITE_A_BOOK_RESEARCH_BUDGET_SECONDS, WRITE_A_BOOK_RESEARCH_WORKERS, WRITE_A_BOOK_SEARCH_TIMEOUT_SECONDS, _book_chapter_evidence, _book_chapter_titles, _book_filename, _book_html_document, _book_keyword_list, _book_limit_words, _book_load_source, _book_reference_map, _book_search_candidates, _book_source_digest, _book_strip_chapter_heading, _parse_write_a_book_options, _resolve_book_directory, list_pdf_books, list_written_books
-from .pdfbook import append_pdf_chat_history, delete_pdf_chat_history, get_pdf_chat_history_entry, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info, random_pdf_book_qa
+from .pdfbook import PDF_BOOK_CHAT_MODEL, append_pdf_chat_history, delete_pdf_chat_history, get_pdf_chat_history_entry, get_pdf_chat_state, learn_pdf_book, load_pdf_chat_history, pdf_book_page_info, random_pdf_book_qa
 from .retrieval import ClientDisconnected

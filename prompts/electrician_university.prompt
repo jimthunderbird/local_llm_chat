@@ -25,6 +25,10 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task.bug.pdf_book.chat.model.no_thinking (completed) {
+  in the pdf book, in the "Chat", please use ollama local model qwen4:35b-a3b with no thinking
+}
+
 task.bug."Ugly_Electrical_References_2023.pdf".not_in_list (completed) {
   bug: Ugly_Electrical_References_2023.pdf is not in the /electrician_university book list!
 }
