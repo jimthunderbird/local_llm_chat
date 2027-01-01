@@ -21189,16 +21189,27 @@ function renderPdfBookAction(item) {
   newsActionBtnEl.onclick = null;
   const progress = item.pdfLearnProgress;
   if (item.pdfLearning) {
+    const relearn = Boolean(item.pdfLearned);
     const page = Number(progress?.page) || 0;
     const pages = Number(progress?.pages) || Number(item.pdfPages) || 0;
     const percent = progress?.percent !== undefined
       ? Number(progress.percent)
       : (pages ? Math.round((100 * page) / pages) : 0);
     newsActionNoteEl.textContent = pages
-      ? `Learning this book… page ${page}/${pages} (${percent}%)`
-      : "Learning this book…";
-    newsActionBtnEl.textContent = "Learning…";
+      ? `${relearn ? "Relearning" : "Learning"} this book… page `
+        + `${page}/${pages} (${percent}%)`
+      : `${relearn ? "Relearning" : "Learning"} this book…`;
+    newsActionBtnEl.textContent = relearn ? "Chat" : "Learning…";
+    newsActionBtnEl.title = "";
     newsActionBtnEl.disabled = true;
+    // prompts/electrician_university.prompt
+    // task."Ugly ELECTRICAL REFERENCES".relearn: the Relearn button stays
+    // beside Chat while the book is being rebuilt.
+    setNewsRelearnButton(item, relearn, {
+      disabled: true,
+      label: "Relearning…",
+      title: "Relearning this book",
+    });
     return;
   }
   if (item.pdfLearned) {
@@ -21208,6 +21219,13 @@ function renderPdfBookAction(item) {
     newsActionBtnEl.classList.add("is-chat");
     newsActionBtnEl.title = "Chat about this book in this window";
     newsActionBtnEl.onclick = () => openNewsChat();
+    // prompts/electrician_university.prompt
+    // task."Ugly ELECTRICAL REFERENCES".relearn: relearning rebuilds this
+    // book's paragraph trunks from the PDF without deleting its chat history.
+    setNewsRelearnButton(item, true, {
+      title: "Relearn this book: clear its learned trunks and learn it again",
+      onclick: () => startPdfLearn(item),
+    });
     return;
   }
   if (item.pdfStatusLoading) {
@@ -21253,6 +21271,9 @@ function startPdfLearn(item) {
       item.pdfLearning = false;
       item.pdfLearnError = data?.message || "Learning failed.";
       renderNewsAction(item);
+      // A failed relearn clears the old trunks before it rebuilds them, so
+      // re-read the server's learned state instead of trusting the stale flag.
+      loadPdfBookStatus(item);
     },
     done: (data) => {
       item.pdfLearning = false;
@@ -21274,6 +21295,7 @@ function startPdfLearn(item) {
       item.pdfLearning = false;
       item.pdfLearnError = error?.message || String(error);
       renderNewsAction(item);
+      loadPdfBookStatus(item);
     })
     .finally(() => {
       if (item.pdfLearnController === controller) {
@@ -35599,16 +35621,21 @@ async function askRandomPdfQuestion(item = newsItem) {
   }
 }
 
-function setNewsRelearnButton(item, visible, { disabled = false, label = "Relearn" } = {}) {
+function setNewsRelearnButton(item, visible, {
+  disabled = false,
+  label = "Relearn",
+  title = "",
+  onclick = null,
+} = {}) {
   if (!newsRelearnBtnEl) return;
   newsRelearnBtnEl.hidden = !visible;
   newsRelearnBtnEl.disabled = disabled;
   newsRelearnBtnEl.textContent = label;
   newsRelearnBtnEl.title = visible
-    ? "Remove this article's learned trunks and learn it again"
+    ? (title || "Remove this article's learned trunks and learn it again")
     : "";
   newsRelearnBtnEl.onclick = visible && !disabled
-    ? () => learnNewsItem(item, { relearn: true })
+    ? (onclick || (() => learnNewsItem(item, { relearn: true })))
     : null;
 }
 

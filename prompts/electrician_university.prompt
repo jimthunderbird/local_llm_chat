@@ -25,6 +25,16 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task.associated_image_showing_in_answer (completed) {
+  - when we asked questions like: show me a diagram of SERIES CIRCUITS, it will show the associated images of the SERIES CIRCUITS, please find a generic way to achieve this
+}
+
+task."Ugly ELECTRICAL REFERENCES".relearn (completed) {
+  in the pdf book modal, next to the "Chat" button, provide a "Relean" button, when click {
+    - it should allow relearning the book
+  }
+}
+
 task.bug (completed) {
   - click on "Ugly ELECTRICAL REFERENCES"
   - click on "Chat"

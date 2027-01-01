@@ -401,6 +401,159 @@ _CANTONESE_LATIN_FALLBACK = {
     "modules": "單元",
 }
 
+# prompts/electrician_university.prompt task.associated_image_showing_in_answer:
+# a question such as "show me a diagram of SERIES CIRCUITS" should come back
+# with actual pictures, not only prose. The lookup is generic: detect the
+# visual intent, turn the request into an image query, and reuse the Exa image
+# search that the web modes already use. The lookup runs in the background
+# while the answer streams, so the pictures do not delay the text.
+ELECTRICIAN_IMAGE_NOUN_RE = re.compile(
+    r"\b(?:diagrams?|schematics?|illustrations?|figures?|drawings?|"
+    r"pictures?|photos?|images?|charts?|graphs?|visuals?)\b",
+    re.IGNORECASE,
+)
+ELECTRICIAN_IMAGE_REQUEST_RE = re.compile(
+    r"\b(?:show|give|find|display|draw|see|fetch|include|add|get|"
+    r"look\s+like|where\s+can\s+i\s+(?:see|find))\b",
+    re.IGNORECASE,
+)
+_ELECTRICIAN_IMAGE_REQUEST_STRIP_RE = re.compile(
+    r"\b(?:please\s+)?(?:can\s+you\s+)?"
+    r"(?:show|give|find|display|draw|fetch|include|add|get)\s+(?:me\s+)?"
+    r"(?:an?|the|some)?\s*(?:\d+\s+)?"
+    r"(?:diagrams?|schematics?|illustrations?|figures?|drawings?|"
+    r"pictures?|photos?|images?|charts?|graphs?|visuals?)\b"
+    r"(?:\s+(?:of|for|about|on))?",
+    re.IGNORECASE,
+)
+ELECTRICIAN_IMAGE_RESULT_LIMIT = 3
+ELECTRICIAN_IMAGE_SEARCH_RESULTS = 6
+# The pictures are a bonus after the text. If the web search is slower than
+# this, skip them instead of making the reader wait.
+ELECTRICIAN_IMAGE_LOOKUP_TIMEOUT = 30.0
+
+
+def electrician_image_intent(question: str) -> bool:
+    """Whether a question asks for pictures, diagrams, or a visual answer."""
+    value = " ".join(str(question or "").split())
+    if not value:
+        return False
+    if re.search(r"\bfigure\s+out\b", value, re.IGNORECASE):
+        return False
+    if ELECTRICIAN_IMAGE_NOUN_RE.search(value):
+        return bool(
+            ELECTRICIAN_IMAGE_REQUEST_RE.search(value)
+            or re.search(
+                r"\b(?:diagram|schematic|illustration|drawing)s?\s+of\b",
+                value,
+                re.IGNORECASE,
+            )
+        )
+    return bool(
+        re.search(r"\bwhat\s+(?:does|do)\b.+?\blook\s+like\b", value,
+                  re.IGNORECASE)
+    )
+
+
+def electrician_image_query(question: str) -> str:
+    """Turn a request such as "show me a diagram of X" into "X diagram"."""
+    value = " ".join(str(question or "").split())
+    look_like = re.match(
+        r"(?i)^\s*what\s+(?:does|do)\s+(.+?)\s+look\s+like\??\s*$",
+        value,
+    )
+    if look_like:
+        value = look_like.group(1).strip()
+    cleaned = _ELECTRICIAN_IMAGE_REQUEST_STRIP_RE.sub(" ", value)
+    cleaned = " ".join(cleaned.split()).strip(" ,.;:'\"")
+    cleaned = re.sub(r"^(?:a|an|the|some)\s+", "", cleaned, flags=re.IGNORECASE)
+    if not cleaned:
+        cleaned = value
+    if not ELECTRICIAN_IMAGE_NOUN_RE.search(cleaned):
+        cleaned = f"{cleaned} diagram"
+    return cleaned
+
+
+def electrician_images_markdown(images: object) -> str:
+    """Format searched pictures as standalone Markdown image blocks."""
+    if not isinstance(images, list):
+        return ""
+    blocks: list[str] = []
+    for item in images:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url or not re.match(r"^https?://", url, re.IGNORECASE):
+            continue
+        title = " ".join(str(item.get("title") or "Image").split())
+        title = title.replace("[", "(").replace("]", ")")
+        image_url = (
+            url.replace(" ", "%20")
+            .replace("(", "%28")
+            .replace(")", "%29")
+            .replace("[", "%5B")
+            .replace("]", "%5D")
+        )
+        block = f"![{title}]({image_url})"
+        source = str(item.get("source") or "").strip()
+        if source:
+            source_url = (
+                source.replace(" ", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29")
+            )
+            block += f"\n\n[Source: {title}]({source_url})"
+        blocks.append(block)
+    if not blocks:
+        return ""
+    return "### Images\n\n" + "\n\n".join(blocks)
+
+
+def start_electrician_image_lookup(question: str):
+    """Start a background image search; return a callable that finishes it.
+
+    The handlers call the returned function after the prose answer has
+    streamed. It returns the Markdown image section, or an empty string when
+    the question did not ask for pictures or the search failed.
+    """
+    if not electrician_image_intent(question):
+        return lambda: ""
+    query = electrician_image_query(question)
+    result = {"markdown": ""}
+
+    def run() -> None:
+        try:
+            from .exa import exa_advanced_search, exa_result_images
+
+            cards = exa_advanced_search(
+                query,
+                num_results=ELECTRICIAN_IMAGE_SEARCH_RESULTS,
+                search_type="auto",
+            )
+            images = exa_result_images(
+                cards, limit=ELECTRICIAN_IMAGE_RESULT_LIMIT
+            )
+            result["markdown"] = electrician_images_markdown(images)
+        except Exception:
+            # Pictures are supplementary; never break the answer for them.
+            result["markdown"] = ""
+
+    thread = threading.Thread(
+        target=run,
+        name="electrician-image-lookup",
+        daemon=True,
+    )
+    thread.start()
+
+    def finish() -> str:
+        thread.join(timeout=ELECTRICIAN_IMAGE_LOOKUP_TIMEOUT)
+        if thread.is_alive():
+            return ""
+        return result["markdown"]
+
+    return finish
+
+
 ELECTRICIAN_LOCAL_ANSWER_PROMPT = """You are a licensed master electrician tutoring an apprentice. Use the conversation context below to answer the questions raised in the most current paragraph. The context is only the final part of a longer answer, so it may be incomplete.
 
 <context>
@@ -3230,4 +3383,5 @@ __all__ = [
     "start_electrician_case_study",
     "start_electrician_cantonese_tutorial",
     "start_electrician_learning",
+    "start_electrician_image_lookup",
 ]

@@ -811,6 +811,24 @@ class HandlerBooksMixin:
             return
         self._send_json({"removed": removed, "items": items})
 
+    def _append_electrician_answer_images(self, finish_images, answer) -> str:
+        """Append the background picture search to a streamed answer.
+
+        prompts/electrician_university.prompt task.associated_image_showing_in_answer:
+        questions such as "show me a diagram of SERIES CIRCUITS" should show
+        the matching pictures right below the prose. The Markdown image block
+        is streamed as one final delta, so the live message and the saved
+        history entry both keep the pictures.
+        """
+        text = str(answer or "")
+        if not callable(finish_images):
+            return text
+        markdown = str(finish_images() or "").strip()
+        if not text or not markdown:
+            return text
+        self._sse_text("delta", "\n\n" + markdown)
+        return text.rstrip() + "\n\n" + markdown
+
     def _handle_pdf_chat(
         self,
         name: str,
@@ -900,10 +918,19 @@ class HandlerBooksMixin:
                     # prompts/electrician_university.prompt
                     # task.bug.pdf_book.chat.model.no_thinking: the PDF book
                     # Chat uses qwen4:35b-a3b with reasoning disabled.
+                    from .electrician_university import (
+                        start_electrician_image_lookup,
+                    )
+                    # task.associated_image_showing_in_answer: search for
+                    # pictures while the prose answer streams.
+                    finish_images = start_electrician_image_lookup(question)
                     self._run_question(
                         question, answer_model=PDF_BOOK_CHAT_MODEL
                     )
-                    answer = session.latest_answer
+                    answer = self._append_electrician_answer_images(
+                        finish_images, session.latest_answer
+                    )
+                    session.latest_answer = answer
                     new_entry_id = ""
                     if answer:
                         try:
@@ -1510,6 +1537,14 @@ class HandlerBooksMixin:
                 )
                 self._begin_sse()
                 try:
+                    # prompts/electrician_university.prompt
+                    # task.associated_image_showing_in_answer: when the
+                    # question asks for a diagram or picture, search for one
+                    # while the mentor answer streams, then append it below.
+                    from .electrician_university import (
+                        start_electrician_image_lookup,
+                    )
+                    finish_images = start_electrician_image_lookup(question)
                     context = electrician_case_study_context(
                         f"{scenario}\n{question}",
                         limit=8,
@@ -1544,6 +1579,9 @@ class HandlerBooksMixin:
                     )
                     response = chat.strip_supporting_evidence(
                         chat.strip_chunk_citations(response)
+                    )
+                    response = self._append_electrician_answer_images(
+                        finish_images, response
                     )
                     session.latest_answer = response
                     session.latest_benchmark = stats
@@ -1700,10 +1738,19 @@ class HandlerBooksMixin:
                     # prompts/electrician_university.prompt
                     # task.bug.pdf_book.chat.model.no_thinking: the PDF book
                     # Chat uses qwen4:35b-a3b with reasoning disabled.
+                    from .electrician_university import (
+                        start_electrician_image_lookup,
+                    )
+                    # task.associated_image_showing_in_answer: search for
+                    # pictures while the prose answer streams.
+                    finish_images = start_electrician_image_lookup(question)
                     self._run_question(
                         question, answer_model=PDF_BOOK_CHAT_MODEL
                     )
-                    answer = session.latest_answer
+                    answer = self._append_electrician_answer_images(
+                        finish_images, session.latest_answer
+                    )
+                    session.latest_answer = answer
                     new_entry_id = ""
                     if answer:
                         try:
