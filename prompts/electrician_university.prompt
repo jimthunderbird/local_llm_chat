@@ -25,6 +25,13 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task.bug (completed) {
+  - click on "Ugly ELECTRICAL REFERENCES"
+  - click on "Chat"
+  - ask this question "What is current"
+  - it shows "thinking..." and it takes a long time to respond
+}
+
 task.bug.pdf_book.chat.time_too_long (completed) {
   in the pdf book, click on "Chat", ask a question, it shows "thinking..." and takes a long time to get the answer
 }

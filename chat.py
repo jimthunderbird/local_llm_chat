@@ -6573,6 +6573,7 @@ def answer(
     prompt_prefix: str = "",
     prompt_suffix: str = "",
     disable_filter: bool = False,
+    disable_expansion: bool = False,
     model: str | None = None,
     think: bool = False,
     use_all_chunks: bool = False,
@@ -6593,6 +6594,9 @@ def answer(
     enables the model's reasoning mode (disabled by default).
     ``use_all_chunks`` skips BM25 and uses every supplied chunk in order;
     callers use it for a prebuilt synthetic context (an article digest).
+    ``disable_expansion`` skips the helper-model query expansion, which is
+    useful for a small, already-scoped corpus where the answer model should be
+    the only model loaded.
     ``prepare_selected`` receives the BM25 selection and may append parent
     summaries or neighboring paragraphs before the context is built; this is
     used by /article's section-level expansion.
@@ -6683,14 +6687,15 @@ def answer(
                 )
 
         expansion_started = time.monotonic()
-        try:
-            expansion = expand_query(search_question)
-        except RuntimeError as exc:
-            expansion = ""
-            _warn(
-                f"Warning: query expansion failed; searching with the original "
-                f"question only: {exc}"
-            )
+        if not disable_expansion:
+            try:
+                expansion = expand_query(search_question)
+            except RuntimeError as exc:
+                expansion = ""
+                _warn(
+                    f"Warning: query expansion failed; searching with the "
+                    f"original question only: {exc}"
+                )
         expansion_done = time.monotonic()
 
     effective_budget = max_context_tokens

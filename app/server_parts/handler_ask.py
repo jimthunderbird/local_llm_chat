@@ -569,6 +569,12 @@ class HandlerAskMixin:
         self, question: str, answer_model: str | None = None
     ) -> None:
         state = self.state
+        # prompts/electrician_university.prompt task.bug: an in-reader PDF book
+        # chat is already scoped to a few hundred paragraphs. Its retrieval and
+        # answer must use only the pinned qwen4 model: the small helper model's
+        # expansion, filter, and sufficiency checks would either add latency or
+        # force Ollama to swap a 24 GB model out between calls.
+        pdf_scoped = state.pdf_name is not None
         if state.sat_mode:
             # /sat keeps its own SAT question-bank thread.
             self._run_sat_question(question)
@@ -1088,7 +1094,10 @@ class HandlerAskMixin:
             # documentation-first path. A cached iterative answer is reused
             # without repeating the retrieval rounds.
             iterative_eligible = (
-                not article_mode and not use_all_chunks and not coding_mode
+                not article_mode
+                and not use_all_chunks
+                and not coding_mode
+                and not pdf_scoped
             )
             if iterative_eligible:
                 iterative_variant = (
@@ -1225,6 +1234,8 @@ class HandlerAskMixin:
                     model=coding_model if coding_mode else chat_model,
                     think=False,
                     use_all_chunks=use_all_chunks,
+                    disable_filter=pdf_scoped,
+                    disable_expansion=pdf_scoped,
                     prepare_selected=prepare_selected,
                     emit=emit_answer_delta,
                     log=lambda text: self._sse_text("log", text),
@@ -1619,7 +1630,44 @@ class HandlerAskMixin:
             # An isolated modal must never finish with an empty answer. The
             # scoped fallback above normally prevents this, but a model or
             # upstream failure can still produce no text; make that visible.
-            if state.news_id is not None:
+            if state.pdf_name is not None:
+                # prompts/electrician_university.prompt task.bug: the PDF chat
+                # now uses one deterministic BM25 pass with the pinned qwen4
+                # model. If the question has no lexical overlap with the book,
+                # retry once with the opening text instead of ending with an
+                # empty answer.
+                scoped_chunks = _scoped_context_fallback(
+                    answer_chunks, state.max_context_tokens
+                )
+                if scoped_chunks:
+                    self._sse_text(
+                        "log",
+                        "[pdf chat: no BM25 match; using the book's opening "
+                        "text]",
+                    )
+                    response, sources, stats, error = attempt(
+                        scoped_chunks,
+                        scope_label,
+                        prompt_prefix_override=(
+                            SCOPED_CONTEXT_FALLBACK_PROMPT_PREFIX
+                            + (article_prompt_prefix or "")
+                        ),
+                        use_all_chunks=True,
+                        depth_override=article_attempt_depth,
+                        max_context_tokens_override=article_attempt_budget,
+                    )
+                    if error:
+                        return
+                if response is None:
+                    message = (
+                        "I could not produce an answer from this book. Try "
+                        "rephrasing the question or learning the book again."
+                    )
+                    self._sse_text("delta", message)
+                    response = message
+                    sources = []
+                    stats = dict(stats or {})
+            elif state.news_id is not None:
                 message = (
                     "I could not produce an answer from this learned story. "
                     "Try rephrasing the question or learning the article again."
