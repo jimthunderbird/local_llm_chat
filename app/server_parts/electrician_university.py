@@ -231,10 +231,17 @@ ELECTRICIAN_CANTONESE_TTS_MODEL = os.environ.get(
 )
 ELECTRICIAN_CANTONESE_MODULE_START = 1
 ELECTRICIAN_CANTONESE_MODULE_END = 5
+# prompts/electrician_university.prompt
+# task."天南地北话电工".additional_book_for_case_study: the short tutorial also
+# draws on Ugly's Electrical References as a practical field reference beside
+# the NEETS modules, so the apprentice hears real-world rules of thumb as well
+# as the theory.
+ELECTRICIAN_CANTONESE_EXTRA_BOOK = "Ugly_Electrical_References_2023.pdf"
+ELECTRICIAN_CANTONESE_EXTRA_BOOK_LABEL = "Ugly's Electrical References 2023"
 
-ELECTRICIAN_CANTONESE_ENGLISH_PROMPT = """You are a master electrician and a warm radio instructor. Write a short English tutorial for an apprentice who has studied NEETS Modules 01 through 05.
+ELECTRICIAN_CANTONESE_ENGLISH_PROMPT = """You are a master electrician and a warm radio instructor. Write a short English tutorial for an apprentice who has studied NEETS Modules 01 through 05 together with {extra_source}.
 
-Choose exactly two or three central electrical concepts that are clearly explained in the reference passages below. Do not try to cover every topic. For each chosen concept, explain what it is, how it behaves in a real circuit, and one practical safety or troubleshooting point. Use the passages only for technical grounding; do not invent names, numbers, or code rules that are not supported by them.
+Choose exactly two or three central electrical concepts that are clearly explained in the reference passages below. Do not try to cover every topic. For each chosen concept, explain what it is, how it behaves in a real circuit, and one practical safety or troubleshooting point. Use the passages only for technical grounding; do not invent names, numbers, or code rules that are not supported by them. Draw on both the NEETS modules and {extra_source} where they support the chosen concepts.
 
 Start with a heading line in exactly this format:
 TITLE: <a 4 to 8 word title for this tutorial>
@@ -2231,12 +2238,17 @@ def delete_electrician_radio_history(entry_ids) -> int:
 
 
 def _electrician_sample_passages(
-    limit: int = 3, module_start=None, module_end=None
+    limit: int = 3,
+    module_start=None,
+    module_end=None,
+    extra_book_names: tuple[str, ...] = (),
 ) -> list[str]:
     """Return cleaned passages from up to ``limit`` different books.
 
     The passages come only from the selected NEETS module range, so a case
     study stays grounded in the material the apprentice chose to practise.
+    Any book named in ``extra_book_names`` contributes one guaranteed
+    passage of its own, ahead of the NEETS passages.
     """
     if module_start is None and module_end is None:
         chunks, _signature = electrician_all_chunks()
@@ -2250,6 +2262,17 @@ def _electrician_sample_passages(
         )
     candidates = list(chunks)
     random.shuffle(candidates)
+    extra_chunks: list[chat.Chunk] = []
+    for book_name in extra_book_names:
+        try:
+            extra_chunks.extend(pdf_book_chunks(book_name))
+        except Exception:
+            continue
+    random.shuffle(extra_chunks)
+    extra_ids = {chunk.video_id for chunk in extra_chunks}
+    candidates = extra_chunks + [
+        chunk for chunk in candidates if chunk.video_id not in extra_ids
+    ]
     passages: list[str] = []
     books_seen: set[str] = set()
     for chunk in candidates:
@@ -2407,6 +2430,8 @@ def start_electrician_cantonese_tutorial(
 
     prompts/electrician_university.prompt task."天南地北话电工": the button
     produces a 600-word tutorial on two or three concepts from the first five
+    modules. task."天南地北话电工".additional_book_for_case_study adds Ugly's
+    Electrical References 2023 as a practical field reference beside those
     modules. The English tutorial is written first from learned passages, then
     translated into colloquial Cantonese characters with the configured cloud
     translation model. The
@@ -2422,12 +2447,17 @@ def start_electrician_cantonese_tutorial(
         6,
         ELECTRICIAN_CANTONESE_MODULE_START,
         ELECTRICIAN_CANTONESE_MODULE_END,
+        extra_book_names=(ELECTRICIAN_CANTONESE_EXTRA_BOOK,),
     )
     english_prompt = ELECTRICIAN_CANTONESE_ENGLISH_PROMPT.format(
-        passages="\n\n".join(passages)
+        passages="\n\n".join(passages),
+        extra_source=ELECTRICIAN_CANTONESE_EXTRA_BOOK_LABEL,
     )
     if status is not None:
-        status("Writing the English tutorial from Modules 01 through 05…")
+        status(
+            "Writing the English tutorial from Modules 01 through 05 and "
+            "Ugly's Electrical References…"
+        )
     english_stats: dict = {}
     english = chat.stream_answer(
         english_prompt,
@@ -2522,6 +2552,9 @@ def start_electrician_cantonese_tutorial(
         ELECTRICIAN_CANTONESE_MODULE_START,
         ELECTRICIAN_CANTONESE_MODULE_END,
     )
+    tutorial_scope = (
+        f"{module_scope} + {ELECTRICIAN_CANTONESE_EXTRA_BOOK_LABEL}"
+    )
     tutorial_title = (
         cantonese_title
         or english_title
@@ -2540,7 +2573,7 @@ def start_electrician_cantonese_tutorial(
         "tts_model": cantonese_tts_label(),
         "module_start": ELECTRICIAN_CANTONESE_MODULE_START,
         "module_end": ELECTRICIAN_CANTONESE_MODULE_END,
-        "module_scope": module_scope,
+        "module_scope": tutorial_scope,
         "benchmark": chat.format_benchmark_line(benchmark),
         "audio_cache_key": electrician_radio_audio_cache_key(cantonese),
     }
@@ -2553,7 +2586,7 @@ def start_electrician_cantonese_tutorial(
             tts_model=cantonese_tts_label(),
             module_start=ELECTRICIAN_CANTONESE_MODULE_START,
             module_end=ELECTRICIAN_CANTONESE_MODULE_END,
-            module_scope=module_scope,
+            module_scope=tutorial_scope,
             title=tutorial_title,
         )
         result["history_entry_id"] = str(history_entry.get("id") or "")

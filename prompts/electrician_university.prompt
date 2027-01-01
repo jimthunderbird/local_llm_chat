@@ -25,6 +25,11 @@ tts_config_elevenlab: {directory_of_this_prompt}/../.chat/electrician_university
 
 tts_voice_recording_cache: {directory_of_this_prompt}/../.chat/electrician_university/tts/cache
 
+task."天南地北话电工".additional_book_for_case_study (completed) {
+  for "天南地北话电工":
+  - when generating a 600 words of short tutorial focusing on 2-3 concepts, add new book source "Ugly_Electrical_References_2023.pdf"
+}
+
 task.associated_image_showing_in_answer (completed) {
   - when we asked questions like: show me a diagram of SERIES CIRCUITS, it will show the associated images of the SERIES CIRCUITS, please find a generic way to achieve this
 }
